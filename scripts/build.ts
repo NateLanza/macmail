@@ -1,0 +1,91 @@
+/** Builds the main process, the engine, the preload script and the window into `dist/`. */
+import { execFileSync } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { build, type InlineConfig } from 'vite';
+import manifest from '../package.json' with { type: 'json' };
+import { wronglyBundled } from './licenses.ts';
+
+const root = join(import.meta.dirname, '..');
+const dist = join(root, 'dist');
+
+function git(...args: string[]): string {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+}
+
+function versionLabel(): string {
+  const changed = git('status', '--porcelain') ? ', with uncommitted changes' : '';
+  return `${manifest.productName} ${manifest.version} (${git('rev-parse', '--short', 'HEAD')}${changed})`;
+}
+
+/** Code that runs under Node: bundled whole, so that the app carries no `node_modules`. */
+function nodeBundle(name: 'main' | 'engine', entry: string): InlineConfig {
+  return {
+    root,
+    configFile: false,
+    logLevel: 'warn',
+    define: { BUILD_VERSION: JSON.stringify(versionLabel()) },
+    ssr: { noExternal: true, external: ['electron'], target: 'node' },
+    build: {
+      ssr: join(root, entry),
+      outDir: join(dist, name),
+      target: 'node24',
+      minify: false,
+      rolldownOptions: { output: { format: 'es', entryFileNames: 'main.js' } },
+    },
+  };
+}
+
+const preload: InlineConfig = {
+  root,
+  configFile: false,
+  logLevel: 'warn',
+  ssr: { noExternal: true, external: ['electron'] },
+  build: {
+    // A sandboxed window can load only a CommonJS preload script, in one file.
+    ssr: join(root, 'src/preload/preload.ts'),
+    outDir: join(dist, 'preload'),
+    minify: false,
+    rolldownOptions: { output: { format: 'cjs', entryFileNames: 'preload.cjs' } },
+  },
+};
+
+const windowPages: InlineConfig = {
+  root: join(root, 'src/renderer'),
+  base: './',
+  configFile: false,
+  logLevel: 'warn',
+  build: {
+    outDir: join(dist, 'renderer'),
+    emptyOutDir: true,
+    target: 'chrome150',
+    modulePreload: false,
+    rolldownOptions: {
+      // One flat folder: the window's address handler serves plain file names only.
+      output: {
+        entryFileNames: '[name].js',
+        chunkFileNames: '[name]-[hash].js',
+        assetFileNames: '[name][extname]',
+      },
+    },
+  },
+};
+
+rmSync(dist, { recursive: true, force: true });
+const outputs = await Promise.all([
+  build(nodeBundle('main', 'src/main/main.ts')),
+  build(nodeBundle('engine', 'src/engine/main.ts')),
+  build(preload),
+  build(windowPages),
+]);
+
+// The license check trusts the lockfile to say what ships, so what is bundled has to agree.
+const modules = outputs.flat().flatMap((result) => {
+  if (!('output' in result)) throw new Error('Expected a finished build');
+  return result.output.flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []));
+});
+if (modules.length === 0) throw new Error('The build did not say what it bundled');
+const wrong = wronglyBundled(root, modules);
+if (wrong.length > 0) {
+  throw new Error(`In the app but listed under devDependencies: ${wrong.join(', ')}`);
+}
