@@ -1,0 +1,135 @@
+# Three checks run on every pull request: "tests", "mac" and "secret-scan". Keep these job names,
+# because they are read by name before every merge.
+#
+# This repository is public, so a stranger's pull request can run code here. That code gets a
+# read-only token and no secrets. Never use pull_request_target: it would hand a stranger's code
+# this repository's rights.
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push replaces an older run on the same pull request.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # The repository check reads every commit of the change.
+          fetch-depth: 0
+          # Later steps run third-party package code, and none of it needs the token.
+          persist-credentials: false
+
+      # actions/setup-node v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+
+      - name: Check for private text and unfit licenses
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          npm run check:repo -- "${BASE_SHA}..${HEAD_SHA}"
+          npm run check:licenses
+
+      - run: npm test
+      - run: npm run setup:electron
+      - run: xvfb-run -a npm run e2e
+
+      # The Mac job installs this very file. It travels in the cache and not as an artifact,
+      # because anyone with a GitHub account can download a public repository's artifacts.
+      - run: npm run package
+      # actions/cache v6.1.0
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: out/*.tgz
+          key: package-${{ github.run_id }}
+
+  mac:
+    name: mac
+    needs: tests
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # actions/setup-node v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+
+      - run: npm ci
+      # actions/cache v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: out/*.tgz
+          key: package-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Install the packed app and read its self-test
+        run: node scripts/mac-check.ts
+
+      # The app under test is signed differently from the installed one, so macOS would ask a
+      # person before giving it the same Keychain item.
+      - name: Remove the installed app's Keychain item
+        run: security delete-generic-password -s "MacMail Safe Storage"
+      - run: npm run setup:electron
+      - run: npm run e2e
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the scanner (pinned version, checksum verified)
+        env:
+          SCANNER_VERSION: "8.30.1"
+          # The linux_x64 line of the release's own checksums file.
+          SCANNER_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          curl -sSfL -o scanner.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${SCANNER_VERSION}/gitleaks_${SCANNER_VERSION}_linux_x64.tar.gz"
+          echo "${SCANNER_SHA256}  scanner.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/scanner"
+          tar -xzf scanner.tar.gz -C "${RUNNER_TEMP}/scanner" gitleaks
+          rm scanner.tar.gz
+
+      - name: Scan the commits of this change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Git attributes come from the empty tree, so a .gitattributes file in the change cannot
+          # mark a file binary and hide it from the scan.
+          GIT_ATTR_SOURCE: "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        # --text prints every file as text. --diff-merges=first-parent shows what a merge commit
+        # itself added. --ignore-gitleaks-allow keeps an inline comment from hiding a finding. The
+        # scanner also obeys two files in the checkout, so they are removed: a change cannot switch
+        # off its own scan. The commits still hold them, and they are scanned like any other file.
+        run: |
+          rm -rf .gitleaks.toml .gitleaksignore
+          "${RUNNER_TEMP}/scanner/gitleaks" git --redact --no-banner --ignore-gitleaks-allow \
+            --log-opts "--text --diff-merges=first-parent ${BASE_SHA}..${HEAD_SHA}" .
