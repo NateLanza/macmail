@@ -4,6 +4,9 @@ import { assertHostAllowed, HostRefusedError } from '../safetyGate.ts';
 /** The server did something it should not. The message is ours, so it can be shown. */
 export class ServerFaultError extends Error {}
 
+/** The server did not do what was asked, and said so in no error of its own. */
+export class NotDoneError extends Error {}
+
 export interface ServerSettings {
   host: string;
   port: number;
@@ -13,6 +16,9 @@ export interface ServerSettings {
   password: string;
 }
 
+/** The last failure the library reported on each connection. */
+const reported = new WeakMap<ImapFlow, unknown>();
+
 /**
  * The only place that makes an IMAP connection, so that none can miss the safety gate. Nothing is
  * contacted until `signIn`. The library takes a connection for dead after `silenceLimit`
@@ -20,13 +26,25 @@ export interface ServerSettings {
  */
 export function createConnection(server: ServerSettings, silenceLimit = 90_000): ImapFlow {
   assertHostAllowed(server.host);
-  const client = new ImapFlow({
+  // Its log holds addresses, subjects and folder names, so it goes nowhere. But for a command that
+  // changes something, only the log tells a refusal from a lost connection.
+  const ignore = () => {};
+  const logger = {
+    debug: ignore,
+    info: ignore,
+    warn: ({ err }: { err?: unknown }) => {
+      if (err) reported.set(client, err);
+    },
+    error: ignore,
+    fatal: ignore,
+    isLevelEnabled: (level: string) => level === 'warn',
+  };
+  const client: ImapFlow = new ImapFlow({
     host: server.host,
     port: server.port,
     secure: server.secure,
     auth: { user: server.user, pass: server.password },
-    // Its log holds addresses, subjects and folder names.
-    logger: false,
+    logger,
     disableAutoIdle: true,
     socketTimeout: silenceLimit,
   });
@@ -48,6 +66,33 @@ const passing = ['UNAVAILABLE', 'INUSE', 'LIMIT', 'SERVERBUG', 'THROTTLED', 'OVE
 /** Gmail gives no code with these, also when it refuses a sign-in for them. */
 const passingTexts = /too many simultaneous connections|exceeded command or bandwidth limits/i;
 
+/**
+ * Runs a command of the library that answers `false` when it failed, for whatever reason, and
+ * throws that reason instead.
+ */
+export async function ask<T>(
+  client: ImapFlow,
+  command: () => Promise<T | false | undefined>,
+): Promise<T> {
+  reported.delete(client);
+  const result = await command();
+  if (result) return result;
+  const reason = reported.get(client);
+  if (reason) throw reason;
+  assertConnected(client);
+  // The library itself knew that the folder does not take this, such as a flag it cannot keep.
+  throw new NotDoneError();
+}
+
+/**
+ * To be called before an empty answer is believed. When the server has said goodbye, the library
+ * goes on for a moment as if nothing were wrong, and finds nothing.
+ */
+export function assertConnected(client: ImapFlow): void {
+  if (client.usable && client.byeReason === undefined) return;
+  throw new ServerFaultError('The connection to the server was lost.');
+}
+
 /** The server wants to be left alone for a while. */
 function isBusy(error: unknown): boolean {
   const { code, serverResponseCode = '', responseText = '' } = error as ImapFlowError;
@@ -62,6 +107,7 @@ export function isSignInRefusal(error: unknown): boolean {
 
 /** The server said no to this one request. The connection still works. */
 export function isRefusal(error: unknown): boolean {
+  if (error instanceof NotDoneError) return true;
   const { responseStatus } = error as ImapFlowError;
   return (responseStatus === 'NO' || responseStatus === 'BAD') && !isBusy(error);
 }

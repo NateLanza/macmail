@@ -21,8 +21,8 @@ export function readFolders(database: DatabaseSync, account: string): MailFolder
       delimiter: String(row.delimiter),
       role: row.role as FolderRole | null,
       selectable: row.selectable === 1,
-      total: Number(row.total),
-      unread: Number(row.unread),
+      total: Math.max(0, Number(row.total) + Number(row.total_shift)),
+      unread: Math.max(0, Number(row.unread) + Number(row.unread_shift)),
     }));
 }
 
@@ -40,19 +40,25 @@ export function readPage(
   if (!folder) return { total: 0, messages: [] };
   const id = Number(folder.id);
   const count = database
-    .prepare('SELECT COUNT(*) AS total FROM placements WHERE folder_id = ?')
+    .prepare(`
+      SELECT (SELECT COUNT(*) FROM placements WHERE folder_id = ?1 AND is_hidden = 0)
+        + (SELECT COUNT(*) FROM shown WHERE folder_id = ?1) AS total`)
     .get(id);
-  // The rows before the page are skipped in the index alone, before anything else is read.
+  // The rows before the page are skipped in two indexes alone, before anything else is read.
   const rows = database
     .prepare(`
-      SELECT messages.*, placements.flags
+      SELECT messages.*, COALESCE(shown.flags, placements.flags) AS flags
       FROM (
-        SELECT uid, date FROM placements WHERE folder_id = ?1
+        SELECT date, uid, 0 AS shown_id FROM placements WHERE folder_id = ?1 AND is_hidden = 0
+        UNION ALL
+        SELECT date, uid, message_id FROM shown WHERE folder_id = ?1
         ORDER BY date DESC, uid DESC LIMIT ?2 OFFSET ?3
       ) AS page
-      JOIN placements ON placements.folder_id = ?1 AND placements.uid = page.uid
-      JOIN messages ON messages.id = placements.message_id
-      ORDER BY page.date DESC, page.uid DESC`)
+      LEFT JOIN shown ON shown.folder_id = ?1 AND shown.message_id = page.shown_id
+      LEFT JOIN placements
+        ON page.shown_id = 0 AND placements.folder_id = ?1 AND placements.uid = page.uid
+      JOIN messages ON messages.id = COALESCE(shown.message_id, placements.message_id)
+      ORDER BY page.date DESC, page.uid DESC, page.shown_id`)
     .all(id, limit, offset);
   return { total: Number(count?.total), messages: rows.map(readSummary) };
 }
@@ -66,8 +72,12 @@ export function readDetails(database: DatabaseSync, id: number): MessageDetails 
     .get(id);
   const places = database
     .prepare(`
-      SELECT path, flags FROM placements JOIN folders ON folders.id = folder_id
-      WHERE message_id = ? ORDER BY path`)
+      SELECT path, flags FROM (
+        SELECT folder_id, flags FROM placements WHERE message_id = ?1 AND is_hidden = 0
+        UNION ALL
+        SELECT folder_id, flags FROM shown WHERE message_id = ?1
+      ) JOIN folders ON folders.id = folder_id
+      ORDER BY path`)
     .all(id);
   const [place] = places;
   if (!row || !place) return undefined;

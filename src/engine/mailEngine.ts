@@ -3,17 +3,22 @@ import type { DatabaseSync } from 'node:sqlite';
 import type {
   AccountStatus,
   ChangedEvent,
+  ChangeFailedEvent,
+  MailAction,
   MailFolder,
   MessageDetails,
   MessagePage,
   StatusEvent,
 } from '../shared/mail.ts';
+import { Actions } from './actions.ts';
 import { Cache } from './cache/cache.ts';
+import { ChangeList } from './cache/changes.ts';
 import { openCache } from './cache/schema.ts';
 import { readDetails, readFolders, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
 
+export { MissingFolderError } from './actions.ts';
 export type { AccountSettings } from './sync/accountSync.ts';
 
 export const checkLimits = { least: 15_000, most: 10 * 60_000 } as const;
@@ -34,12 +39,18 @@ interface Options {
 interface Events {
   changed: [ChangedEvent];
   status: [StatusEvent];
+  'change-failed': [ChangeFailedEvent];
 }
 
-/** Reads mail: downloads the accounts that are started, keeps them current and answers queries. */
+/**
+ * Reads and files mail: downloads the accounts that are started, keeps them current, answers
+ * queries and carries out what the user does with messages.
+ */
 export class MailEngine extends EventEmitter<Events> {
   readonly #database: DatabaseSync;
   readonly #cache: Cache;
+  readonly #changes: ChangeList;
+  readonly #actions: Actions;
   readonly #clock: Clock;
   readonly #checkEvery: number;
   readonly #silenceLimit: number | undefined;
@@ -53,6 +64,8 @@ export class MailEngine extends EventEmitter<Events> {
     }
     this.#database = openCache(cachePath);
     this.#cache = new Cache(this.#database);
+    this.#changes = new ChangeList(this.#database);
+    this.#actions = new Actions(this.#changes);
     this.#clock = clock;
     this.#checkEvery = checkEvery;
     this.#silenceLimit = silenceLimit;
@@ -64,11 +77,13 @@ export class MailEngine extends EventEmitter<Events> {
     const sync = new AccountSync({
       account,
       cache: this.#cache,
+      changes: this.#changes,
       clock: this.#clock,
       checkEvery: this.#checkEvery,
       silenceLimit: this.#silenceLimit,
       onChanged: (folders) => this.emit('changed', { account: account.id, folders }),
       onStatus: (status) => this.emit('status', { account: account.id, status }),
+      onChangeFailed: (event) => this.emit('change-failed', event),
     });
     this.#accounts.set(account.id, sync);
   }
@@ -128,5 +143,39 @@ export class MailEngine extends EventEmitter<Events> {
     const sync = this.#accounts.get(account);
     if (!sync) throw new Error('The account is not running.');
     return sync.body(id);
+  }
+
+  /**
+   * Does something with messages of the folder the user is looking at. It shows at once, survives a
+   * restart and reaches the server as soon as there is a connection. Returns an id for `undo`.
+   * Throws a `MissingFolderError` when the account has no folder for it.
+   */
+  act(account: string, folder: string, ids: readonly number[], action: MailAction): string {
+    const { id, paths } = this.#actions.act(account, this.folders(account), folder, ids, action);
+    this.#announce(account, paths);
+    return id;
+  }
+
+  /**
+   * Takes back what an action changed, also when the server has made the change already. Returns
+   * false when it cannot be undone: a deletion forever, something undone before, or an action from
+   * before the engine started or long ago.
+   */
+  undo(id: string): boolean {
+    const undone = this.#actions.undo(id);
+    if (undone) this.#announce(undone.account, undone.paths);
+    return undone !== undefined;
+  }
+
+  /** Needs a connection. Resolves with the folder's path when it can be used. */
+  async createFolder(account: string, path: string): Promise<string> {
+    const sync = this.#accounts.get(account);
+    if (!sync) throw new Error('The account is not running.');
+    return sync.createFolder(path);
+  }
+
+  #announce(account: string, folders: string[]): void {
+    if (folders.length > 0) this.emit('changed', { account, folders });
+    this.#accounts.get(account)?.carryOutChanges();
   }
 }

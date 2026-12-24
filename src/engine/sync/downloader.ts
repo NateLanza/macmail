@@ -1,8 +1,9 @@
 import type { ImapFlow, MailboxObject } from 'imapflow';
 import type { Cache, CachedFolder, FolderMessage, FolderState, Place } from '../cache/cache.ts';
+import type { ChangeList } from '../cache/changes.ts';
 import type { Clock } from '../clock.ts';
 import type { AccountKind, DownloadBudget } from './budget.ts';
-import { isRefusal } from './connection.ts';
+import { assertConnected, isRefusal } from './connection.ts';
 import type { FolderLister } from './lister.ts';
 import { headerQuery, identityQuery, toFolderMessage, toHeaders } from './messages.ts';
 import { listUids, toRange } from './uids.ts';
@@ -25,12 +26,16 @@ interface Options {
   account: string;
   kind: AccountKind;
   cache: Cache;
+  changes: ChangeList;
   clock: Clock;
   budget: DownloadBudget;
   /** The paths of folders whose messages or counts are now different. */
   onChanged(paths: string[]): void;
-  /** Runs between two batches of a long check, on the same connection. */
-  onBreak(client: ImapFlow): Promise<void>;
+  /**
+   * Runs between two batches of a long check, on the same connection. Returns whether it changed
+   * anything on the server.
+   */
+  onBreak(client: ImapFlow): Promise<boolean>;
 }
 
 /** The folder was created anew since the server described it. The next check sees that. */
@@ -38,7 +43,7 @@ class FolderReplacedError extends Error {}
 
 /**
  * Brings the cache of one account in line with its server. It does one thing at a time, on the
- * connection it is given, and only ever reads.
+ * connection it is given, and never writes to the server.
  */
 export class Downloader {
   readonly #options: Options;
@@ -50,6 +55,8 @@ export class Downloader {
   /** Places where the server had no body to give, so that they are not asked for in a circle. */
   readonly #emptyPlaces = new Set<string>();
   #hasRemoved = true;
+  /** A change was made on the server since it said what it has. */
+  #isOutdated = false;
 
   constructor(options: Options) {
     this.#options = options;
@@ -63,15 +70,33 @@ export class Downloader {
     return count;
   }
 
-  /** One look at everything: folders, flags, deletions and new messages. */
-  async check(client: ImapFlow, lister: FolderLister): Promise<void> {
-    const { account, onChanged, onBreak } = this.#options;
+  /** Brings the folder list up to date and returns the folders' states, by path. */
+  async listFolders(lister: FolderLister): Promise<Map<string, FolderState>> {
+    const { account, onChanged } = this.#options;
     const { folders, states } = await lister.list();
     const changed = this.#cache.saveFolders(account, folders);
     if (changed.length > 0) {
       this.#hasRemoved = true;
       onChanged(changed);
     }
+    return states;
+  }
+
+  /** Bodies are looked for again where the messages are now. */
+  forgetPlaces(): void {
+    this.#bodies = undefined;
+  }
+
+  /**
+   * One look at everything: folders, flags, deletions and new messages. Returns false when it
+   * stopped because a change was made meanwhile. Then the folders' states from its beginning are
+   * out of date, and it has to start again. What it has downloaded is kept.
+   */
+  async check(client: ImapFlow, lister: FolderLister): Promise<boolean> {
+    const { account, changes, onChanged } = this.#options;
+    this.#isOutdated = false;
+    const done = changes.done(account);
+    const states = await this.listFolders(lister);
     const cached = this.#cache.folders(account);
     this.#forgetFolders(new Set(cached.map(({ id }) => id)));
     // The Inbox first, because new mail is what someone waits for.
@@ -89,13 +114,24 @@ export class Downloader {
         if (!isLocal || !client.usable) throw error;
       }
       this.#countBytes(client);
-      await onBreak(client);
+      await this.#break(client);
+      if (this.#isOutdated) return false;
+    }
+    if (done.length > 0) {
+      const different = changes.forget(account, done);
+      if (different.length > 0) onChanged(different);
+      this.#hasRemoved = true;
     }
     if (this.#hasRemoved) {
       this.#cache.dropHomeless(account);
       this.#hasRemoved = false;
       this.#bodies = undefined;
     }
+    return true;
+  }
+
+  async #break(client: ImapFlow): Promise<void> {
+    if (await this.#options.onBreak(client)) this.#isOutdated = true;
   }
 
   /** Downloads the next part of what is missing. Returns how many headers or bodies it was. */
@@ -187,7 +223,9 @@ export class Downloader {
       for (const batch of batches(arrivals)) {
         await this.#saveHeaders(client, folder.id, folder.path, now.uidValidity, batch);
         isChanged = true;
-        await this.#options.onBreak(client);
+        await this.#break(client);
+        // Without saving the state, so that the next check looks here again.
+        if (this.#isOutdated) return isChanged;
       }
       this.#backlogs.set(folder.id, {
         recent: missing(uids.slice(0, recentCount)),
@@ -228,12 +266,23 @@ export class Downloader {
     now: FolderState,
     exists: number,
   ): Promise<void> {
-    const messages: FolderMessage[] = [];
+    let messages: FolderMessage[] = [];
+    let state = now;
     for (const batch of batches(await listUids(client, exists))) {
       messages.push(...(await this.#fetchHeaders(client, folder.path, now.uidValidity, batch)));
-      await this.#options.onBreak(client);
+      await this.#break(client);
     }
-    this.#cache.replaceFolder(this.#options.account, folder.id, messages, now);
+    if (this.#isOutdated) {
+      // What the user moved away meanwhile must not come back for a moment.
+      const mailbox = await openFolder(client, folder.path, now.uidValidity);
+      const present = new Set(await listUids(client, mailbox.exists));
+      messages = messages.filter(({ uid }) => present.has(uid));
+      const unread = messages.filter(({ flags }) => !new Set(flags).has('\\Seen')).length;
+      state = { ...now, total: messages.length, unread };
+      // The flags are from before the change, too.
+      this.#comparedAt.delete(folder.id);
+    }
+    this.#cache.replaceFolder(this.#options.account, folder.id, messages, state);
     this.#backlogs.set(folder.id, { recent: [], older: [] });
     this.#hasRemoved = true;
   }
@@ -393,13 +442,14 @@ function* batches(uids: readonly number[]): Generator<number[]> {
  * Gmail refuses a whole request for one message that it cannot read. Halving the request finds that
  * message, and only it is left out.
  */
-async function fetchReadable(
+export async function fetchReadable(
   client: ImapFlow,
   uids: readonly number[],
   read: (uids: readonly number[]) => Promise<void>,
 ): Promise<void> {
   try {
     await read(uids);
+    assertConnected(client);
   } catch (error) {
     if (!isRefusal(error) || !client.usable) throw error;
     const middle = Math.floor(uids.length / 2);
@@ -409,10 +459,20 @@ async function fetchReadable(
   }
 }
 
-/** Opens a folder for reading only, unless it is the open one. UIDs count only if it is the same. */
-async function openFolder(client: ImapFlow, path: string, uidValidity: number): Promise<void> {
+/**
+ * Opens a folder for reading only, unless it is open that way already. UIDs count only if it is
+ * the same folder as before.
+ */
+async function openFolder(
+  client: ImapFlow,
+  path: string,
+  uidValidity: number,
+): Promise<MailboxObject> {
   const open = client.mailbox;
   const mailbox =
-    open && open.path === path ? open : await client.mailboxOpen(path, { readOnly: true });
+    open && open.path === path && open.readOnly !== false
+      ? open
+      : await client.mailboxOpen(path, { readOnly: true });
   if (Number(mailbox.uidValidity) !== uidValidity) throw new FolderReplacedError();
+  return mailbox;
 }

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Address, FolderRole, MailFolder } from '../../shared/mail.ts';
+import { flagText, isDeleted, layOver, recount } from './overlay.ts';
 import { transaction } from './schema.ts';
 
 export type FolderInfo = Omit<MailFolder, 'total' | 'unread'>;
@@ -54,14 +55,10 @@ export interface Place {
   size: number;
 }
 
-/** \Recent is about the connection and not about the message. */
-const flagText = (flags: Iterable<string>) =>
-  [...flags]
-    .filter((flag) => flag !== '\\Recent')
-    .sort()
-    .join(' ');
-
-/** Everything the download code reads from and writes to `cache.db`. */
+/**
+ * Everything the download code reads from and writes to `cache.db`. It deals in what the server
+ * has. After each write the user's own changes are laid over the result again.
+ */
 export class Cache {
   readonly #database: DatabaseSync;
 
@@ -125,11 +122,17 @@ export class Cache {
       for (const { path, name, delimiter, role, selectable } of changed) {
         save.run(account, path, name, delimiter, role, Number(selectable));
       }
+      layOver(this.#database);
     });
     return [...gone, ...changed.map(({ path }) => path)];
   }
 
+  /** To be called when the folder's messages in the cache are those of that state. */
   saveState(folderId: number, state: FolderState): void {
+    transaction(this.#database, () => this.#saveState(folderId, state));
+  }
+
+  #saveState(folderId: number, state: FolderState): void {
     this.#database
       .prepare(`
         UPDATE folders
@@ -143,6 +146,7 @@ export class Cache {
         state.unread,
         folderId,
       );
+    recount(this.#database, folderId);
   }
 
   uids(folderId: number): number[] {
@@ -174,31 +178,53 @@ export class Cache {
     transaction(this.#database, () => {
       this.#database.prepare('DELETE FROM placements WHERE folder_id = ?').run(folderId);
       this.#place(account, folderId, messages);
-      this.saveState(folderId, state);
+      this.#saveState(folderId, state);
     });
   }
 
   #place(account: string, folderId: number, messages: readonly FolderMessage[]): void {
     const updateFlags = this.#database.prepare(
-      'UPDATE placements SET flags = ? WHERE folder_id = ? AND uid = ?',
+      'UPDATE placements SET flags = ?, is_hidden = ? WHERE folder_id = ? AND uid = ?',
     );
+    // The folder was numbered anew while a change to the message was under way. It stays the same
+    // message, or the change would show on nothing.
+    const findChanged = this.#database.prepare(`
+      SELECT messages.id, 1 AS is_changed
+      FROM folders JOIN changes ON folders.path IN (changes.path, changes.target)
+        CROSS JOIN messages ON messages.id = changes.message_id
+      WHERE folders.id = ? AND messages.account = ? AND messages.gmail_id IS NULL
+        AND messages.header_id IS ? AND messages.size = ? AND messages.date = ?
+        AND NOT EXISTS (SELECT 1 FROM placements WHERE message_id = messages.id)`);
     const findGmail = this.#database.prepare(
-      'SELECT id, date FROM messages WHERE account = ? AND gmail_id = ?',
+      'SELECT id, is_changed FROM messages WHERE account = ? AND gmail_id = ?',
     );
     const addMessage = this.#database.prepare(`
       INSERT INTO messages (
         account, gmail_id, date, size, has_attachments, subject, sender, recipients, cc, bcc,
         reply_to, sent_at, header_id, in_reply_to, reference_ids
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    // The server's count had it already, and what the user sees of it is counted elsewhere.
+    const countHidden = this.#database.prepare(`
+      UPDATE folders SET total_shift = total_shift - 1, unread_shift = unread_shift - ?
+      WHERE id = ? AND uid_next > ?`);
     const addPlace = this.#database.prepare(
-      'INSERT INTO placements (folder_id, uid, message_id, date, flags) VALUES (?, ?, ?, ?, ?)',
+      `INSERT INTO placements (folder_id, uid, message_id, date, flags, is_hidden)
+       SELECT ?, ?, id, date, ?, ? FROM messages WHERE id = ?`,
     );
     for (const { uid, flags, gmailId, date, headers } of messages) {
       const text = flagText(flags);
-      if (updateFlags.run(text, folderId, uid).changes) continue;
-      const known = gmailId === null ? undefined : findGmail.get(account, gmailId);
+      if (updateFlags.run(text, isDeleted(text), folderId, uid).changes) continue;
+      const known =
+        gmailId !== null
+          ? findGmail.get(account, gmailId)
+          : headers &&
+            !isDeleted(text) &&
+            findChanged.get(folderId, account, headers.messageId, headers.size, date);
+      if ((known && known.is_changed === 1) || isDeleted(text)) {
+        countHidden.run(Number(!text.includes('\\Seen')), folderId, uid);
+      }
       if (known) {
-        addPlace.run(folderId, uid, Number(known.id), Number(known.date), text);
+        addPlace.run(folderId, uid, text, isDeleted(text), Number(known.id));
         continue;
       }
       if (!headers) throw new Error('A message without headers is not in the cache');
@@ -219,20 +245,24 @@ export class Cache {
         headers.inReplyTo,
         headers.references.join(' '),
       );
-      addPlace.run(folderId, uid, lastInsertRowid, date, text);
+      addPlace.run(folderId, uid, text, isDeleted(text), lastInsertRowid);
     }
+    layOver(this.#database);
   }
 
   /** Returns whether any flag was different. Messages that are not in the cache are left out. */
   saveFlags(folderId: number, messages: Iterable<{ uid: number; flags: Iterable<string> }>) {
     const save = this.#database.prepare(
-      'UPDATE placements SET flags = ?1 WHERE folder_id = ?2 AND uid = ?3 AND flags <> ?1',
+      `UPDATE placements SET flags = ?1, is_hidden = ?2
+       WHERE folder_id = ?3 AND uid = ?4 AND flags <> ?1`,
     );
     return transaction(this.#database, () => {
       let isChanged = false;
       for (const { uid, flags } of messages) {
-        if (save.run(flagText(flags), folderId, uid).changes) isChanged = true;
+        const text = flagText(flags);
+        if (save.run(text, isDeleted(text), folderId, uid).changes) isChanged = true;
       }
+      if (isChanged) layOver(this.#database);
       return isChanged;
     });
   }
@@ -241,28 +271,34 @@ export class Cache {
     const remove = this.#database.prepare('DELETE FROM placements WHERE folder_id = ? AND uid = ?');
     transaction(this.#database, () => {
       for (const uid of uids) remove.run(folderId, uid);
+      layOver(this.#database);
     });
   }
 
   /**
    * Forgets messages that are in no folder any more. It is a step of its own, at the end of a
    * check, because a Gmail message that moves leaves one folder before it is seen in the next.
+   * A message with a change under way is kept, because the user still sees it.
    */
   dropHomeless(account: string): void {
     this.#database
       .prepare(`
         DELETE FROM messages
-        WHERE account = ? AND NOT EXISTS (SELECT 1 FROM placements WHERE message_id = messages.id)`)
+        WHERE account = ? AND is_changed = 0
+          AND NOT EXISTS (SELECT 1 FROM placements WHERE message_id = messages.id)`)
       .run(account);
   }
 
-  /** Where to find the newest messages since then whose bodies are not downloaded, newest first. */
+  /**
+   * Where to find the messages since then whose bodies are not downloaded, newest first. Those that
+   * the user does not see because they are marked \Deleted are left out.
+   */
   missingBodies(account: string, since: number): Place[] {
     const rows = this.#database
       .prepare(`
         SELECT messages.id, gmail_id, size, folder_id, MIN(uid) AS uid
         FROM messages JOIN placements ON message_id = messages.id
-        WHERE account = ? AND messages.date >= ?
+        WHERE account = ? AND messages.date >= ? AND (is_hidden = 0 OR is_changed = 1)
           AND NOT EXISTS (SELECT 1 FROM bodies WHERE bodies.message_id = messages.id)
         GROUP BY messages.id
         ORDER BY messages.date DESC`)

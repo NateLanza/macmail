@@ -82,6 +82,23 @@ export interface MessageDetails extends MessageSummary {
   downloaded: boolean;
 }
 
+/** What a user can do with messages in the folder they are looking at. */
+export type MailAction =
+  | {
+      type:
+        | 'read'
+        | 'unread'
+        | 'flag'
+        | 'unflag'
+        | 'archive'
+        | 'trash'
+        | 'junk'
+        | 'not-junk'
+        /** Only in Trash and Junk. It cannot be undone. */
+        | 'delete-forever';
+    }
+  | { type: 'move'; to: string };
+
 export type AccountStatus =
   | { state: 'connecting' }
   | { state: 'checking' }
@@ -96,6 +113,15 @@ export interface ChangedEvent {
   account: string;
   /** The paths of the folders whose messages or counts changed. */
   folders: string[];
+}
+
+/** The server did not make a change, so the messages are back where the server has them. */
+export interface ChangeFailedEvent {
+  account: string;
+  action: MailAction['type'] | 'undo';
+  /** Their ids. A message that is gone from the server may be gone here too. */
+  messages: number[];
+  reason: string;
 }
 
 export interface StatusEvent {

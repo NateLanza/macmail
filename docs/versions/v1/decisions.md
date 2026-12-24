@@ -17,3 +17,9 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-24, stage 1: a server that owes an answer and says nothing for 90 seconds counts as gone. The library's own 5 minutes would hide a lost network for that long.
 - 2026-12-24, stage 1: a message that the server cannot read is left out by halving the request, because Gmail refuses the whole request for one such message.
 - 2026-12-24, stage 1: the engine shows its own words for every failure and never the server's, which can repeat an address or a password.
+- 2026-12-24, stage 1: the cache keeps what the server has and what the user changed apart, and lays the changes over the rest. A change stays in the list until the end of the first check that began after the server made it, so an answer from before it can never show the old state again.
+- 2026-12-24, stage 1: a change made in the middle of a long check ends that check, and a new one starts at once, because the folder counts from its beginning no longer fit.
+- 2026-12-24, stage 1: when the server refuses a change to many messages, the request is halved until the one it refuses is found. Only when it refuses the folder itself are all of them given up at once.
+- 2026-12-24, stage 1: on a server without MOVE, the target's next number is written down before a copy is asked for. After a lost connection it tells whether the copy was made, so none is made twice. The original goes only when its copy has been seen.
+- 2026-12-24, stage 1: a deletion forever that waits is given up when the move to Trash before it fails. It was allowed for Trash and for no other folder.
+- 2026-12-24, stage 1: when the server says goodbye, the library goes on for a moment and finds nothing. An empty answer counts only while the connection is known to be there.

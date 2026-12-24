@@ -6,6 +6,7 @@ import type {
 } from 'imapflow';
 import type { Address } from '../../shared/mail.ts';
 import type { FolderMessage, Headers } from '../cache/cache.ts';
+import type { Identity } from '../cache/changes.ts';
 
 /** Everything the cache keeps about a message but its body. None of it marks a message as read. */
 export const headerQuery: FetchQueryObject = {
@@ -20,6 +21,21 @@ export const headerQuery: FetchQueryObject = {
 
 /** What is needed to find out whether the cache has a Gmail message already. */
 export const identityQuery: FetchQueryObject = { uid: true, flags: true, internalDate: true };
+
+/** What tells whether a message is the one that a change was meant for. */
+export const comparisonQuery: FetchQueryObject = { ...identityQuery, envelope: true, size: true };
+
+/**
+ * Whether it is the same message. A server may give a copy a new date, so the date counts only
+ * where a search has to tell messages apart, and for a message without a Message-ID.
+ */
+export function isSame(wanted: Identity, message: FetchMessageObject, byDate: boolean): boolean {
+  // On Gmail the library asks for this with every message.
+  if (wanted.gmailId !== null) return message.emailId === wanted.gmailId;
+  const headerId = message.envelope?.messageId || null;
+  if (headerId !== wanted.headerId || (message.size ?? 0) !== wanted.size) return false;
+  return (!byDate && headerId !== null) || (time(message.internalDate) ?? 0) === wanted.date;
+}
 
 export function toFolderMessage(message: FetchMessageObject): FolderMessage {
   return {
