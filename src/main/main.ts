@@ -11,7 +11,12 @@ import {
 } from '../shared/selfTest.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { protectWindows, registerWindowScheme, windowOrigin } from './security.ts';
+import {
+  closeChromiumNetwork,
+  protectWindows,
+  registerWindowScheme,
+  windowOrigin,
+} from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
 
 declare const BUILD_VERSION: string;
@@ -58,6 +63,7 @@ async function writeReport(path: string): Promise<void> {
   );
 }
 
+closeChromiumNetwork();
 registerWindowScheme();
 const reportPath = app.commandLine.getSwitchValue('self-test-report');
 

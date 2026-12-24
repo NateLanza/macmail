@@ -28,6 +28,16 @@ export function registerWindowScheme(): void {
 }
 
 /**
+ * Makes every connection that Chromium itself would open fail, whichever window or part of
+ * Chromium asks for it: each name and each numeric address resolves to nothing. This stops what
+ * the request filter below never sees, such as a DNS lookup for a link hint and WebRTC over TCP.
+ * It does not touch connections made by Node code. Must run before the app is ready.
+ */
+export function closeChromiumNetwork(): void {
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+}
+
+/**
  * Closes the ways a window could reach the network, the disk or the system. The app's own pages
  * come from `app://macmail`, and every other address is refused in the main process, whatever a
  * page asks for.
@@ -50,6 +60,9 @@ function protectSession(target: Session, windowFiles: string): void {
 }
 
 function protectContents(contents: WebContents): void {
+  // WebRTC sends UDP packets without resolving an address first, so the network rule above does
+  // not stop them. This setting does, in every frame of the page.
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   contents.on('will-navigate', (event) => {
     if (!isWindowAddress(event.url)) event.preventDefault();
   });

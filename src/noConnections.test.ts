@@ -1,0 +1,70 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test } from 'vitest';
+
+/**
+ * Nothing that MacMail runs under Node or Electron may open a connection yet. This test reads the
+ * text of the sources, because no log shows what Node code connects to. It finds the usual ways of
+ * writing it, not every possible one, and it does not look inside packages.
+ */
+const ways: { way: string; pattern: RegExp }[] = [
+  {
+    way: 'a Node network module',
+    pattern: /['"`](?:node:)?(?:net|tls|https?|http2|dgram|dns|dns\/promises)['"`]/,
+  },
+  {
+    way: 'fetch',
+    // A method of something else that is called fetch does not count.
+    pattern:
+      /(?<![\w$#.])fetch\s*[(,;)]|\b(?:global|globalThis|window|self|net|\w*[sS]ession)\??\.fetch\b/,
+  },
+  { way: 'a web socket', pattern: /\b(?:WebSocket|EventSource|XMLHttpRequest)\b/ },
+  {
+    way: "Electron's net",
+    pattern: /\{[^{}]*\bnet\b[^{}]*\}\s*(?:from|=)|\belectron\.net\b/i,
+  },
+];
+
+/**
+ * The exceptions: a file under `src/`, and the ways it may use. Each needs a comment that says
+ * what it connects to and why. None today.
+ */
+const allowed: Record<string, string[]> = {};
+
+const waysIn = (text: string) =>
+  ways.flatMap(({ way, pattern }) => (pattern.test(text) ? [way] : []));
+
+test.each([
+  ["import { connect } from 'node:net';", 'a Node network module'],
+  ["import tls from 'tls';", 'a Node network module'],
+  ["import { request } from 'node:http';", 'a Node network module'],
+  ["const https = require('https');", 'a Node network module'],
+  ["await import('node:http2')", 'a Node network module'],
+  ["process.getBuiltinModule('node:dgram')", 'a Node network module'],
+  ["import { lookup } from 'node:dns/promises';", 'a Node network module'],
+  ['await fetch(address)', 'fetch'],
+  ['const get = fetch;', 'fetch'],
+  ['globalThis.fetch(address)', 'fetch'],
+  ['session.defaultSession.fetch(address)', 'fetch'],
+  ['new WebSocket(address)', 'a web socket'],
+  ["import {\n  app,\n  net,\n} from 'electron';", "Electron's net"],
+  ["const { net } = require('electron');", "Electron's net"],
+  ['electron.net.request(address)', "Electron's net"],
+])('sees the connection in: %s', (text, way) => {
+  expect(waysIn(text)).toEqual([way]);
+});
+
+test('no source file can open a connection, except those listed', () => {
+  const files = readdirSync(import.meta.dirname, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && !entry.name.endsWith('.test.ts'))
+    .map((entry) => join(entry.parentPath, entry.name));
+  expect(files.length).toBeGreaterThan(10);
+  const found = Object.fromEntries(
+    files.flatMap((file) => {
+      const inFile = waysIn(readFileSync(file, 'utf8'));
+      return inFile.length > 0 ? [[file.slice(import.meta.dirname.length + 1), inFile]] : [];
+    }),
+  );
+  // An exception that is no longer used fails too, so the list stays true.
+  expect(found).toEqual(allowed);
+});

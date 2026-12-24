@@ -1,4 +1,7 @@
+import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron, type ElectronApplication, expect, test } from 'playwright/test';
@@ -121,6 +124,100 @@ test('a window cannot reach Node, the network, other pages or new windows', asyn
   expect(app.windows()).toHaveLength(1);
 });
 
+/**
+ * Tries WebRTC in the page and in a frame inside it: a STUN and a TURN server over UDP, a TURN
+ * server over TCP, and another party's address over both. Runs in a window.
+ */
+const tryWebRtc = `async ({ udp, tcp }) => {
+  const tries = [
+    { server: 'stun:127.0.0.1:' + udp },
+    { server: 'turn:127.0.0.1:' + udp },
+    { server: 'turn:127.0.0.1:' + tcp + '?transport=tcp' },
+    { party: 'candidate:1 1 udp 2130706431 127.0.0.1 ' + udp + ' typ host' },
+    { party: 'candidate:1 1 tcp 1518280447 127.0.0.1 ' + tcp + ' typ host tcptype passive' },
+  ];
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const connections = [];
+  for (const { RTCPeerConnection } of [window, frame.contentWindow]) {
+    for (const { server, party } of tries) {
+      const connection = new RTCPeerConnection({
+        iceServers: server ? [{ urls: server, username: 'a', credential: 'b' }] : [],
+      });
+      connection.createDataChannel('data');
+      await connection.setLocalDescription(await connection.createOffer());
+      if (party) {
+        const other = new RTCPeerConnection();
+        await other.setRemoteDescription(connection.localDescription);
+        await connection.setRemoteDescription(await other.createAnswer());
+        await connection.addIceCandidate({ sdpMid: '0', candidate: party });
+      }
+      connections.push(connection);
+    }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  return connections.length;
+}`;
+
+test('no window can reach the network through WebRTC', async () => {
+  const received = { udp: 0, tcp: 0 };
+  const udp = createSocket('udp4').on('message', () => {
+    received.udp += 1;
+  });
+  const tcp = createServer((socket) => {
+    received.tcp += 1;
+    socket.on('error', () => {});
+    socket.destroy();
+  });
+  udp.bind(0, '127.0.0.1');
+  tcp.listen(0, '127.0.0.1');
+  await Promise.all([once(udp, 'listening'), once(tcp, 'listening')]);
+  const ports = { udp: udp.address().port, tcp: (tcp.address() as AddressInfo).port };
+  try {
+    app = await launch();
+    const first = await app.firstWindow();
+    const opened = app.waitForEvent('window');
+    await app.evaluate(({ BrowserWindow }) => {
+      void new BrowserWindow({ show: false }).loadURL('app://macmail/index.html');
+    });
+    for (const window of [first, await opened]) {
+      await window.waitForLoadState();
+      // Every try was made and none threw, so silence below means that it was stopped.
+      expect(await window.evaluate(`(${tryWebRtc})(${JSON.stringify(ports)})`)).toBe(10);
+    }
+    expect(received).toEqual({ udp: 0, tcp: 0 });
+  } finally {
+    udp.close();
+    tcp.close();
+  }
+});
+
+test('no hint, socket or beacon in a page looks up a server', async () => {
+  const log = join(userData, 'network.json');
+  app = await launch(`--log-net-log=${log}`);
+  const window = await app.firstWindow();
+  await window.waitForLoadState();
+  await window.evaluate(`(() => {
+    for (const rel of ['dns-prefetch', 'preconnect', 'prefetch']) {
+      const link = document.createElement('link');
+      link.rel = rel;
+      link.href = 'https://' + rel + '.example.test/';
+      document.head.append(link);
+    }
+    new WebSocket('wss://socket.example.test/');
+    new WebTransport('https://transport.example.test/').ready.catch(() => {});
+    navigator.sendBeacon('https://beacon.example.test/', 'text');
+  })()`);
+  await window.waitForTimeout(2_000);
+  await app.close();
+  app = undefined;
+  const { events } = JSON.parse(readFileSync(log, 'utf8')) as { events: unknown[] };
+  const names = JSON.stringify(events).match(/[\w-]+\.example\.test/g) ?? [];
+  expect([...new Set(names)]).toEqual([]);
+});
+
+// Chromium writes this log, so it does not show connections made by Node code. A unit test,
+// src/noConnections.test.ts, looks for those in the sources.
 test('starting and using the app contacts no server', async () => {
   const log = join(userData, 'network.json');
   app = await launch(`--log-net-log=${log}`);
