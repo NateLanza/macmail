@@ -1,0 +1,14 @@
+#!/bin/sh
+# This repository is public: look for private text before anything leaves this computer.
+# Turn it on once in each clone with: git config core.hooksPath .githooks
+#
+# git gives one line for each branch or tag being pushed, which need not be the one checked out.
+set -e
+while read -r _ commit _ _; do
+  case "$commit" in *[!0]*) ;; *) continue ;; esac
+  if git rev-parse --verify --quiet origin/main >/dev/null; then
+    node scripts/repo-check.ts "origin/main..$commit"
+  else
+    node scripts/repo-check.ts "$commit"
+  fi
+done
