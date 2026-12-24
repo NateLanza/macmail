@@ -380,7 +380,8 @@ export class Downloader {
   }
 }
 
-const placeKey = ({ folderId, uid }: Place) => `${folderId}:${uid}`;
+/** With the message, because a folder that is numbered anew uses its numbers again. */
+const placeKey = ({ messageId, folderId, uid }: Place) => `${messageId}:${folderId}:${uid}`;
 
 function* batches(uids: readonly number[]): Generator<number[]> {
   for (let start = 0; start < uids.length; start += headersPerBatch) {
