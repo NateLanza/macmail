@@ -10,3 +10,5 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-24, setup: a result that a computer cannot give is "Not run", with the reason. It never counts as a pass.
 - 2026-12-24, setup: the level line in `CLAUDE.md` leaves out the message id other repositories have, because project ids stay out of a public repository.
 - 2026-12-24, setup: the private-text check reads every file version in a pull request and not only the last, because a public commit cannot be taken back.
+- 2026-12-24, setup: Chromium's own network is closed for the whole app and not only for each window, because a page can get past the request filter (see `docs/facts.md`). A picture from a mail that the user allows will therefore have to be fetched by the engine, or this choice has to be looked at again.
+- 2026-12-24, setup: the secret scan reads each change twice, with and without file names, instead of keeping an edited copy of the scanner's rules, which would have to be redone for each new version of the scanner.
