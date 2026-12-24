@@ -1,0 +1,132 @@
+import { EventEmitter } from 'node:events';
+import type { DatabaseSync } from 'node:sqlite';
+import type {
+  AccountStatus,
+  ChangedEvent,
+  MailFolder,
+  MessageDetails,
+  MessagePage,
+  StatusEvent,
+} from '../shared/mail.ts';
+import { Cache } from './cache/cache.ts';
+import { openCache } from './cache/schema.ts';
+import { readDetails, readFolders, readPage } from './cache/views.ts';
+import { type Clock, realClock } from './clock.ts';
+import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
+
+export type { AccountSettings } from './sync/accountSync.ts';
+
+export const checkLimits = { least: 15_000, most: 10 * 60_000 } as const;
+
+interface Options {
+  /** The path of `cache.db`. */
+  cachePath: string;
+  clock?: Clock;
+  /** Milliseconds between two checks for changes. */
+  checkEvery?: number;
+  /**
+   * Milliseconds without a byte from a server that owes an answer, until it counts as gone. They
+   * pass in real time, because the mail library counts them. Only tests set it.
+   */
+  silenceLimit?: number;
+}
+
+interface Events {
+  changed: [ChangedEvent];
+  status: [StatusEvent];
+}
+
+/** Reads mail: downloads the accounts that are started, keeps them current and answers queries. */
+export class MailEngine extends EventEmitter<Events> {
+  readonly #database: DatabaseSync;
+  readonly #cache: Cache;
+  readonly #clock: Clock;
+  readonly #checkEvery: number;
+  readonly #silenceLimit: number | undefined;
+  readonly #accounts = new Map<string, AccountSync>();
+
+  constructor(options: Options) {
+    super();
+    const { cachePath, clock = realClock, checkEvery = 30_000, silenceLimit } = options;
+    if (!(checkEvery >= checkLimits.least && checkEvery <= checkLimits.most)) {
+      throw new RangeError('Mail can be checked every 15 seconds to every 10 minutes');
+    }
+    this.#database = openCache(cachePath);
+    this.#cache = new Cache(this.#database);
+    this.#clock = clock;
+    this.#checkEvery = checkEvery;
+    this.#silenceLimit = silenceLimit;
+  }
+
+  /** Returns at once. What happens next arrives as events. */
+  startAccount(account: AccountSettings): void {
+    if (this.#accounts.has(account.id)) throw new Error('The account is running already');
+    const sync = new AccountSync({
+      account,
+      cache: this.#cache,
+      clock: this.#clock,
+      checkEvery: this.#checkEvery,
+      silenceLimit: this.#silenceLimit,
+      onChanged: (folders) => this.emit('changed', { account: account.id, folders }),
+      onStatus: (status) => this.emit('status', { account: account.id, status }),
+    });
+    this.#accounts.set(account.id, sync);
+  }
+
+  /** Its mail stays in the cache and can still be read. */
+  async stopAccount(id: string): Promise<void> {
+    await this.#accounts.get(id)?.stop();
+    this.#accounts.delete(id);
+  }
+
+  /** Stops all accounts and closes the cache. The engine cannot be used after this. */
+  async stop(): Promise<void> {
+    await Promise.all([...this.#accounts.keys()].map((id) => this.stopAccount(id)));
+    this.#database.close();
+  }
+
+  /** Undefined when the account is not running. */
+  status(id: string): AccountStatus | undefined {
+    return this.#accounts.get(id)?.status;
+  }
+
+  /** Checks without waiting for the next time. It also ends the wait of an account that is offline. */
+  checkNow(id: string): void {
+    this.#accounts.get(id)?.checkNow();
+  }
+
+  /** After a refused sign-in nothing is tried until this is called. */
+  signInAgain(id: string): void {
+    this.#accounts.get(id)?.signInAgain();
+  }
+
+  /** To be called when the network returned or the computer woke up. */
+  networkReturned(): void {
+    for (const account of this.#accounts.values()) account.reconnect();
+  }
+
+  folders(account: string): MailFolder[] {
+    return readFolders(this.#database, account);
+  }
+
+  /** Part of a folder, newest first. `offset` counts from the newest message. */
+  page(account: string, folder: string, offset: number, limit: number): MessagePage {
+    return readPage(this.#database, account, folder, offset, limit);
+  }
+
+  /** Undefined when the message is no longer in the cache. */
+  message(id: number): MessageDetails | undefined {
+    return readDetails(this.#database, id);
+  }
+
+  /** The message as the server has it. It is downloaded first if it is not in the cache. */
+  async body(id: number): Promise<Uint8Array> {
+    const body = this.#cache.body(id);
+    if (body) return body;
+    const account = this.#cache.accountOf(id);
+    if (!account) throw new Error('The message is not there any more.');
+    const sync = this.#accounts.get(account);
+    if (!sync) throw new Error('The account is not running.');
+    return sync.body(id);
+  }
+}

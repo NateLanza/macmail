@@ -18,4 +18,6 @@ What has been measured or read, and what is still a guess. Dates are when it was
 
 - Whether macOS asks for Keychain access again after each update.
 - How long a fully flushed write takes on a Mac. The setup version reports it.
-- How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts.
+- How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
+  - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Thread ids and label commands (`X-GM-LABELS`) are left out.
+  - Zoho: the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.
