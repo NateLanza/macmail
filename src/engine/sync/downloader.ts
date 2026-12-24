@@ -281,7 +281,7 @@ export class Downloader {
   }
 
   async #fetchBatch(client: ImapFlow, uids: readonly number[]): Promise<FolderMessage[]> {
-    const fetch = async (wanted: readonly number[]) => {
+    const withHeaders = async (wanted: readonly number[]) => {
       if (wanted.length === 0) return [];
       const fetched = await client.fetchAll(toRange(wanted), headerQuery, { uid: true });
       return fetched.map((message) => ({
@@ -290,7 +290,7 @@ export class Downloader {
         headers: toHeaders(message),
       }));
     };
-    if (this.#options.kind !== 'gmail') return fetch(uids);
+    if (this.#options.kind !== 'gmail') return withHeaders(uids);
 
     // The same message is in several folders, and its headers are needed once.
     const found = (await client.fetchAll(toRange(uids), identityQuery, { uid: true })).map(
@@ -300,7 +300,7 @@ export class Downloader {
     const known = this.#cache.knownGmailIds(this.#options.account, ids);
     const isKnown = ({ gmailId }: FolderMessage) => gmailId !== null && known.has(gmailId);
     const unknown = found.filter((message) => !isKnown(message)).map(({ uid }) => uid);
-    return [...found.filter(isKnown), ...(await fetch(unknown))];
+    return [...found.filter(isKnown), ...(await withHeaders(unknown))];
   }
 
   #gmailId(emailId: string | undefined): string | null {
@@ -396,16 +396,16 @@ function* batches(uids: readonly number[]): Generator<number[]> {
 async function fetchReadable(
   client: ImapFlow,
   uids: readonly number[],
-  fetch: (uids: readonly number[]) => Promise<void>,
+  read: (uids: readonly number[]) => Promise<void>,
 ): Promise<void> {
   try {
-    await fetch(uids);
+    await read(uids);
   } catch (error) {
     if (!isRefusal(error) || !client.usable) throw error;
     const middle = Math.floor(uids.length / 2);
     if (middle === 0) return;
-    await fetchReadable(client, uids.slice(0, middle), fetch);
-    await fetchReadable(client, uids.slice(middle), fetch);
+    await fetchReadable(client, uids.slice(0, middle), read);
+    await fetchReadable(client, uids.slice(middle), read);
   }
 }
 

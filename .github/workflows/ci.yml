@@ -128,8 +128,29 @@ jobs:
         # --text prints every file as text. --diff-merges=first-parent shows what a merge commit
         # itself added. --ignore-gitleaks-allow keeps an inline comment from hiding a finding. The
         # scanner also obeys two files in the checkout, so they are removed: a change cannot switch
-        # off its own scan. The commits still hold them, and they are scanned like any other file.
+        # off its own scan.
+        #
+        # The scanner's built-in rules skip some files by name, such as lockfiles, pictures, fonts
+        # and .gitleaks.toml, and a configuration can add to that list but not shorten it. So there
+        # are two scans. The first knows the file names. The second reads the same added lines as
+        # one text without file names, so nothing is skipped, together with the commits' messages
+        # and the names that sign them. That text gets an empty line after every 50 lines, because
+        # the scanner reads it in pieces and may cut a secret in two where no empty line is near.
+        #
+        # One gap is left. Five rules look only at files with certain names (.php, .tf and .hcl,
+        # .yaml, nuget.config, .p12 and .pfx). They do not run on such a file when its path is on
+        # the scanner's list, for example inside node_modules/.
         run: |
+          set -o pipefail
           rm -rf .gitleaks.toml .gitleaksignore
-          "${RUNNER_TEMP}/scanner/gitleaks" git --redact --no-banner --ignore-gitleaks-allow \
-            --log-opts "--text --diff-merges=first-parent ${BASE_SHA}..${HEAD_SHA}" .
+          scanner="${RUNNER_TEMP}/scanner/gitleaks"
+          range="${BASE_SHA}..${HEAD_SHA}"
+          "$scanner" git --redact --no-banner --ignore-gitleaks-allow \
+            --log-opts "--text --diff-merges=first-parent ${range}" .
+          {
+            echo "Names, messages and added lines of the commits:"
+            git log --format='%an%n%ae%n%cn%n%ce%n%B' "$range"
+            git log --format= --patch --unified=0 --text --diff-merges=first-parent \
+              --no-color --no-ext-diff --no-textconv "$range" |
+              LC_ALL=C sed -n 's/^+//p' | LC_ALL=C sed '0~50G'
+          } | "$scanner" stdin --redact --no-banner --ignore-gitleaks-allow

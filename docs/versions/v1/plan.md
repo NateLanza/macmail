@@ -1,6 +1,6 @@
 # MacMail version 1: plan
 
-What version 1 does, how it is built, and the checks each stage has to pass. The app is for one person at first, with several Gmail and Zoho accounts. Two goals outrank everything else: a sent message is never lost, and pasted text keeps only its links and bulleted lists unless a setting says otherwise.
+What version 1 does, how it is built, and the checks each stage has to pass. The app is for one person at first. Two goals outrank everything else: a sent message is never lost, and pasted text keeps only its links and bulleted lists unless a setting says otherwise.
 
 **The parts it is built from.** In the app: `electron`, `imapflow` (reading mail), `nodemailer` (sending), `postal-mime` (parsing), `squire-rte` (the editor), `dompurify` (cleaning HTML), `react`, `react-dom`, `@tanstack/react-virtual`, `zustand` and `zod`. For building and testing: `typescript`, `vite`, `@vitejs/plugin-react`, `vitest`, `playwright`, `@biomejs/biome`, `@electron/packager`, and the fake mail servers `imapkit` and `smtp-server`, which demo mode also ships. Each joins the repository in the stage that first uses it.
 

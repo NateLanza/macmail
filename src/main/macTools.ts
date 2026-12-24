@@ -34,16 +34,24 @@ function verifySignature(): Promise<void> {
   });
 }
 
-function showNotification(): Promise<void> {
-  return new Promise((done, reject) => {
-    const notification = new Notification({
-      title: product.name,
-      body: 'Notifications work.',
-    });
-    notification.once('show', () => done());
-    notification.once('failed', (_, error) => reject(new Error(error)));
-    notification.show();
+/** Notifications still waiting for an answer. Without this, only their own callbacks hold them. */
+const waitingNotifications = new Set<Notification>();
+
+async function showNotification(): Promise<void> {
+  const notification = new Notification({
+    title: product.name,
+    body: 'Notifications work.',
   });
+  waitingNotifications.add(notification);
+  try {
+    await new Promise<void>((done, reject) => {
+      notification.once('show', () => done());
+      notification.once('failed', (_, error) => reject(new Error(error)));
+      notification.show();
+    });
+  } finally {
+    waitingNotifications.delete(notification);
+  }
 }
 
 async function storeAndRead(secret: string): Promise<string> {

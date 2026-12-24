@@ -10,6 +10,8 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-24, setup: a result that a computer cannot give is "Not run", with the reason. It never counts as a pass.
 - 2026-12-24, setup: the level line in `CLAUDE.md` leaves out the message id other repositories have, because project ids stay out of a public repository.
 - 2026-12-24, setup: the private-text check reads every file version in a pull request and not only the last, because a public commit cannot be taken back.
+- 2026-12-24, setup: Chromium's own network is closed for the whole app and not only for each window, because a page can get past the request filter (see `docs/facts.md`). A picture from a mail that the user allows will therefore have to be fetched by the engine, or this choice has to be looked at again.
+- 2026-12-24, setup: the secret scan reads each change twice, with and without file names, instead of keeping an edited copy of the scanner's rules, which would have to be redone for each new version of the scanner.
 - 2026-12-24, stage 1: each account has two connections. One waits on the Inbox and only says that something happened; the other does all the work, one step at a time, so that two steps never disagree about what is in the cache.
 - 2026-12-24, stage 1: downloads are counted in the cache and limited to 1,000 MB a day for Gmail and 100 MB in 15 minutes for Zoho. New mail and a message someone opens are not held back by the limit.
 - 2026-12-24, stage 1: a server that owes an answer and says nothing for 90 seconds counts as gone. The library's own 5 minutes would hide a lost network for that long.

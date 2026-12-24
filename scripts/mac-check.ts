@@ -3,7 +3,7 @@
  * It replaces /Applications/MacMail.app, so it is meant for a test machine.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -60,10 +60,16 @@ try {
   const program = `${installed}/Contents/MacOS/${product.name}`;
   run('open', '-n', installed);
   await waitUntil(() => spawnSync('pgrep', ['-f', `^${program}`]).status === 0);
-  const update = spawnSync('bash', [join(folder, 'install.sh'), '--no-open', '/Applications/']);
+  const link = join(folder, 'link (to the same folder)');
+  symlinkSync('/Applications', link);
+  const updates = ['/Applications/', link].map((destination) =>
+    spawnSync('bash', [join(folder, 'install.sh'), destination, '--no-open'], { encoding: 'utf8' }),
+  );
   spawnSync('pkill', ['-f', `^${program}`]);
-  if (update.status !== 1 || !update.stderr.includes('MacMail is open')) {
-    throw new Error(`The install script did not stop for an open app: ${update.stderr}`);
+  for (const { status, stderr } of updates) {
+    if (status !== 1 || !stderr.includes('MacMail is open')) {
+      throw new Error(`The install script did not stop for an open app: ${stderr}`);
+    }
   }
 } finally {
   rmSync(folder, { recursive: true, force: true });
