@@ -50,12 +50,32 @@ const preload: InlineConfig = {
   },
 };
 
+/** The style files that ended up in the app. The bundler does not name those a style imports. */
+const styleFiles = new Set<string>();
+
 const windowPages: InlineConfig = {
   root: join(root, 'src/renderer'),
   base: './',
   configFile: false,
   logLevel: 'warn',
+  css: {
+    postcss: {
+      plugins: [
+        {
+          postcssPlugin: 'note-style-files',
+          Once(style) {
+            style.walk(({ source }) => {
+              if (source?.input.file) styleFiles.add(source.input.file);
+            });
+          },
+        },
+      ],
+    },
+  },
   build: {
+    // Fonts and pictures stay files of their own. The window's policy refuses them inside a style,
+    // and the check below needs their names.
+    assetsInlineLimit: 0,
     outDir: join(dist, 'renderer'),
     emptyOutDir: true,
     target: 'chrome150',
@@ -82,10 +102,13 @@ const outputs = await Promise.all([
 // The license check trusts the lockfile to say what ships, so what is bundled has to agree.
 const modules = outputs.flat().flatMap((result) => {
   if (!('output' in result)) throw new Error('Expected a finished build');
-  return result.output.flatMap((file) => (file.type === 'chunk' ? file.moduleIds : []));
+  // Scripts and the styles they or a page ask for, and then fonts, pictures and other files.
+  return result.output.flatMap((file) =>
+    file.type === 'chunk' ? file.moduleIds : file.originalFileNames,
+  );
 });
 if (modules.length === 0) throw new Error('The build did not say what it bundled');
-const wrong = wronglyBundled(root, modules);
+const wrong = wronglyBundled(root, [...modules, ...styleFiles]);
 if (wrong.length > 0) {
   throw new Error(`In the app but listed under devDependencies: ${wrong.join(', ')}`);
 }
