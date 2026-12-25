@@ -198,6 +198,10 @@ const handlers: Handlers = {
   source: async ({ id }) => readSource(await (await engine()).body(id)),
   attachments: async ({ id, index }) => readAttachments(await (await engine()).body(id), index),
   drafts: async () => (await drafts()).list().filter(isUsers),
+  forgetUnchangedDrafts: async () => {
+    (await drafts()).forgetUnchanged();
+    return null;
+  },
   makeDraft: async ({ account }) => (await drafts()).make(account),
   answer: async ({ kind, id }) => (await engine()).answer(kind, id),
   openDraft: async ({ id }) => (await engine()).openDraft(id),

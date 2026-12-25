@@ -11,6 +11,7 @@ import {
   chooseMenuItem,
   deliver,
   idOf,
+  killEngine,
   openFolder,
   row,
   setServer,
@@ -219,7 +220,7 @@ test('a draft that cannot be saved keeps its window, and says so', async () => {
   );
   await close(app, page);
   await expect(page.getByRole('alert')).toContainText(
-    'The draft could not be saved, so this window stays open. The disk is full.',
+    'This window stays open until its draft is saved. The disk is full.',
   );
   await expect(text(page)).toHaveText('Precious');
   // And one can go on.
@@ -675,11 +676,7 @@ test('quitting saves what is open, and the engine may stop while one writes', as
   await address(page, 'Quit');
   await text(page).click();
   await page.keyboard.type('Before ');
-  await app.evaluate(({ app }) => {
-    const engine = app.getAppMetrics().find(({ name }) => name === 'MacMail engine');
-    if (!engine) throw new Error('There is no engine');
-    process.kill(engine.pid, 'SIGKILL');
-  });
+  await killEngine(app);
   await page.keyboard.type('and after');
   await expect
     .poll(() => savedText(page).catch(() => ''), { timeout: 15_000 })
@@ -694,4 +691,22 @@ test('quitting saves what is open, and the engine may stop while one writes', as
   const id = (await drafts())[0]?.id ?? 0;
   const again = await writer(app, () => window.evaluate((id) => macmail.editDraft(id), id));
   await expect(text(again)).toHaveText('Before and after the end');
+});
+
+test('a reply that nobody has changed yet outlives a stop of the engine', async () => {
+  await window.getByRole('option').first().click();
+  const page = await writer(app, () =>
+    window.getByRole('button', { name: 'Reply', exact: true }).click(),
+  );
+  const [before] = await drafts();
+  const subject = await field(page, 'Subject').inputValue();
+  await killEngine(app);
+  // The next engine answers this.
+  await expect.poll(async () => (await drafts().catch(() => []))[0]?.id).toBe(before?.id);
+  await text(page).click();
+  await page.keyboard.type('Late');
+  await expect.poll(() => savedText(page).catch(() => '')).toContain('Late');
+  // It is still the same draft, which knows what it answers.
+  expect(await drafts()).toMatchObject([{ id: before?.id, subject }]);
+  await expect(page.getByRole('alert')).toHaveText('');
 });

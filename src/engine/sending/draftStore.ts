@@ -85,7 +85,7 @@ export class DraftStore {
     this.#database = database;
   }
 
-  /** To be called at the start, when no draft has a window. */
+  /** To be called when no draft has a window. */
   forgetUnchanged(): void {
     this.#run(`DELETE FROM drafts WHERE ${isDraft} AND version = 0`);
   }

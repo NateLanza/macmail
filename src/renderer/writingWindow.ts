@@ -89,7 +89,8 @@ const noAccount =
   'The account of this draft was removed. Until you choose another one in From, the text is only in this window.';
 
 const noStart = 'The draft could not be opened.';
-const staysOpen = 'The draft could not be saved, so this window stays open.';
+/** The reason follows. */
+const staysOpen = 'This window stays open until its draft is saved.';
 
 /** All that a writing window knows and does, apart from drawing it and from editing the text. */
 export function createWritingWindow(macmail: WritingBridge) {

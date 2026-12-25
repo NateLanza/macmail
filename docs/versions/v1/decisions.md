@@ -163,7 +163,7 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: a failure of the app's own while it decides whether to quit counts as no, and as yes while the Mac shuts down.
 - 2026-12-25, stage 2: with the second saving, a shutdown takes about 15 seconds at most, and not 13 as a line above says.
 - 2026-12-25, stage 2: the change between the demo and own accounts is refused when a draft cannot be saved, and not asked about as when quitting. Nobody has to change accounts at once.
-- 2026-12-25, stage 2: a draft that nobody has changed is thrown away after a crash too. Its quote was only in the window, so somebody could answer without noticing that the original is missing.
+- 2026-12-25, stage 2: a draft that nobody has changed is thrown away after a crash of the app too, but not when only the engine stops, because its window is still there. Its quote was only in the window, so somebody could answer without noticing that the original is missing.
 - 2026-12-25, stage 2: an own account has a name for its owner and one for the sidebar. Only the first is in From. When it is empty, From has the address alone, because "Work" says nothing to a recipient.
 - 2026-12-25, stage 2: a window for writing shows and uses the name that the account has now, and a draft that was begun with an older one goes out with the new one.
 - 2026-12-25, stage 2: the windows for writing get the name and address to send from in a list of their own. The list of accounts of the main window has only the names for the sidebar, so the two cannot be mixed up.

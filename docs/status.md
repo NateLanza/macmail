@@ -82,7 +82,6 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
 - The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
-- When only the engine process stops, a draft in a window that nobody has changed yet is thrown away with it. The window makes a new one of what is written then, but the message that it answers gets no mark.
 - Recipients are not completed from earlier mail.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.

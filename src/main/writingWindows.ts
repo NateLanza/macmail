@@ -82,8 +82,9 @@ export class WritingWindows {
     await this.open((await this.#engine.request('openDraft', { id: message })).id);
   }
 
-  /** After a crash: the drafts that had a window. */
+  /** When the app starts. After a crash there are drafts that had a window, and get one again. */
   async openAgain(): Promise<void> {
+    await this.#engine.request('forgetUnchangedDrafts', null);
     const drafts = await this.#engine.request('drafts', null);
     for (const { id, isOpen } of drafts.toReversed()) if (isOpen) await this.open(id);
   }
