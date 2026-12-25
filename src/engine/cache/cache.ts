@@ -61,9 +61,12 @@ export interface Place {
  */
 export class Cache {
   readonly #database: DatabaseSync;
+  readonly #onBody: () => void;
 
-  constructor(database: DatabaseSync) {
+  /** `onBody` is called after a body was saved. */
+  constructor(database: DatabaseSync, onBody: () => void = () => {}) {
     this.#database = database;
+    this.#onBody = onBody;
   }
 
   folders(account: string): CachedFolder[] {
@@ -342,6 +345,7 @@ export class Cache {
         INSERT OR REPLACE INTO bodies (message_id, source)
         SELECT id, ? FROM messages WHERE id = ?`)
       .run(source, messageId);
+    this.#onBody();
   }
 
   addDownload(account: string, minute: number, bytes: number, forgetBefore: number): void {

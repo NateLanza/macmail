@@ -70,15 +70,7 @@ export function readDetails(database: DatabaseSync, id: number): MessageDetails 
         EXISTS (SELECT 1 FROM bodies WHERE bodies.message_id = messages.id) AS downloaded
       FROM messages WHERE id = ?`)
     .get(id);
-  const places = database
-    .prepare(`
-      SELECT path, flags FROM (
-        SELECT folder_id, flags FROM placements WHERE message_id = ?1 AND is_hidden = 0
-        UNION ALL
-        SELECT folder_id, flags FROM shown WHERE message_id = ?1
-      ) JOIN folders ON folders.id = folder_id
-      ORDER BY path`)
-    .all(id);
+  const places = readPlaces(database, id);
   const [place] = places;
   if (!row || !place) return undefined;
   return {
@@ -90,12 +82,26 @@ export function readDetails(database: DatabaseSync, id: number): MessageDetails 
     messageId: row.header_id as string | null,
     inReplyTo: row.in_reply_to as string | null,
     references: String(row.reference_ids).split(' ').filter(Boolean),
-    folders: places.map(({ path }) => String(path)),
+    folders: places.map(({ path }) => path),
     downloaded: row.downloaded === 1,
   };
 }
 
-function readSummary(row: Row): MessageSummary {
+/** The folders in which the user sees a message, and its flags in each. */
+export function readPlaces(database: DatabaseSync, id: number): { path: string; flags: string }[] {
+  return database
+    .prepare(`
+      SELECT path, flags FROM (
+        SELECT folder_id, flags FROM placements WHERE message_id = ?1 AND is_hidden = 0
+        UNION ALL
+        SELECT folder_id, flags FROM shown WHERE message_id = ?1
+      ) JOIN folders ON folders.id = folder_id
+      ORDER BY path`)
+    .all(id)
+    .map(({ path, flags }) => ({ path: String(path), flags: String(flags) }));
+}
+
+export function readSummary(row: Row): MessageSummary {
   const flags = new Set(String(row.flags).split(' '));
   return {
     id: Number(row.id),

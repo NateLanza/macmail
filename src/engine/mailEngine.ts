@@ -8,14 +8,18 @@ import type {
   MailFolder,
   MessageDetails,
   MessagePage,
+  SearchQuery,
+  SearchResults,
   StatusEvent,
 } from '../shared/mail.ts';
 import { Actions } from './actions.ts';
 import { Cache } from './cache/cache.ts';
 import { ChangeList } from './cache/changes.ts';
 import { openCache } from './cache/schema.ts';
+import { search } from './cache/search.ts';
 import { readDetails, readFolders, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
+import { Indexer } from './indexer.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
 
 export { MissingFolderError } from './actions.ts';
@@ -49,6 +53,7 @@ interface Events {
 export class MailEngine extends EventEmitter<Events> {
   readonly #database: DatabaseSync;
   readonly #cache: Cache;
+  readonly #indexer: Indexer;
   readonly #changes: ChangeList;
   readonly #actions: Actions;
   readonly #clock: Clock;
@@ -63,12 +68,14 @@ export class MailEngine extends EventEmitter<Events> {
       throw new RangeError('Mail can be checked every 15 seconds to every 10 minutes');
     }
     this.#database = openCache(cachePath);
-    this.#cache = new Cache(this.#database);
+    this.#indexer = new Indexer(this.#database);
+    this.#cache = new Cache(this.#database, () => this.#indexer.wake());
     this.#changes = new ChangeList(this.#database);
     this.#actions = new Actions(this.#changes);
     this.#clock = clock;
     this.#checkEvery = checkEvery;
     this.#silenceLimit = silenceLimit;
+    this.#indexer.wake();
   }
 
   /** Returns at once. What happens next arrives as events. */
@@ -96,7 +103,8 @@ export class MailEngine extends EventEmitter<Events> {
 
   /** Stops all accounts and closes the cache. The engine cannot be used after this. */
   async stop(): Promise<void> {
-    await Promise.all([...this.#accounts.keys()].map((id) => this.stopAccount(id)));
+    const accounts = [...this.#accounts.keys()].map((id) => this.stopAccount(id));
+    await Promise.all([...accounts, this.#indexer.stop()]);
     this.#database.close();
   }
 
@@ -127,6 +135,14 @@ export class MailEngine extends EventEmitter<Events> {
   /** Part of a folder, newest first. `offset` counts from the newest message. */
   page(account: string, folder: string, offset: number, limit: number): MessagePage {
     return readPage(this.#database, account, folder, offset, limit);
+  }
+
+  /**
+   * Looks through the downloaded mail, newest first. Headers are found as soon as they are saved,
+   * and the text of a message a moment after it was downloaded.
+   */
+  search(query: SearchQuery): SearchResults {
+    return search(this.#database, query);
   }
 
   /** Undefined when the message is no longer in the cache. */

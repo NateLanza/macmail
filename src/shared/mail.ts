@@ -67,6 +67,33 @@ export interface MessagePage {
   messages: MessageSummary[];
 }
 
+export interface SearchQuery {
+  /**
+   * As typed. All words have to match, each the beginning of a word. Words in double quotes have to
+   * stand together. `from:`, `to:` and `subject:` limit the word after them to that part.
+   */
+  text: string;
+  /** All accounts when left out. */
+  account?: string;
+  /** A path. When left out, every folder but Trash and Junk. */
+  folder?: string;
+  /** Counts from the newest message found. */
+  offset: number;
+  limit: number;
+}
+
+export interface FoundMessage extends MessageSummary {
+  account: string;
+  /** The folders that hold it. */
+  folders: string[];
+}
+
+export interface SearchResults {
+  /** How many messages match in all. */
+  total: number;
+  messages: FoundMessage[];
+}
+
 export interface MessageDetails extends MessageSummary {
   cc: Address[];
   bcc: Address[];

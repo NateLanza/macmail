@@ -74,7 +74,8 @@ const migrations = [
     PRIMARY KEY (folder_id, uid)
   ) STRICT, WITHOUT ROWID;
   CREATE INDEX placements_by_date ON placements (folder_id, is_hidden, date, uid);
-  CREATE INDEX placements_by_message ON placements (message_id);
+  -- With all that a search has to know about a place.
+  CREATE INDEX placements_by_message ON placements (message_id, is_hidden, date);
 
   -- What the user asked for, oldest first, one row for each message. A row stays until the first
   -- check after the server has made the change. It repeats all it needs to find its message on the
@@ -126,6 +127,49 @@ const migrations = [
     -- The message exactly as the server has it.
     source BLOB NOT NULL
   ) STRICT;
+
+  -- The words of each message, under its id. The index keeps no copy of the text, so a row can be
+  -- replaced or deleted but not read back. The two last columns are empty until the body has been
+  -- read. The prefix is for the first letter that someone types, which is slow without it.
+  CREATE VIRTUAL TABLE search USING fts5 (
+    subject, sender, recipients, reply_to, body, attachments,
+    content = '', contentless_delete = 1, tokenize = 'unicode61 remove_diacritics 2', prefix = '1'
+  );
+  -- Every body replaces a row. At the usual 10 percent of replaced rows the index tidies up so
+  -- often that one message in a thousand takes some hundred milliseconds.
+  INSERT INTO search (search, rank) VALUES ('deletemerge', 40);
+
+  CREATE VIEW searchable_headers AS
+  SELECT
+    id,
+    subject,
+    (SELECT group_concat(concat_ws(' ', value ->> 'name', value ->> 'address'), ' ')
+      FROM json_each(messages.sender)) AS sender,
+    (SELECT group_concat(concat_ws(' ', value ->> 'name', value ->> 'address'), ' ')
+      FROM (
+        SELECT value FROM json_each(messages.recipients)
+        UNION ALL SELECT value FROM json_each(messages.cc)
+        UNION ALL SELECT value FROM json_each(messages.bcc)
+      )) AS recipients,
+    (SELECT group_concat(concat_ws(' ', value ->> 'name', value ->> 'address'), ' ')
+      FROM json_each(messages.reply_to)) AS reply_to
+  FROM messages;
+
+  CREATE TRIGGER message_added AFTER INSERT ON messages BEGIN
+    INSERT INTO search (rowid, subject, sender, recipients, reply_to)
+    SELECT * FROM searchable_headers WHERE id = new.id;
+  END;
+  CREATE TRIGGER message_deleted AFTER DELETE ON messages BEGIN
+    DELETE FROM search WHERE rowid = old.id;
+  END;
+
+  -- Bodies whose words are not in the index yet.
+  CREATE TABLE unindexed_bodies (
+    message_id INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE
+  ) STRICT;
+  CREATE TRIGGER body_added AFTER INSERT ON bodies BEGIN
+    INSERT OR IGNORE INTO unindexed_bodies (message_id) VALUES (new.message_id);
+  END;
 
   -- What was downloaded in each minute, for the limit on downloads.
   CREATE TABLE downloads (
