@@ -88,7 +88,8 @@ async function run(kind: keyof typeof kinds, moment: (typeof moments)[number]): 
     }
     for (let round = 1; round <= rounds; round++) {
       const subject = `Round ${round}`;
-      const ended = once(child, 'exit');
+      // What it did last can still be on its way, and all of it has arrived when the channel closes.
+      const ended = Promise.all([once(child, 'exit'), once(child, 'disconnect')]);
       const kill = () => child.kill('SIGKILL');
       let fewest = Number.POSITIVE_INFINITY;
       let endRule = () => {};
@@ -129,9 +130,9 @@ async function run(kind: keyof typeof kinds, moment: (typeof moments)[number]): 
         };
       }
       child.send(order);
-      const [code, signal] = await ended;
+      const [[code, signal]] = await ended;
       expect([code, signal]).toEqual([null, 'SIGKILL']);
-      // What it did last can still be on its way through the sockets.
+      // The same for the sockets.
       await new Promise((resolve) => setTimeout(resolve, 20));
       onReport = () => {};
       onServerChange = () => {};

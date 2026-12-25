@@ -675,6 +675,8 @@ test('the account check shows its lines, and its report can be copied', async ()
   await settings.close();
   await openSettings();
   await expect(async () => {
+    // One that begins before the other has ended is refused, and says so.
+    if (await button('Done').isVisible()) await button('Done').click();
     await button('Check This Account…').first().click();
     await button('Start the Check').click();
     await expect(button('Stop')).toBeVisible({ timeout: 1_000 });

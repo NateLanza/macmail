@@ -146,6 +146,41 @@ async function bringForward(): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * For a click in a message that was just shown. On GitHub's computers nothing came of it once, for a
+ * reason that is not known, and it never happened anywhere else. So it is done a second time, as a
+ * person would, and the log says what was seen of the first.
+ */
+async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<boolean>) {
+  const seen = await app.evaluateHandle(({ BrowserWindow }) => {
+    const seen: string[] = [];
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    contents?.on('before-mouse-event', (_, { type, x, y }) => {
+      seen.push(`${type} at ${x}, ${y}`);
+    });
+    contents?.on('will-frame-navigate', ({ url }) => seen.push(`to ${url}`));
+    contents?.on('update-target-url', (_, url) => seen.push(`over ${url || 'no link'}`));
+    return seen;
+  });
+  await act();
+  const works = expect.poll(hasWorked).toBe(true);
+  if (
+    await works.then(
+      () => true,
+      () => false,
+    )
+  ) {
+    return;
+  }
+  const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
+  const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
+  const place = await window.locator('.message iframe').boundingBox();
+  const events = await seen.jsonValue();
+  console.log('Nothing came of the mouse:', { events, frames: await Promise.all(frames), place });
+  await searchField().hover();
+  await act();
+}
+
 async function expectHarmless(sample: Sample, frame: Frame): Promise<void> {
   const address = frame.url();
   const before = await noted();
@@ -236,24 +271,9 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
 
   // Cleaning takes the target away. Without it, the click leaves an empty frame and no more.
   const frame = await showUncleaned('<a target="_self" href="https://evil.test/instead">Here</a>');
-  // This has failed once without a known reason, so a failure says how far the click came.
-  const seen = await app.evaluateHandle(({ BrowserWindow }) => {
-    const seen: string[] = [];
-    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
-    contents?.on('before-mouse-event', (_, { type, x, y }) => {
-      if (type !== 'mouseMove') seen.push(`${type} at ${x}, ${y}`);
-    });
-    contents?.on('will-frame-navigate', ({ url }) => seen.push(`to ${url}`));
-    return seen;
-  });
-  await frame.locator('a').click();
-  await expect
-    .poll(async () => {
-      const urls = window.frames().map((one) => one.url());
-      const isEmpty = urls[1] === 'chrome-error://chromewebdata/';
-      return isEmpty ? 'an empty frame' : { urls, seen: await seen.jsonValue() };
-    })
-    .toBe('an empty frame');
+  const isEmpty = async () => window.frames()[1]?.url() === 'chrome-error://chromewebdata/';
+  await withMouse(() => frame.locator('a').click(), isEmpty);
+  await expect.poll(isEmpty).toBe(true);
   expect((await noted()).opened).not.toContain('https://evil.test/instead');
   expect(await contacted(log)).toEqual([]);
 });
@@ -323,6 +343,34 @@ test('nothing but the frame can load a message, and only while it is shown', asy
   await window.evaluate(`location.assign(${JSON.stringify(second.url())})`);
   await window.waitForTimeout(300);
   expect(window.url()).toBe('app://macmail/index.html');
+});
+
+test('the address of a link shows as long as the mouse is on it, and no longer', async () => {
+  await launch();
+  const address = 'https://real.example/path';
+  const frame = await show('Links', mail('Links', `<p><a href="${address}">Here</a></p>`));
+  const link = window.locator('.link');
+  // What the page around knows of the mouse is that it was on the search field all the time.
+  await searchField().hover();
+  await frame.locator('a').hover();
+  await expect(link).toHaveText(address);
+  await searchField().hover();
+  await expect(link).toHaveText('');
+
+  await frame.locator('a').hover();
+  await expect(link).toHaveText(address);
+  // Something else comes to the place where the page around has last seen the mouse.
+  await window.evaluate(`document.querySelector('[type=search]').style.visibility = 'hidden'`);
+  await window.waitForTimeout(500);
+  await expect(link).toHaveText(address);
+
+  // Another message comes under the mouse, which does not move.
+  await deliver(app, 'demo-gmail', mail('Without', '<p>No link</p>'));
+  await window.evaluate("document.querySelector('[role=listbox]').focus()");
+  await expect(row(window, 'Without')).toBeVisible();
+  await window.keyboard.press('ArrowUp');
+  await expect(row(window, 'Without')).toHaveAttribute('aria-selected', 'true');
+  await expect(link).toHaveText('');
 });
 
 test('a link opens outside once for each real click, and its true address shows', async () => {
