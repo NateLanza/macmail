@@ -219,7 +219,7 @@ test('Quit Anyway loses only the last changes, and the window is back at the nex
 
 /** Has the page of this window break down as soon as it is saving, and waits for the next page. */
 async function breakWhileSaving(page: Page, begin: () => Promise<void>): Promise<void> {
-  await answerWith(app, 'saveDraft', 'late');
+  await answerWith(app, 'saveDraft', 'never');
   const contents = await app.browserWindow(page);
   await begin();
   await page.waitForTimeout(300);

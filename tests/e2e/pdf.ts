@@ -60,6 +60,8 @@ export function pdfPages(content: Buffer): { text: string; pictures: number }[] 
           text += font.letters.get(Number.parseInt(hex.slice(at, at + font.width), 16)) ?? '?';
         }
       }
+      // Some fonts have one sign for letters such as “fi”, so it depends on the computer.
+      text = text.replace(/[\ufb00-\ufb06]/g, (sign) => sign.normalize('NFKC'));
       return { text, pictures: [...stream(drawing).matchAll(/\/X\d+ Do/g)].length };
     });
 }

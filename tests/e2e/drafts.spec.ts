@@ -586,6 +586,24 @@ test('the account in From can be changed, and the draft goes with it', async () 
   expect(message?.from).toEqual({ name: 'Alex Marlow', address: 'alex@studio.example' });
 });
 
+test('after a recipient is removed, the keyboard stays where the user goes with it', async () => {
+  const page = await newMessage(app, window);
+  // As on a computer that is so busy that it draws late.
+  await page.evaluate(`{
+    const draw = requestAnimationFrame;
+    window.requestAnimationFrame = (done) => setTimeout(() => draw(done), 500);
+  }`);
+  await page.keyboard.type('kim@example.com, robin@example.com, sam@example.com,');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Delete');
+  const label = page.getByRole('button', { name: 'sam@example.com, edit' });
+  await expect(label).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(700);
+  await expect(field(page, 'To')).toBeFocused();
+});
+
 test('recipients are added, edited and removed with the keyboard alone', async () => {
   const page = await newMessage(app, window);
   const names = () => page.getByRole('group', { name: 'To:' }).locator('.recipient-name');

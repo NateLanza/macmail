@@ -207,11 +207,14 @@ export async function kill(app: ElectronApplication): Promise<void> {
   await ended;
 }
 
-/** Has the main process answer a call of the writing windows in another way, until it is undone. */
+/**
+ * Has the main process answer a call of the writing windows in another way, until it is undone.
+ * `never` does not do what was asked either.
+ */
 export const answerWith = (
   app: ElectronApplication,
   name: keyof WritingCalls,
-  how: 'failure' | 'late' | 'as-before',
+  how: 'failure' | 'late' | 'never' | 'as-before',
 ) =>
   app.evaluate(
     ({ ipcMain }, [name, how]) => {
@@ -226,6 +229,7 @@ export const answerWith = (
       const failure = { code: 'failed', message: 'The disk is full.' };
       const changed = async (...values: unknown[]) => {
         if (how === 'failure') return { ok: false, failure };
+        if (how === 'never') return new Promise(() => {});
         await new Promise((resolve) => setTimeout(resolve, 800));
         return before(...values);
       };

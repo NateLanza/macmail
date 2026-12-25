@@ -1,4 +1,5 @@
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { isUnfinished, readRecipients, recipientText } from './recipients.ts';
 import { useSuggestions } from './suggestions.ts';
 import { nameOf, oneLine } from './words.ts';
@@ -30,9 +31,10 @@ export function Recipients({ writing, kind }: RecipientsProps) {
   }
 
   function remove(at: number): void {
-    writing.removeRecipient(kind, at);
-    // After the label is gone, the next one has its place.
-    requestAnimationFrame(() => goTo(at));
+    // The label is gone after this, and the next one has its place. To wait for a frame instead would
+    // take the keyboard away from where the user has gone meanwhile.
+    flushSync(() => writing.removeRecipient(kind, at));
+    goTo(at);
   }
 
   function edit(at: number): void {
