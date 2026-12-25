@@ -13,6 +13,7 @@ import {
   deliver,
   idOf,
   launchApp,
+  openSelfTest,
   root,
   setServer,
   subjects,
@@ -438,6 +439,22 @@ test('the main window opens where it was', async () => {
   await window.waitForTimeout(1_000);
   await restart();
   expect(await bounds()).toEqual(wanted);
+});
+
+test('a window that is asked for while it closes opens again', async () => {
+  // Another window keeps the app alive on a system that is not a Mac.
+  await openSelfTest(app);
+  const opened = app.waitForEvent('window');
+  await app.evaluate(({ app, BrowserWindow }) => {
+    const main = BrowserWindow.getAllWindows().find((one) =>
+      one.webContents.getURL().endsWith('/index.html'),
+    );
+    main?.close();
+    app.emit('activate', {}, false);
+  });
+  window = await opened;
+  await upToDate(window);
+  expect(app.windows()).toHaveLength(2);
 });
 
 test('on a Mac the app stays open without a window, and a click in the Dock opens it', async () => {

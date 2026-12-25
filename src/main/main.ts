@@ -1,5 +1,7 @@
+import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import {
   app,
   BrowserWindow,
@@ -43,6 +45,8 @@ const previews = new Previews(join(app.getPath('userData'), 'previews'));
 const results = new Map<CheckId, CheckResult>();
 /** The window of each page. There is one of each at most. */
 const windows = new Map<string, BrowserWindow>();
+/** Those that are being closed. It takes a moment until they are. */
+const going = new WeakSet<BrowserWindow>();
 
 function startEngine() {
   // The self-test needs no mail, so its engine gets no folder to keep any in.
@@ -71,17 +75,34 @@ function finishedResults(): CheckResult[] {
   return checkIds.flatMap((id) => results.get(id) ?? []);
 }
 
-/** Opens a page in a window. Undefined when it has one, which comes forward. */
-function openWindow(
+/** The window of a page, but not one that is about to go: nothing can be done with that. */
+function openPage(page: string): BrowserWindow | undefined {
+  const window = windows.get(page);
+  return window && !going.has(window) && !window.isDestroyed() ? window : undefined;
+}
+
+/**
+ * Opens a page in a window. When it has one, that comes forward, and one that is about to go makes
+ * way first. A new window is prepared before anything can happen in it.
+ */
+async function openWindow(
   page: string,
   options: Electron.BrowserWindowConstructorOptions,
-): BrowserWindow | undefined {
-  const open = windows.get(page);
+  prepare: (window: BrowserWindow) => void = () => {},
+): Promise<void> {
+  const open = openPage(page);
   if (open) {
     if (open.isMinimized()) open.restore();
     open.show();
     open.focus();
-    return undefined;
+    return;
+  }
+  const last = windows.get(page);
+  if (last) {
+    await once(last, 'closed');
+    // Its name is free only a moment after it says that it is closed.
+    await pause(50);
+    return openWindow(page, options, prepare);
   }
   const window = new BrowserWindow({
     ...options,
@@ -95,15 +116,18 @@ function openWindow(
     },
   });
   windows.set(page, window);
+  window.once('close', () => going.add(window));
+  // On a Mac a window can lose its page a while before it is closed.
+  window.webContents.once('destroyed', () => going.add(window));
   window.once('closed', () => windows.delete(page));
   window.once('ready-to-show', () => window.show());
+  prepare(window);
   // It fails only when the window is closed before its page is there.
   window.loadURL(`${windowOrigin}/${page}`).catch(() => {});
-  return window;
 }
 
 function openMainWindow(): void {
-  const window = openWindow(pages.main, {
+  const options: Electron.BrowserWindowConstructorOptions = {
     width: 1_100,
     height: 720,
     minWidth: 700,
@@ -115,26 +139,28 @@ function openMainWindow(): void {
     // Electron keeps the size and place of a window under its name.
     name: 'main',
     windowStatePersistence: true,
+  };
+  void openWindow(pages.main, options, (window) => {
+    window.webContents.on('before-input-event', (_, { type, key, control, meta, alt, shift }) => {
+      // The page does not hear the keys that are pressed inside the frame of the message.
+      const isInMessage = window.webContents.focusedFrame?.parent != null;
+      const isPlain = !(control || meta || alt || shift);
+      if (type === 'keyDown' && isPlain && isInMessage && ['Backspace', 'Delete'].includes(key)) {
+        const command: ChosenCommand = { name: 'delete', isByShortcut: true };
+        window.webContents.send(eventChannels.onCommand, command);
+      }
+    });
+    window.once('closed', () =>
+      showMenuState(Menu.getApplicationMenu(), { enabled: [], other: [] }),
+    );
   });
-  window?.webContents.on('before-input-event', (_, { type, key, control, meta, alt, shift }) => {
-    // The page does not hear the keys that are pressed inside the frame of the message.
-    const isInMessage = window.webContents.focusedFrame?.parent != null;
-    const isPlain = !(control || meta || alt || shift);
-    if (type === 'keyDown' && isPlain && isInMessage && ['Backspace', 'Delete'].includes(key)) {
-      const command: ChosenCommand = { name: 'delete', isByShortcut: true };
-      window.webContents.send(eventChannels.onCommand, command);
-    }
-  });
-  window?.once('closed', () =>
-    showMenuState(Menu.getApplicationMenu(), { enabled: [], other: [] }),
-  );
 }
 
 const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
 
 function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();
-  if (window && window === windows.get(pages.main)) {
+  if (window && window === openPage(pages.main)) {
     window.webContents.send(eventChannels.onCommand, { name, isByShortcut });
     return;
   }
@@ -196,7 +222,7 @@ async function openApp(): Promise<void> {
   }
   openMainWindow();
   app.on('activate', () => {
-    if (!windows.has(pages.main)) openMainWindow();
+    if (!openPage(pages.main)) openMainWindow();
   });
   app.on('second-instance', openMainWindow);
 }
