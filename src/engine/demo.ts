@@ -76,10 +76,13 @@ export class Demo {
         if (!areServersOn) await demo.#stopServer(account.id);
       }
       onEngine?.(engine);
-      for (const { id, kind } of accounts) {
+      for (const { id, kind, name } of accounts) {
         const { host, port, user, password, smtp } = demo.#server(id);
-        const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
-        engine.startAccount({ id, kind, host, port, user, password, encryption: 'none', outgoing });
+        const encryption = 'none';
+        const outgoing = { host, port: smtp.port, encryption } as const;
+        const addresses = [{ name, address: user }];
+        const signIn = { host, port, user, password, encryption } as const;
+        engine.startAccount({ id, kind, ...signIn, outgoing, addresses });
       }
       return demo;
     } catch (error) {

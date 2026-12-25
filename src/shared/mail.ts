@@ -1,5 +1,7 @@
 /** What windows know about mail, as plain data that can be sent between processes. */
 
+import type { DraftChange } from './drafts.ts';
+
 export const folderRoles = [
   'inbox',
   'all',
@@ -194,6 +196,7 @@ export type MailEvent =
   | ({ type: 'changed' } & ChangedEvent)
   | ({ type: 'status' } & StatusEvent)
   | ({ type: 'change-failed' } & ChangeFailedEvent)
+  | ({ type: 'draft' } & DraftChange)
   /**
    * Everything has to be read again: the background process was started anew, or the demo mail was
    * reset. After a reset an id can stand for another message, so `sameIds` is false and what a

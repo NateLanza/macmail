@@ -26,6 +26,11 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - Away from a Mac, `safeStorage.isAsyncEncryptionAvailable()` says yes also when there is no keyring. Only `getSelectedStorageBackend()` tells: `basic_text` is a key that everybody knows. The async calls work with it without `setUsePlainTextEncryption`. (Linux, 2026-12-25)
 - `imapflow` 2.15 signs in without encryption when a server offers no STARTTLS, unless `doSTARTTLS` is true. Then it ends the connection before the password. (2026-12-25)
 - `imapflow` leaves what is empty in `clientInfo` out of the `ID` command, and otherwise fills in its own name and version and the system's. (2026-12-25)
+- A page can edit a text in a frame with `sandbox="allow-same-origin"` in which no script runs. Typing, shortcuts, the clipboard, undo, `MutationObserver` and `blob:` pictures work there. Squire 2.4 takes its `document` and its classes from the page that it runs in, so its module has to be given those of the frame. (Linux, 2026-12-25)
+- A document without a window, from `DOMParser` or `createHTMLDocument`, has the content policy of the page that made it. Without `style-src-attr 'unsafe-inline'` its `style` attributes do nothing, also after they were moved into a document that allows them. (Linux, 2026-12-25)
+- A page can open the dialog for choosing files only just after the user did something in it. A menu item does not count, and `executeJavaScript` with its second argument set to true does. (Linux, 2026-12-25)
+- Typing in a message with 600 lines of its own and 176 KB of a quote with 2,400 cells took 10 ms from the key to the painted picture in the middle of 60 keys, and 15 to 33 ms at most in several runs, while the draft was being saved too. `tests/e2e/writing.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- Playwright's `page.close()` closes an Electron window without its `close` event. (2026-12-25)
 
 ## Read, not measured
 

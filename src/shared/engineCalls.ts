@@ -1,5 +1,6 @@
 import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallErrorCode } from './callError.ts';
+import type { AnswerKind, Draft, DraftFields, DraftSummary, StartedDraft } from './drafts.ts';
 import type {
   Account,
   FolderRole,
@@ -12,6 +13,7 @@ import type {
   SearchQuery,
   SearchResults,
 } from './mail.ts';
+import type { OutgoingFile } from './outbox.ts';
 import type { NewAccount, OwnAccount, Settings, SignInProblem } from './settings.ts';
 
 /** Messages between the main process and the engine process. */
@@ -86,6 +88,23 @@ export interface EngineRequests {
   source: { params: { id: number }; result: string };
   /** One attachment, or all of them. */
   attachments: { params: { id: number; index: number | null }; result: AttachmentFile[] };
+  drafts: { params: null; result: DraftSummary[] };
+  makeDraft: { params: { account: string }; result: Draft };
+  /** Starts one from a message. */
+  answer: { params: { kind: AnswerKind; id: number }; result: StartedDraft };
+  /** For a message in the folder for drafts. */
+  openDraft: { params: { id: number }; result: Draft };
+  /** From here on `id` is that of a draft. */
+  readDraft: { params: { id: number }; result: Draft };
+  saveDraft: { params: { id: number; fields: DraftFields }; result: null };
+  addDraftFile: { params: { id: number; file: OutgoingFile }; result: number };
+  removeDraftFile: { params: { id: number; fileId: number }; result: null };
+  /** Makes one with all of this in it. It is not thrown away when nothing in it is changed. */
+  addDraft: { params: { fields: DraftFields; files: OutgoingFile[] }; result: Draft };
+  closeDraft: { params: { id: number }; result: null };
+  discardDraft: { params: { id: number }; result: null };
+  /** Resolves with the id in the outbox. The message goes after `delay` milliseconds. */
+  sendDraft: { params: { id: number; delay: number }; result: number };
   resetDemo: { params: null; result: null };
   /** Saves everything and closes the databases. The engine answers nothing after this. */
   stop: { params: null; result: null };

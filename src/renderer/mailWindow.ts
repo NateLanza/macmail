@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Bridge } from '../shared/bridge.ts';
 import type { CallFailure } from '../shared/callError.ts';
 import type { CommandName, MenuState } from '../shared/commands.ts';
+import type { AnswerKind, DraftSummary } from '../shared/drafts.ts';
 import type {
   Account,
   AccountStatus,
@@ -98,6 +99,8 @@ export interface State {
   isSearchEverywhere: boolean;
   list: MessageList | undefined;
   open: OpenMessage | undefined;
+  /** All of them, those of the folders too. */
+  drafts: readonly DraftSummary[];
   notice: { text: string; canUndo: boolean } | undefined;
   problems: readonly Problem[];
   dialog: Dialog | undefined;
@@ -175,6 +178,16 @@ export function folderOf({ list, folders }: Pick<State, 'list' | 'folders'>) {
   return folders[list.view.account]?.find(({ path }) => path === list.view.folder);
 }
 
+/** The drafts of the shown folder that are only on this computer, so that no list has them. */
+export function draftsOnlyHere(state: Pick<State, 'list' | 'folders' | 'drafts'>) {
+  const { list, drafts } = state;
+  if (!list || list.view.search || folderOf(state)?.role !== 'drafts') return [];
+  return drafts.filter(
+    ({ account, isCopied, isInFolder }) =>
+      account === list.view.account && !isCopied && !isInFolder,
+  );
+}
+
 /** Which accounts messages of the list belong to. */
 function accountsOf(list: MessageList, ids: readonly number[]): string[] {
   if (!list.view.search) return [list.view.account];
@@ -182,14 +195,24 @@ function accountsOf(list: MessageList, ids: readonly number[]): string[] {
   return [...new Set(found)];
 }
 
+/** Whether a message is in the folder for this. A message that was found can be in several. */
+function isIn(state: State, id: number, role: FolderRole): boolean {
+  const { list, folders } = state;
+  if (!list?.view.search) return folderOf(state)?.role === role;
+  const found = list.rows.get(id) as FoundMessage | undefined;
+  const path = found && folders[found.account]?.find((one) => one.role === role)?.path;
+  return path !== undefined && found?.folders.includes(path) === true;
+}
+
 /** Archiving leaves these alone, or means nothing there. */
 const notArchived: readonly FolderRole[] = ['archive', 'drafts', 'sent', 'junk', 'trash'];
 
 /** What can be done with these messages now, and which commands do the opposite. */
 export function menuState(state: State, ids: readonly number[]): MenuState {
-  const { list, open, layout } = state;
+  const { list, open, layout, accounts } = state;
   const enabled: CommandName[] = ['undo', 'redo', 'delete', 'select-all'];
   enabled.push('search', 'sidebar', 'check', 'inbox');
+  if (accounts.length > 0) enabled.push('new');
   const other: CommandName[] = [];
   if (!layout.isSidebarShown) other.push('sidebar');
   if (open) {
@@ -207,6 +230,12 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
     if (rows.length > 0 && rows.every(({ unread }) => !unread)) other.push('read');
     if (rows.length > 0 && rows.every(({ flagged }) => flagged)) other.push('flag');
     if (role === 'junk') other.push('junk');
+    const [id, another] = ids;
+    if (id !== undefined && another === undefined) {
+      if (isIn(state, id, 'drafts')) enabled.push('edit-draft');
+      else enabled.push('reply', 'reply-all', 'forward');
+      if (isIn(state, id, 'sent')) enabled.push('again');
+    }
   }
   return { enabled, other };
 }
@@ -226,6 +255,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     isSearchEverywhere: true,
     list: undefined,
     open: undefined,
+    drafts: [],
     notice: undefined,
     problems: [],
     dialog: undefined,
@@ -316,6 +346,15 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     }
     return load();
   }
+
+  /** A draft that somebody else has thrown away is told as an event too, so nothing is read twice. */
+  const loadDrafts = oneAtATime(async () => {
+    try {
+      set({ drafts: await macmail.drafts() });
+    } catch (failure) {
+      readingFailed(failure as CallFailure);
+    }
+  });
 
   /** Goes to an Inbox when no folder is open, or when the open one is gone. */
   function settleView(): void {
@@ -829,6 +868,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         return;
       case 'inbox':
         return openInbox();
+      case 'new':
+        return writeNew();
       default:
         return inOrder(() => carryOutInOrder(name, chosen ?? selectedIds()));
     }
@@ -858,11 +899,35 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       }
       case 'delete-forever':
         return file({ type: 'delete-forever' }, ids);
+      case 'reply':
+      case 'reply-all':
+      case 'forward':
+      case 'again':
+      case 'edit-draft':
+        return write(name, ids[0]);
       case 'move': {
         const [account] = state.list ? accountsOf(state.list, ids) : [];
         if (account !== undefined) set({ dialog: { kind: 'move', account, ids } });
       }
     }
+  }
+
+  /** Opens a window for writing. */
+  async function write(name: AnswerKind | 'edit-draft', id: number | undefined): Promise<void> {
+    if (id === undefined) return;
+    try {
+      if (name === 'edit-draft') await macmail.editMessage(id);
+      else await macmail.answerMessage(name, id);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
+  /** From the account that is shown. */
+  function writeNew(): void {
+    const { accounts, list } = get();
+    const account = accounts.find(({ id }) => id === list?.view.account) ?? accounts[0];
+    if (account) macmail.newMessage(account.id).catch(tell);
   }
 
   function openInbox(): void {
@@ -932,6 +997,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         whatFailed({ action, reason }, count, name),
       );
     }
+    if (event.type === 'draft') void loadDrafts();
     if (event.type === 'everything-changed') {
       undoable = [];
       if (event.sameIds) void readAllAgain();
@@ -941,6 +1007,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   async function readAllAgain(): Promise<void> {
     set(({ notice }) => ({ notice: notice && { ...notice, canUndo: false } }));
+    void loadDrafts();
     await loadAll();
     void current?.refresh();
     const { open } = get();
@@ -954,6 +1021,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     set({ dialog: undefined, notice: undefined, problems: [], dragged: undefined });
     closeList();
     void loadAll();
+    void loadDrafts();
   }
 
   function closeList(): void {
@@ -978,6 +1046,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     const stops = [macmail.onMailEvent(heard), use.subscribe(tellMenu)];
     tellMenu();
     void loadAll();
+    void loadDrafts();
     return () => {
       for (const stop of stops) stop();
     };
@@ -1003,6 +1072,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     stopDragging: () => set({ dragged: undefined }),
     setLayout,
     openSettings,
+    editDraft: (id: number) => void macmail.editDraft(id).catch(tell),
     networkReturned: () => void macmail.networkReturned().catch(() => {}),
     dismissNotice: () => set({ notice: undefined }),
     dismissProblem: (key: string) =>

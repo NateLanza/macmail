@@ -44,6 +44,9 @@ test('an account is added while the engine runs, and signs in again only when it
   await own.save({ ...kim, name: 'Home' });
   expect(own.accounts()).toMatchObject([{ name: 'Home', status: { state: 'up-to-date' } }]);
   expect(signIns()).toBe(before);
+  // What is written from now on has the new name.
+  const { drafts } = own.engine.outbox;
+  expect(drafts.make('kim').fields.from).toEqual({ name: 'Home', address: fake.user });
 
   await own.save({ ...kim, password: 'wrong' });
   await until(() => state() === 'sign-in-refused');

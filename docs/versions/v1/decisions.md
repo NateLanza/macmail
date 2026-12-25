@@ -127,3 +127,16 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: in the demo the account check says that encryption failed, because the fake servers have none. The line is true, and the check has no exceptions.
 - 2026-12-25, stage 2: the sample of what a paste becomes stands on white in dark mode too, because its colors were chosen for that. Its picture is a frame with a text, because the page may load none.
 - 2026-12-25, stage 2: the STARTTLS and "none" rules for reading and sending are one function and one type, and the `ID` command says only the name of the app.
+- 2026-12-25, stage 2: the text of a message is edited in a frame where no script can run, by the page around it. A mistake in cleaning a quote or a paste then does not reach the page that can send mail.
+- 2026-12-25, stage 2: a window for writing never names its draft. The main process knows which one belongs to it, so no call can be made for another.
+- 2026-12-25, stage 2: the policy of the writing page allows `style` attributes, because the message is put together in documents that have the policy of their page. Style sheets inside a page and pictures are allowed only in the frame.
+- 2026-12-25, stage 2: a quote that nobody has touched is sent letter by letter as `cleanHtml` leaves it, with what was not loaded put back. In the window its style sheets are limited to it with `@scope`. In the message they are not, because many mail programs do not know that.
+- 2026-12-25, stage 2: the message is made anew from the editor's document with a list of what may be in it. So a class or an empty element of the editor cannot get into it.
+- 2026-12-25, stage 2: a draft of another mail program is read like a paste with everything on, apart from its quotes, which stay as they are.
+- 2026-12-25, stage 2: before a message is sent it is saved once more, whether something changed or not, because only what is on the disk is sent.
+- 2026-12-25, stage 2: a question that was answered with yes is not asked again in the same window. Deleting a draft is the exception.
+- 2026-12-25, stage 2: a picture that was deleted from the text stays with the draft until the window closes or the message is sent, so that undo can bring it back.
+- 2026-12-25, stage 2: a file is attached with a type and a name as the system gives them, and pictures wider than 640 pixels are shown smaller. The picture itself is not changed.
+- 2026-12-25, stage 2: pasted text takes the look of the text at the cursor. In a list its lines become items.
+- 2026-12-25, stage 2: the margins next to a list that is kept make no empty line, as next to a heading, because the list has space of its own.
+- 2026-12-25, stage 2: the page of a window for writing hears its shortcuts itself, and the menu bar only shows them. Send and Send Again have the same shortcut, as in Apple Mail, and the window in front decides.

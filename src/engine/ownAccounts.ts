@@ -67,6 +67,7 @@ export class OwnAccounts {
     const before = this.#accounts.get(account.id);
     if (before && sameServers(before, account)) {
       this.#accounts.set(account.id, account);
+      this.engine.outbox.drafts.saveAddresses(account.id, addressesOf(account));
       // The server can have changed its mind about the same password.
       this.engine.signInAgain(account.id);
       return;
@@ -113,10 +114,17 @@ export function toSettings(
   id: string,
 ): AccountSettings {
   const { kind, address, password, incoming, outgoing } = account;
-  return { id, kind, ...incoming, user: address, password, outgoing };
+  const addresses = addressesOf(account);
+  return { id, kind, ...incoming, user: address, password, outgoing, addresses };
 }
 
+/** Who a message is from: the address, with the name that the user has given the account. */
+const addressesOf = ({ name, address }: NewAccount) => [{ name, address }];
+
 const sameServers = (a: AccountSetup, b: AccountSetup) => {
-  const servers = (one: AccountSetup) => JSON.stringify(toSettings(one, one.id));
+  const servers = (one: AccountSetup) => {
+    const { addresses, ...rest } = toSettings(one, one.id);
+    return JSON.stringify(rest);
+  };
   return servers(a) === servers(b);
 };

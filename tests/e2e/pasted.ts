@@ -27,7 +27,6 @@ const webPage: PastedSample = {
     '<div>Visiting the lighthouse</div>',
     '<div><br></div>',
     '<div>The tower is open from May to September. Tickets are sold <a href="https://tickets.example.com/tower?day=1&amp;kind=all">online</a> only.</div>',
-    '<div><br></div>',
     '<ul>',
     '<li>Wear warm clothes</li>',
     '<li>Bring water<ul><li>but no glass</li></ul></li>',

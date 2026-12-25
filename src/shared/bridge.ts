@@ -1,6 +1,7 @@
 import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallFailure } from './callError.ts';
 import type { ChosenCommand, CommandName, MenuState, TextEdit } from './commands.ts';
+import type { AnswerKind, DraftSummary } from './drafts.ts';
 import type {
   Account,
   MailAction,
@@ -21,6 +22,7 @@ import type {
   SettingsView,
   SignInProblem,
 } from './settings.ts';
+import type { WritingCalls, WritingEvents } from './writing.ts';
 
 /**
  * What the main window can ask for. The main process checks every argument. A call that fails
@@ -63,6 +65,16 @@ export interface MailCalls {
   saveAllAttachments(id: number): Promise<boolean>;
   /** Shows it with Quick Look, on a Mac. */
   previewAttachment(id: number, index: number): Promise<void>;
+
+  /** Opens a window for a new message from this account. */
+  newMessage(account: string): Promise<void>;
+  /** The same for one that answers a message, passes it on or sends it again. */
+  answerMessage(kind: AnswerKind, id: number): Promise<void>;
+  /** The same for a message in the folder for drafts. */
+  editMessage(id: number): Promise<void>;
+  drafts(): Promise<DraftSummary[]>;
+  /** The same for one of `drafts`. */
+  editDraft(id: number): Promise<void>;
 
   setMenuState(state: MenuState): Promise<void>;
   /** Opens the menu of a message at the pointer. Resolves with what was chosen, when it closes. */
@@ -140,7 +152,11 @@ export const pages = {
   main: 'index.html',
   selfTest: 'self-test.html',
   settings: 'settings.html',
+  writing: 'writing.html',
 } as const;
+
+/** What is inside the frame of a writing window, in which its text is edited. */
+export const writingFrame = 'writing-text.html';
 
 export const mailCallNames = [
   'accounts',
@@ -160,6 +176,11 @@ export const mailCallNames = [
   'saveAttachment',
   'saveAllAttachments',
   'previewAttachment',
+  'newMessage',
+  'answerMessage',
+  'editMessage',
+  'drafts',
+  'editDraft',
   'setMenuState',
   'openMessageMenu',
   'editText',
@@ -187,6 +208,19 @@ export const settingsCallNames = [
   'accent',
 ] as const satisfies readonly (keyof SettingsCalls)[];
 
+export const writingCallNames = [
+  'startWriting',
+  'saveDraft',
+  'addDraftFile',
+  'removeDraftFile',
+  'replaceDraft',
+  'sendDraft',
+  'deleteDraft',
+  'paste',
+  'finishSaving',
+  'writingAccent',
+] as const satisfies readonly (keyof WritingCalls)[];
+
 /** The channel of a call is its name with this in front. */
 export const callPrefix = 'call:';
 
@@ -196,7 +230,8 @@ export const eventChannels = {
   onLinkTarget: 'event:link-target',
   onSettingsEvent: 'event:settings',
   onCheckLine: 'event:check-line',
-} as const satisfies Record<keyof (MailEvents & SettingsEvents), string>;
+  onWritingEvent: 'event:writing',
+} as const satisfies Record<keyof (MailEvents & SettingsEvents & WritingEvents), string>;
 
 /**
  * What the main process answers a call with. An error would lose its code on the way, and Electron

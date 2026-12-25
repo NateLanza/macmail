@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Bridge } from '../shared/bridge.ts';
 import type { CallFailure } from '../shared/callError.ts';
+import type { DraftSummary } from '../shared/drafts.ts';
 import type {
   Account,
   FolderRole,
@@ -12,6 +13,7 @@ import type {
 } from '../shared/mail.ts';
 import {
   createMailWindow,
+  draftsOnlyHere,
   firstInbox,
   isTouched,
   type MailWindow,
@@ -37,6 +39,8 @@ function fakeMail() {
     ['a Work', [30]],
     ['a Trash', [40]],
     ['a Junk', []],
+    ['a Drafts', [50]],
+    ['a Sent', [60]],
     ['b INBOX', [12, 11]],
     ['b Trash', []],
   ]);
@@ -45,6 +49,8 @@ function fakeMail() {
     Trash: 'trash',
     Junk: 'junk',
     Archive: 'archive',
+    Drafts: 'drafts',
+    Sent: 'sent',
   };
   const unread = new Set([5, 4]);
   const undos: (() => void)[] = [];
@@ -136,6 +142,11 @@ function fakeMail() {
     networkReturned: vi.fn(async () => {}),
     setMenuState: vi.fn(async () => {}),
     openSettings: vi.fn(async () => {}),
+    drafts: vi.fn(async (): Promise<DraftSummary[]> => []),
+    newMessage: vi.fn(async () => {}),
+    answerMessage: vi.fn(async () => {}),
+    editMessage: vi.fn(async () => {}),
+    editDraft: vi.fn(async () => {}),
     openMessageMenu: vi.fn(async (): Promise<string | null> => null),
     onMailEvent: (listener: typeof tell) => {
       tell = listener;
@@ -683,4 +694,64 @@ test('when deleting forever is turned off, it is said where to turn it on', asyn
   expect(fake.calls.openSettings).toHaveBeenCalledOnce();
   expect(state().problems).toEqual([]);
   expect(order()).toEqual([40]);
+});
+
+test('a message can be answered where that makes sense, and one at a time', async () => {
+  const writing = ['new', 'reply', 'reply-all', 'forward', 'again', 'edit-draft'];
+  const offered = (ids: number[]) =>
+    menuState(state(), ids).enabled.filter((name) => writing.includes(name));
+  expect(offered([])).toEqual(['new']);
+  expect(offered([5])).toEqual(['new', 'reply', 'reply-all', 'forward']);
+  expect(offered([5, 4])).toEqual(['new']);
+  mail.openFolder('a', 'Drafts');
+  await settle();
+  expect(offered([50])).toEqual(['new', 'edit-draft']);
+  mail.openFolder('a', 'Sent');
+  await settle();
+  expect(offered([60])).toEqual(['new', 'reply', 'reply-all', 'forward', 'again']);
+  // In a search of all folders, the message itself says where it is.
+  mail.setSearchText('Subject');
+  await vi.advanceTimersByTimeAsync(150);
+  expect(offered([60])).toContain('again');
+  expect(offered([50])).toEqual(['new', 'edit-draft']);
+  expect(offered([5])).not.toContain('again');
+});
+
+test('writing opens a window for the selected message, or from the shown account', async () => {
+  mail.openFolder('b', 'INBOX');
+  await settle();
+  await mail.carryOut('new');
+  mail.select(only(12));
+  await mail.carryOut('reply-all');
+  await mail.carryOut('again');
+  await mail.carryOut('edit-draft');
+  expect(fake.calls.newMessage.mock.calls).toEqual([['b']]);
+  expect(fake.calls.answerMessage.mock.calls).toEqual([['reply-all', 12]]);
+  expect(fake.calls.editMessage).not.toHaveBeenCalled();
+  mail.openFolder('a', 'Drafts');
+  await settle();
+  fake.calls.editMessage.mockRejectedValueOnce(failure('too-late', 'It was sent.'));
+  await mail.carryOut('edit-draft', [50]);
+  expect(fake.calls.editMessage).toHaveBeenCalledExactlyOnceWith(50);
+  expect(state().problems.map(({ key }) => key)).toEqual(['It was sent.']);
+});
+
+test('drafts that no folder has are shown with the drafts of their account', async () => {
+  const draft = (id: number, change: Partial<DraftSummary>): DraftSummary => ({
+    ...{ id, account: 'a', subject: '', to: [], cc: [], bcc: [], changedAt: id },
+    ...{ isCopied: false, isInFolder: false, isOpen: false },
+    ...change,
+  });
+  const drafts = [
+    draft(1, {}),
+    draft(2, { account: 'b' }),
+    draft(3, { isCopied: true, isInFolder: true }),
+    draft(4, { isInFolder: true }),
+  ];
+  fake.calls.drafts.mockResolvedValue(drafts);
+  fake.tell({ type: 'draft', account: 'a', id: 1, draft: null });
+  await settle();
+  expect(draftsOnlyHere(state())).toEqual([]);
+  mail.openFolder('a', 'Drafts');
+  expect(draftsOnlyHere(state()).map(({ id }) => id)).toEqual([1]);
 });

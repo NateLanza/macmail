@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import MailComposer, { type MailComposerOptions } from 'nodemailer/lib/mail-composer';
 import MimeNode from 'nodemailer/lib/mime-node';
+import { isAddress } from '../../shared/address.ts';
 import { CallError } from '../../shared/callError.ts';
 import type { Address } from '../../shared/mail.ts';
+import { mostBytes } from '../../shared/messageSize.ts';
 import type { OutboxRecipient, OutgoingFile, OutgoingMessage } from '../../shared/outbox.ts';
 import type { DraftVersion } from './draftStore.ts';
 
@@ -27,9 +29,6 @@ export function draftOf(
   const isOurs = mark && messageId?.startsWith(`<${mark}.${version}@`);
   return isOurs ? { mark, version: Number(version) } : undefined;
 }
-
-/** In bytes, as it is sent. Files take about a third more there than on the disk. */
-const mostBytes = 25_000_000;
 
 export interface FinishedMessage {
   messageId: string;
@@ -168,8 +167,7 @@ function checkAddress({ name, address }: Address): Address {
 
 /** As servers want it: a domain with other letters is written in ASCII. */
 function normalize(address: string): string | undefined {
-  // The library would read more than one address, or a name, from a text with these.
-  if (!/^[^\s<>(),;:"\\[\]@\p{Cc}]+@[^\s<>(),;:"\\[\]@\p{Cc}]+$/u.test(address)) return undefined;
+  if (!isAddress(address)) return undefined;
   const { to } = new MimeNode('text/plain')
     .setEnvelope({ to: [{ name: '', address }] })
     .getEnvelope();

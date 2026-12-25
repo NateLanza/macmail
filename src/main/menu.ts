@@ -1,5 +1,6 @@
 import type { Menu, MenuItemConstructorOptions } from 'electron';
 import {
+  answers,
   type CommandName,
   isTextEdit,
   type MenuCommand,
@@ -59,7 +60,7 @@ export function menuTemplate(
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
-        { role: 'pasteAndMatchStyle' },
+        { id: 'match-style', role: 'pasteAndMatchStyle' },
         standard('delete'),
         standard('selectAll'),
       ],
@@ -137,6 +138,10 @@ export function showMenuState(menu: Menu | null, state: MenuState): void {
   }
 }
 
+/** Deleting forever is only for Trash and Junk, and a draft is edited and not answered. */
+const isForSome = (name: CommandName) =>
+  ['delete-forever', 'edit-draft', ...answers].includes(name);
+
 /** The menu that opens on a message. */
 export function messageMenuTemplate(
   state: MenuState,
@@ -145,8 +150,8 @@ export function messageMenuTemplate(
   return messageMenu.flatMap((name) => {
     const command = menuCommands.find((one) => one.name === name);
     const isEnabled = state.enabled.includes(name);
-    // Deleting forever is only for Trash and Junk, so elsewhere it is not even mentioned.
-    if (!command || (name === 'delete-forever' && !isEnabled)) return [];
+    // What is never for this kind of message is not even mentioned.
+    if (!command || (isForSome(name) && !isEnabled)) return [];
     return { label: labelOf(command, state), enabled: isEnabled, click: () => choose(name) };
   });
 }

@@ -9,6 +9,9 @@ export interface CleanedHtml {
   remotePictures: number;
 }
 
+/** The attributes of an element as they were, or the `text` of a style sheet. */
+export type TakenOut = Record<string, string>;
+
 /** Forms, media, and what only a script could use. The text inside them stays. */
 const unwanted = (
   'audio button canvas content datalist decorator element form input menuitem optgroup option ' +
@@ -21,9 +24,17 @@ const unwanted = (
  * the frame shows as a dashed box.
  *
  * This is the first of two walls. The frame that shows the result has to hold without it.
+ *
+ * For a quote, `takenOut` is filled with what was taken out, so that it can be sent as it was. The
+ * attribute then says where in it an element has its own.
  */
-export function cleanHtml(html: string, pictures: ReadonlyMap<string, string>): CleanedHtml {
+export function cleanHtml(
+  html: string,
+  pictures: ReadonlyMap<string, string>,
+  takenOut?: Map<string, TakenOut>,
+): CleanedHtml {
   let remotePictures = 0;
+  const wholeStyles = new WeakMap<Node, string>();
   const purify = DOMPurify(window);
 
   const style = (text: string) => {
@@ -33,12 +44,20 @@ export function cleanHtml(html: string, pictures: ReadonlyMap<string, string>): 
   };
 
   purify.addHook('uponSanitizeElement', (node, { tagName }) => {
-    if (tagName === 'style') node.textContent = style(node.textContent ?? '').css;
+    if (tagName === 'style') {
+      const whole = node.textContent ?? '';
+      const { css, remote } = style(whole);
+      node.textContent = css;
+      if (remote > 0) wholeStyles.set(node, whole);
+    }
     if (tagName === 'link' && isStyleSheet(node as Element)) remotePictures += 1;
   });
 
   purify.addHook('afterSanitizeAttributes', (element) => {
     let isMarked = false;
+    const taken: TakenOut = {};
+    const whole = wholeStyles.get(element);
+    if (whole !== undefined) taken.text = whole;
     for (const name of ['src', 'background']) {
       const address = element.getAttribute(name);
       if (address === null) continue;
@@ -46,12 +65,18 @@ export function cleanHtml(html: string, pictures: ReadonlyMap<string, string>): 
         pictures.get(contentId(address) ?? '') ?? (isPictureData(address) ? address : undefined);
       if (shown) element.setAttribute(name, shown);
       else element.removeAttribute(name);
-      if (!shown && isRemote(address)) isMarked = true;
+      if (!shown && isRemote(address)) {
+        isMarked = true;
+        taken[name] = address;
+      }
     }
     if (element.hasAttribute('srcset')) {
       // Other sizes of the same picture, so they do not count again.
-      isMarked ||=
-        !element.hasAttribute('src') && namesRemote(element.getAttribute('srcset') ?? '');
+      const sizes = element.getAttribute('srcset') ?? '';
+      if (!element.hasAttribute('src') && namesRemote(sizes)) {
+        isMarked = true;
+        taken.srcset = sizes;
+      }
       element.removeAttribute('srcset');
     }
     if (isMarked) remotePictures += 1;
@@ -60,9 +85,16 @@ export function cleanHtml(html: string, pictures: ReadonlyMap<string, string>): 
     if (written !== null) {
       const { css, remote } = style(written);
       element.setAttribute('style', css);
-      isMarked ||= remote > 0;
+      if (remote > 0) {
+        isMarked = true;
+        taken.style = written;
+      }
     }
-    if (isMarked) element.setAttribute('data-remote-picture', '');
+    if (takenOut && Object.keys(taken).length > 0) {
+      const key = String(takenOut.size);
+      takenOut.set(key, taken);
+      element.setAttribute('data-remote-picture', key);
+    } else if (isMarked) element.setAttribute('data-remote-picture', '');
 
     const link = element.getAttribute('href');
     if (link !== null && !outsideLink(link)) element.removeAttribute('href');

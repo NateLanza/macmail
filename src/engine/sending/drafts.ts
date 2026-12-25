@@ -122,16 +122,20 @@ export class Drafts extends EventEmitter<Events> {
     return this.#store.addresses(account);
   }
 
+  saveAddresses(account: string, addresses: readonly Address[]): void {
+    try {
+      this.#store.saveAddresses(account, addresses);
+    } catch {
+      // What is written then goes by what was saved before.
+    }
+  }
+
   startAccount(
     account: AccountSettings,
     inDraftsFolder: (work: FolderWork) => Promise<void>,
   ): void {
     const { id, user, addresses = [{ name: '', address: user }] } = account;
-    try {
-      this.#store.saveAddresses(id, addresses);
-    } catch {
-      // What is written then goes by what was saved before.
-    }
+    this.saveAddresses(id, addresses);
     const copier = new DraftCopier({
       account,
       store: this.#store,

@@ -1,4 +1,5 @@
 import type { PastingChoices } from '../shared/pasting.ts';
+import { cleanHtml } from './cleanHtml.ts';
 import { cleanPaste } from './cleanPaste.ts';
 
 /** Cleans a paste and says what the result is made of. tests/e2e/pasting.spec.ts explains it. */
@@ -23,8 +24,11 @@ function clean(html: string, choices: PastingChoices) {
   return { html: written, parts: [...parts].sort(), isStable: again === written, milliseconds };
 }
 
+/** What a quote of this HTML may have in it. */
+const cleanMail = (html: string) => cleanHtml(html, new Map()).html;
+
 /**
  * A script of its own that only a build with `--test-hooks` has. The whole-app tests load it into
  * a window, to try what needs a page but has no window yet.
  */
-Object.assign(globalThis, { testHooks: { clean } });
+Object.assign(globalThis, { testHooks: { clean, cleanMail } });

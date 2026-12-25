@@ -3,7 +3,7 @@ import type { CallFailure } from '../shared/callError.ts';
 import type { Address, AttachmentInfo, MessageDetails } from '../shared/mail.ts';
 import { Icon } from './icons.tsx';
 import { focusList } from './MessageList.tsx';
-import type { MailWindow, OpenMessage } from './mailWindow.ts';
+import { type MailWindow, menuState, type OpenMessage } from './mailWindow.ts';
 import { frameMessage } from './messageFrame.ts';
 import { fileSize, fullDate, messages, nameOf, number, oneLine, subjectOf } from './words.ts';
 
@@ -18,6 +18,9 @@ export function MessagePane({ mail }: { mail: MailWindow }) {
   const [remotePictures, setRemotePictures] = useState(0);
   const [link, setLink] = useState('');
   const body = open?.body;
+  const isDraft = mail.use(
+    (state) => open !== undefined && menuState(state, [open.id]).enabled.includes('edit-draft'),
+  );
 
   useEffect(() => mail.macmail.onLinkTarget(setLink), [mail]);
   useEffect(() => {
@@ -45,6 +48,14 @@ export function MessagePane({ mail }: { mail: MailWindow }) {
   return (
     <main className="pane" aria-label="Message">
       {open && head && <MessageHead key={open.id} mail={mail} open={open} head={head} />}
+      {isDraft && (
+        <p className="remote">
+          This is a draft.
+          <button type="button" onClick={() => void mail.carryOut('edit-draft')}>
+            Edit Draft
+          </button>
+        </p>
+      )}
       {remotePictures > 0 && !open?.isSource && (
         <p className="remote">
           {remotePictures === 1

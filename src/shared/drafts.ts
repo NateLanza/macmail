@@ -32,6 +32,8 @@ export interface DraftSummary {
   changedAt: number;
   /** Whether the server has it as it is now. */
   isCopied: boolean;
+  /** Whether the folder for drafts shows it, as it is now or as it was before. */
+  isInFolder: boolean;
   /** Whether it has a window. After a crash: whether it had one, so that it can be opened again. */
   isOpen: boolean;
 }

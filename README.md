@@ -48,7 +48,21 @@ What the main window knows and does is in `src/renderer/mailWindow.ts`, apart fr
 
 The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `AccountCheck.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
-What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`: `readPasted.ts` reads the copied HTML into lines, lists, quotes and tables, `pastedStyles.ts` finds what the text looks like, and only what the choices in `src/shared/pasting.ts` allow is written again. So far only the sample in the settings uses it.
+Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. The text is edited with Squire, in a frame where no script runs, by the page around it:
+
+| File | Does |
+|---|---|
+| `src/shared/writing.ts` | the calls of such a window, its commands, and the fonts, sizes and colors to choose from |
+| `src/main/writingMenu.ts` | what the menu bar has while such a window is in front |
+| in `src/renderer/`: `writingWindow.ts` | what the window knows and does: saving, files, questions, sending |
+| `WritingWindow.tsx`, `Recipients.tsx`, `FormatBar.tsx` | draw it |
+| `messageText.ts` | joins the editor, the quotes and the pictures |
+| `textEditor.ts`, `editorHtml.ts` | everything that has to do with Squire, whose code `scripts/build.ts` makes work in a frame |
+| `writtenHtml.ts`, `writtenText.ts` | make the message of what is in the editor, as HTML and as plain text |
+| `quotes.ts`, `quoting.ts` | the quote in the editor and in the message, and what stands above it |
+| `storedText.ts` | reads the text of a draft for the editor |
+
+What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`: `readPasted.ts` reads the copied HTML into lines, lists, quotes and tables, `pastedStyles.ts` finds what the text looks like, and only what the choices in `src/shared/pasting.ts` allow is written again. The windows for writing and the sample in the settings use it.
 
 `src/main/settingsFile.ts` keeps the settings and the user's accounts in `settings.json`, with passwords encrypted by `vault.ts`, and `settingsCalls.ts` answers the settings window. The engine is told accounts and settings when it starts and when they change:
 

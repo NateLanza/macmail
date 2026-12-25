@@ -12,6 +12,7 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  container: content / inline-size;
 }
 
 .panes {
@@ -227,6 +228,21 @@ progress {
 .buttons button {
   display: flex;
   padding: 5px 6px;
+}
+
+/* In a small window all buttons stay, closer to each other. */
+@container content (width < 780px) {
+  .toolbar {
+    gap: 5px;
+  }
+
+  .buttons {
+    gap: 0;
+  }
+
+  .buttons button {
+    padding-inline: 2px;
+  }
 }
 
 .is-checking .icon-check {
@@ -618,6 +634,10 @@ progress {
   color: var(--soft);
 }
 
+.remote button {
+  margin-inline-start: 8px;
+}
+
 .message {
   flex: 1;
   min-height: 0;
@@ -735,4 +755,50 @@ progress {
   color: var(--on-accent);
   --mark: var(--on-accent);
   --soft: var(--on-accent);
+}
+
+/* Drafts that the server does not have yet */
+
+.drafts-here {
+  flex: none;
+  max-height: 40%;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden auto;
+}
+
+.drafts-here h2 {
+  padding: 0 8px 4px;
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.drafts-here ul {
+  list-style: none;
+}
+
+.drafts-here button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  text-align: start;
+}
+
+.drafts-here bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drafts-here .who {
+  flex: 0 1 auto;
+  max-width: 50%;
+  font-weight: 600;
+}
+
+.drafts-here .subject {
+  flex: 1;
+  color: var(--soft);
 }

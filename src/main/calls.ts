@@ -18,25 +18,32 @@ import {
 } from '../shared/bridge.ts';
 import { CallError, describeFailure } from '../shared/callError.ts';
 import {
+  answers,
   type CommandName,
   commandNames,
   type MenuState,
   type TextEdit,
   textEdits,
 } from '../shared/commands.ts';
+import type { AnswerKind, DraftFields } from '../shared/drafts.ts';
 import type { MailAction, SearchQuery } from '../shared/mail.ts';
+import { largestFile } from '../shared/messageSize.ts';
+import type { OutgoingFile } from '../shared/outbox.ts';
 import { defaultPasting, type PastingChoices } from '../shared/pasting.ts';
 import { checkIds } from '../shared/selfTest.ts';
+import type { WritingCalls } from '../shared/writing.ts';
 import { type Previews, saveAll, saveAs } from './attachments.ts';
 import type { EngineClient } from './engineClient.ts';
-import { messageMenuTemplate, showMenuState } from './menu.ts';
+import { messageMenuTemplate } from './menu.ts';
 import type { MessagePages } from './messagePages.ts';
 import { windowOrigin } from './security.ts';
 import { accountDetails, newAccount, settingSchemas } from './settingsFile.ts';
+import type { WritingWindows } from './writingWindows.ts';
 
 const account = z.string().min(1).max(200);
 const path = z.string().min(1).max(1_000);
 const messageId = z.int().positive();
+const draftId = z.int().positive();
 const offset = z.int().nonnegative();
 const limit = z.int().min(1).max(1_000);
 const index = z.int().nonnegative();
@@ -71,6 +78,8 @@ const menuState: z.ZodType<MenuState> = z.strictObject({
   other: z.array(z.enum(commandNames)).max(100),
 });
 
+const answerKind: z.ZodType<AnswerKind> = z.enum(answers);
+
 /** What each call takes. Anything else is refused before it goes on. */
 export const mailArguments: Arguments<MailCalls> = {
   accounts: z.tuple([]),
@@ -91,6 +100,11 @@ export const mailArguments: Arguments<MailCalls> = {
   saveAttachment: z.tuple([messageId, index]),
   saveAllAttachments: z.tuple([messageId]),
   previewAttachment: z.tuple([messageId, index]),
+  newMessage: z.tuple([account]),
+  answerMessage: z.tuple([answerKind, messageId]),
+  editMessage: z.tuple([messageId]),
+  drafts: z.tuple([]),
+  editDraft: z.tuple([draftId]),
   setMenuState: z.tuple([menuState]),
   openMessageMenu: z.tuple([menuState]),
   editText: z.tuple([z.enum(textEdits)]),
@@ -133,6 +147,44 @@ export const settingsArguments: Arguments<SettingsCalls> = {
   accent: z.tuple([]),
 };
 
+const address = z.strictObject({ name: z.string().max(10_000), address: z.string().max(10_000) });
+const addresses = z.array(address).max(10_000);
+const headerId = z.string().max(10_000);
+
+/** Far more than what can be sent. The window says so before anything is lost by a limit here. */
+const draftFields: z.ZodType<DraftFields> = z.strictObject({
+  account,
+  from: address,
+  to: addresses,
+  cc: addresses,
+  bcc: addresses,
+  subject: z.string().max(100_000),
+  html: z.string().max(100_000_000).nullable(),
+  text: z.string().max(100_000_000),
+  inReplyTo: headerId.nullable(),
+  references: z.array(headerId).max(10_000),
+});
+
+const outgoingFile: z.ZodType<OutgoingFile> = z.strictObject({
+  name: z.string().max(10_000),
+  type: z.string().max(1_000),
+  content: z.instanceof(Uint8Array).refine(({ byteLength }) => byteLength <= largestFile),
+  contentId: z.string().max(1_000).nullable(),
+});
+
+export const writingArguments: Arguments<WritingCalls> = {
+  startWriting: z.tuple([]),
+  saveDraft: z.tuple([draftFields]),
+  addDraftFile: z.tuple([outgoingFile]),
+  removeDraftFile: z.tuple([z.int().positive()]),
+  replaceDraft: z.tuple([draftFields, z.array(outgoingFile).max(10_000)]),
+  sendDraft: z.tuple([]),
+  deleteDraft: z.tuple([]),
+  paste: z.tuple([]),
+  finishSaving: z.tuple([z.boolean()]),
+  writingAccent: z.tuple([]),
+};
+
 type Call = (...values: never[]) => Promise<unknown>;
 type Arguments<C> = { [N in keyof C]: C[N] extends Call ? z.ZodType<Parameters<C[N]>> : never };
 /** The same calls, told which window asks. */
@@ -147,6 +199,8 @@ export function answerMailCalls(
   messages: MessagePages,
   previews: Previews,
   openSettings: (account: string | null) => void,
+  writing: Pick<WritingWindows, 'open' | 'openNew' | 'openAnswer' | 'openMessage'>,
+  showState: (state: MenuState) => void,
 ): void {
   const one = async (id: number, index: number) => {
     const [file] = await engine.request('attachments', { id, index });
@@ -182,7 +236,12 @@ export function answerMailCalls(
     saveAllAttachments: (window, id) =>
       saveAll(window, () => engine.request('attachments', { id, index: null })),
     previewAttachment: async (window, id, index) => previews.show(window, await one(id, index)),
-    setMenuState: async (_, state) => showMenuState(Menu.getApplicationMenu(), state),
+    newMessage: (_, account) => writing.openNew(account),
+    answerMessage: (_, kind, id) => writing.openAnswer(kind, id),
+    editMessage: (_, id) => writing.openMessage(id),
+    drafts: () => engine.request('drafts', null),
+    editDraft: async (_, id) => writing.open(id),
+    setMenuState: async (_, state) => showState(state),
     openMessageMenu: (window, state) =>
       new Promise((resolve) => {
         let chosen: CommandName | null = null;

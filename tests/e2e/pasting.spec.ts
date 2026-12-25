@@ -245,7 +245,13 @@ const cases: Record<string, Case[]> = {
     [
       'a margin before a list and after it',
       '<p>a</p><ul><li><p>b</p><p>c</p></li></ul><div>d</div>',
-      '<div>a</div><div><br></div><ul><li><div>b</div><div>c</div></li></ul><div><br></div><div>d</div>',
+      '<div>a</div><ul><li><div>b</div><div>c</div></li></ul><div>d</div>',
+    ],
+    [
+      'the same margins when the list is only lines',
+      '<p>a</p><ul><li><p>b</p></li></ul><div>d</div>',
+      '<div>a</div><div><br></div><div>• b</div><div><br></div><div>d</div>',
+      { bulletedLists: false },
     ],
     [
       'quotes that are off are lines',
@@ -452,7 +458,7 @@ const cases: Record<string, Case[]> = {
     [
       'a table for the layout is lines',
       '<table><tr><td><h1>a</h1><ul><li>b</li></ul></td></tr><tr><td><table><tr><td>c</td><td>d</td></tr></table></td></tr></table>',
-      '<div>a</div><div><br></div><ul><li>b</li></ul><div>c~→~d</div>',
+      '<div>a</div><ul><li>b</li></ul><div>c~→~d</div>',
     ],
     [
       'on they are plain',

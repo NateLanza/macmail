@@ -194,7 +194,7 @@ class Writer {
       const gap = before && !isInList ? gapBefore(block) : 0;
       if (gap > 0 && this.#choices.spacing) {
         element.style.marginTop = `${short(gap)}px`;
-      } else if (gap > 0 && ![before, block].some((one) => isEmpty(one) || this.#isHeading(one))) {
+      } else if (gap > 0 && ![before, block].some((one) => isEmpty(one) || this.#hasSpace(one))) {
         parent.appendChild(this.#block(textLine([])));
       }
       parent.appendChild(element);
@@ -202,7 +202,11 @@ class Writer {
     }
   }
 
-  /** A heading that is kept brings its own space. */
+  /** A heading and a list that are kept bring their own space. */
+  #hasSpace(block: Block | undefined): boolean {
+    return block?.kind === 'list' || this.#isHeading(block);
+  }
+
   #isHeading(block: Block | undefined): boolean {
     return this.#choices.headings && block?.kind === 'line' && (block.block?.heading ?? 0) > 0;
   }

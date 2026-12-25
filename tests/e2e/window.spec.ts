@@ -263,7 +263,7 @@ test('in the smallest window only the title of the list is cut off', async () =>
   // Nothing lies over its neighbor or outside the window, and no button is narrower than the rest.
   expect(seen.edges).toEqual(seen.edges.toSorted((a, b) => a - b));
   expect(new Set(seen.buttons).size).toBe(1);
-  expect(seen.buttons).toHaveLength(7);
+  expect(seen.buttons).toHaveLength(11);
 });
 
 test('moving needs a folder that was chosen: Return alone does nothing', async () => {

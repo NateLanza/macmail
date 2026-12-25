@@ -13,6 +13,16 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 - archive, delete, junk, flag, read and move, from the toolbar, the menus, by shortcut and by dragging. A change that the server refuses is taken back and says why;
 - search in the mail that is downloaded, in every folder or in the open one.
 
+Mail is written in windows of their own, as many as one likes:
+
+- a new message, a reply, a reply to all, a forwarded message, and one that is sent again, from the toolbar, the menus and by shortcut. A draft opens from the Drafts folder, also one that no server has yet;
+- the usual formatting, lists, links and pictures in the text, with buttons, a Format menu and shortcuts;
+- pasting that keeps what the settings say, and two items in the Edit menu that paste as plain text or with formatting;
+- attachments by a button, by dropping and by pasting, with a word when they are too much;
+- the original of a reply below the text, cleaned and with nothing loaded from elsewhere, to be edited and cut;
+- each change is saved within two seconds. After a crash the windows are back. A draft that was changed stays in Drafts when its window closes;
+- a window closes after Send only once the message is in the outbox. Before, it asks about an empty subject and a forgotten attachment.
+
 When the engine process stops, it is started again and the window goes on where it was. When it stops again and again, there are pauses of a second to a minute, and the window says that mail is not available.
 
 The settings are a window of their own, "Settings…" in the app's menu on a Mac and in the File menu elsewhere:
@@ -23,9 +33,9 @@ The settings are a window of their own, "Settings…" in the app's menu on a Mac
 
 A password is encrypted with a key in the Keychain, and is refused where that is not possible.
 
-The engine can also send mail, but apart from the account check no window uses that yet. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other.
+The engine sends the mail. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other.
 
-It keeps drafts in the same database, with a copy in the account's folder for drafts, and can start one from a message: reply, reply to all, forward, send again, or go on with a draft that another program has saved. A message that was answered gets its mark. When a report comes back that a message did not arrive, the message and the recipient are marked. In the demo that can be tried with any address at `bounce.example`. No window uses any of this yet either.
+It keeps drafts in the same database, with a copy in the account's folder for drafts, and can start one from a message: reply, reply to all, forward, send again, or go on with a draft that another program has saved. A message that was answered gets its mark. When a report comes back that a message did not arrive, the message and the recipient are marked. In the demo that can be tried with any address at `bounce.example`. No window shows these marks yet.
 
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
@@ -35,7 +45,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 |---|---|---|
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
-| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message, and keeps drafts; the settings, own accounts and the account check are there; the window for writing is not |
+| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message, and keeps drafts; the settings, own accounts, the account check and the windows for writing are there |
 | 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
@@ -61,7 +71,12 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
-- The time to undo sending is only stored. It counts once there is a window for writing.
+- The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
+- A reply that nobody has changed has its quote only in its window. After a crash of the whole app the window is back without the quote.
+- The name in From is that of the account, and others see it too.
+- Recipients are not completed from earlier mail.
+- A picture in the text cannot be made larger or smaller, and a table can only be pasted.
+- In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.
 - Passwords have only been encrypted on Linux, with a key that everybody knows and that only test builds accept. The Keychain has to be tried on a Mac.
 - The address of an account is also its name for the sign-in, and one password is for both servers.
 - The mail servers of Zoho in Canada and Saudi Arabia are guesses, and those of its other regions apart from `.com` are only from pages of others.

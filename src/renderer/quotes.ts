@@ -1,0 +1,124 @@
+import type { TakenOut } from './cleanHtml.ts';
+import { inertPage } from './inertPage.ts';
+import { quoted, textOf } from './writtenText.ts';
+
+/** What says in the editor which quote an element is, or a piece of. */
+const mark = 'data-quote';
+const styleMark = 'data-quote-style';
+
+export const quoteStyle =
+  'margin: 0px 0px 0px 8px; padding-left: 12px; border-left: 2px solid #c8c8cc;';
+
+export const isQuote = (element: Element) => element.hasAttribute(mark);
+
+interface Known {
+  /** The inside of the element, as it was put into the editor. */
+  shown: string;
+  html: string;
+  text: string;
+}
+
+/**
+ * The quotes of other people's messages in the text. In the editor a quote lacks what would be
+ * loaded from other computers, and its style sheets reach only the quote itself. What is sent is
+ * the quote without these changes. As long as nobody has edited it, that is the very HTML that
+ * `cleanHtml` has left.
+ */
+export class Quotes {
+  readonly takenOut = new Map<string, TakenOut>();
+  readonly #known = new Map<string, Known>();
+  readonly #styles = new Map<string, string>();
+
+  /** Makes the element for the editor from what `cleanHtml` gave, filling `takenOut`. */
+  show(cleaned: string): HTMLElement {
+    const { body, head } = new DOMParser().parseFromString(cleaned, 'text/html');
+    const quote = inertPage.createElement('blockquote');
+    quote.append(...head.querySelectorAll('style'));
+    if (body.attributes.length > 0) quote.append(insideOf(body));
+    else quote.append(...body.childNodes);
+    return this.#add(quote);
+  }
+
+  /** The same for a quote that is in the text already, with everything around it. */
+  showAgain(quote: Element): HTMLElement {
+    const copy = inertPage.createElement('blockquote');
+    copy.append(...quote.childNodes);
+    return this.#add(copy);
+  }
+
+  #add(quote: HTMLElement): HTMLElement {
+    const id = String(this.#known.size + 1);
+    const whole = quote.cloneNode(true) as HTMLElement;
+    this.#restore(whole);
+    for (const style of quote.querySelectorAll('style')) {
+      const styleId = String(this.#styles.size);
+      this.#styles.set(styleId, style.textContent ?? '');
+      style.setAttribute(styleMark, styleId);
+      style.textContent = scoped(style.textContent ?? '', id);
+    }
+    quote.setAttribute('type', 'cite');
+    quote.setAttribute(mark, id);
+    this.#known.set(id, {
+      shown: quote.innerHTML,
+      html: element(whole),
+      text: this.#text(whole),
+    });
+    return quote;
+  }
+
+  /** What is sent of a quote in the editor, or of a piece of it. */
+  write(quote: Element): { html: string; text: string } {
+    const known = this.#known.get(quote.getAttribute(mark) ?? '');
+    if (known && quote.innerHTML === known.shown) return known;
+    const whole = quote.cloneNode(true) as HTMLElement;
+    for (const style of whole.querySelectorAll(`[${styleMark}]`)) {
+      style.textContent = this.#styles.get(style.getAttribute(styleMark) ?? '') ?? '';
+      style.removeAttribute(styleMark);
+    }
+    this.#restore(whole);
+    for (const changed of whole.querySelectorAll('span[class]')) {
+      if (/^(?:color|highlight|font|size)$/.test(changed.className)) {
+        changed.removeAttribute('class');
+      }
+    }
+    return { html: element(whole), text: this.#text(whole) };
+  }
+
+  #text = (quote: Element) => quoted(textOf(quote).replace(/\n{3,}/g, '\n\n'));
+
+  #restore(root: Element): void {
+    for (const changed of root.querySelectorAll('[data-remote-picture]')) {
+      const { text, ...attributes } =
+        this.takenOut.get(changed.getAttribute('data-remote-picture') ?? '') ?? {};
+      changed.removeAttribute('data-remote-picture');
+      if (text !== undefined) changed.textContent = text;
+      for (const [name, value] of Object.entries(attributes)) changed.setAttribute(name, value);
+    }
+  }
+}
+
+const element = (quote: Element) =>
+  `<blockquote type="cite" style="${quoteStyle}">${quote.innerHTML}</blockquote>`;
+
+/** The look of a whole page is on its body, and a quote has none. */
+function insideOf(body: HTMLElement): HTMLElement {
+  const inside = inertPage.createElement('div');
+  const { bgcolor, text, ...others } = Object.fromEntries(
+    [...body.attributes].map(({ name, value }) => [name, value]),
+  );
+  for (const [name, value] of Object.entries(others)) {
+    if (!/^(?:link|vlink|alink|background)$/.test(name)) inside.setAttribute(name, value);
+  }
+  if (bgcolor && !inside.style.backgroundColor) inside.style.backgroundColor = bgcolor;
+  if (text && !inside.style.color) inside.style.color = text;
+  inside.append(...body.childNodes);
+  return inside;
+}
+
+/** Read and written anew, so that no bracket in it can end the block early. */
+function scoped(css: string, id: string): string {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  const rules = [...sheet.cssRules].map(({ cssText }) => cssText).join('\n');
+  return `@scope ([${mark}="${id}"]) {\n${rules}\n}`;
+}

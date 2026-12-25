@@ -30,6 +30,7 @@ function listen(engine: MailEngine): void {
   engine.on('changed', (event) => tell({ type: 'changed', ...event }));
   engine.on('status', (event) => tell({ type: 'status', ...event }));
   engine.on('change-failed', (event) => tell({ type: 'change-failed', ...event }));
+  engine.outbox.drafts.on('changed', (event) => tell({ type: 'draft', ...event }));
 }
 
 /** What this process was told in the beginning. For the self-test that never comes. */
@@ -64,6 +65,7 @@ async function start(isNew = false): Promise<Demo | OwnAccounts> {
 let mail = start();
 
 const engine = async () => (await mail).engine;
+const drafts = async () => (await engine()).outbox.drafts;
 
 async function ownAccounts(): Promise<OwnAccounts> {
   const running = await mail;
@@ -145,6 +147,37 @@ const handlers: Handlers = {
   readMessage: async ({ id }) => readMessage(id, await (await engine()).body(id)),
   source: async ({ id }) => readSource(await (await engine()).body(id)),
   attachments: async ({ id, index }) => readAttachments(await (await engine()).body(id), index),
+  drafts: async () => (await drafts()).list(),
+  makeDraft: async ({ account }) => (await drafts()).make(account),
+  answer: async ({ kind, id }) => (await engine()).answer(kind, id),
+  openDraft: async ({ id }) => (await engine()).openDraft(id),
+  readDraft: async ({ id }) => (await drafts()).open(id),
+  saveDraft: async ({ id, fields }) => {
+    (await drafts()).save(id, fields);
+    return null;
+  },
+  addDraftFile: async ({ id, file }) => (await drafts()).addFile(id, file),
+  removeDraftFile: async ({ id, fileId }) => {
+    (await drafts()).removeFile(id, fileId);
+    return null;
+  },
+  addDraft: async ({ fields, files }) => {
+    const all = await drafts();
+    const draft = all.add({ fields, files });
+    // To save it counts as a change, so it stays.
+    all.save(draft.id, fields);
+    return draft;
+  },
+  closeDraft: async ({ id }) => {
+    (await drafts()).close(id);
+    return null;
+  },
+  discardDraft: async ({ id }) => {
+    (await drafts()).discard(id);
+    return null;
+  },
+  sendDraft: async ({ id, delay }) =>
+    (await engine()).outbox.sendDraft(id, realClock.now() + delay),
   resetDemo: async () => {
     if ((await begun).accounts) throw new Error('The demo is not shown');
     mail = mail

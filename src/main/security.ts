@@ -8,7 +8,7 @@ import {
   session,
   type WebContents,
 } from 'electron';
-import { eventChannels } from '../shared/bridge.ts';
+import { eventChannels, pages, writingFrame } from '../shared/bridge.ts';
 import { openLinksOutside } from './links.ts';
 import { type MessagePages, messageOrigin } from './messagePages.ts';
 
@@ -20,17 +20,41 @@ const contentTypes: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
 };
 
-const contentSecurityPolicy = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self'",
-  // The frame that shows a message. Its own policy is in messagePages.ts.
-  `frame-src ${messageOrigin}`,
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join('; ');
+const policyFor = (frames: string) =>
+  [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self'",
+    `frame-src ${frames}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+
+// The frame that shows a message. Its own policy is in messagePages.ts.
+const contentSecurityPolicy = policyFor(messageOrigin);
+
+const writingFrameAddress = `${windowOrigin}/${writingFrame}`;
+
+/**
+ * The text that is being written is edited in a frame of its own. The page around it does all the
+ * work, so nothing in the frame can run: neither by this policy, nor by the `sandbox` in it. The
+ * style sheets of a quote and the pictures of the message are allowed there, and nowhere else.
+ */
+const policies: Record<string, string> = {
+  // The message is put together in documents that no window shows, and they have this policy too.
+  [pages.writing]: `${policyFor(writingFrameAddress)}; style-src-attr 'unsafe-inline'`,
+  [writingFrame]: [
+    "default-src 'none'",
+    "style-src 'self' 'unsafe-inline'",
+    'img-src data: blob:',
+    "base-uri 'none'",
+    "form-action 'none'",
+    `frame-ancestors ${windowOrigin}`,
+    'sandbox allow-same-origin',
+  ].join('; '),
+};
 
 /** Must run before the app is ready. */
 export function registerWindowScheme(): void {
@@ -97,7 +121,11 @@ function protectContents(contents: WebContents, messages: MessagePages): void {
   contents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return;
     const isByWindow = event.initiator != null && event.initiator.parent === null;
-    if (!isByWindow || !messages.isShownIn(contents.id, event.url)) event.preventDefault();
+    const isText =
+      event.url === writingFrameAddress && contents.getURL() === `${windowOrigin}/${pages.writing}`;
+    if (!isByWindow || !(isText || messages.isShownIn(contents.id, event.url))) {
+      event.preventDefault();
+    }
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
   openLinksOutside(contents, (address) => contents.send(eventChannels.onLinkTarget, address));
@@ -116,7 +144,10 @@ async function serve(url: URL, windowFiles: string): Promise<Response> {
   if (url.host !== 'macmail' || !type || !/^[\w-]+(\.[\w-]+)+$/.test(name)) return notFound();
   try {
     return new Response(new Uint8Array(await readFile(join(windowFiles, name))), {
-      headers: { 'content-type': type, 'content-security-policy': contentSecurityPolicy },
+      headers: {
+        'content-type': type,
+        'content-security-policy': policies[name] ?? contentSecurityPolicy,
+      },
     });
   } catch {
     return notFound();

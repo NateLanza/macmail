@@ -59,6 +59,21 @@ export function Toolbar({ mail, searchId, title }: ToolbarProps) {
           {/* In place of the turning icon, for those who want less motion. */}
           <Icon name="hourglass" />
         </button>
+        <button
+          type="button"
+          aria-label="New Message"
+          aria-disabled={!marks.includes('new')}
+          title={`New Message (${shortcutText('new', isMac)})`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => void mail.carryOut('new')}
+        >
+          <Icon name="write" />
+        </button>
+      </div>
+      <div className="buttons">
+        {button('reply', 'reply', 'Reply')}
+        {button('reply-all', 'replyAll', 'Reply All')}
+        {button('forward', 'forward', 'Forward')}
       </div>
       <div className="buttons">
         {button('archive', 'archive', 'Archive')}

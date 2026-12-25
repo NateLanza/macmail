@@ -18,6 +18,7 @@ export interface MenuCommand {
 
 /** The one place to list them, in the order of the menus. The shortcuts are those of Apple Mail. */
 export const menuCommands = [
+  { name: 'new', menu: 'File', label: 'New Message', shortcut: 'CmdOrCtrl+N' },
   { name: 'undo', menu: 'Edit', label: 'Undo', shortcut: 'CmdOrCtrl+Z', role: 'undo' },
   { name: 'redo', menu: 'Edit', label: 'Redo', shortcut: 'CmdOrCtrl+Shift+Z', role: 'redo' },
   {
@@ -58,6 +59,11 @@ export const menuCommands = [
   },
   { name: 'check', menu: 'Mailbox', label: 'Get New Mail', shortcut: 'CmdOrCtrl+Shift+N' },
   { name: 'inbox', menu: 'Mailbox', label: 'Go to Inbox', shortcut: 'CmdOrCtrl+1' },
+  { name: 'reply', menu: 'Message', label: 'Reply', shortcut: 'CmdOrCtrl+R' },
+  { name: 'reply-all', menu: 'Message', label: 'Reply All', shortcut: 'CmdOrCtrl+Shift+R' },
+  { name: 'forward', menu: 'Message', label: 'Forward', shortcut: 'CmdOrCtrl+Shift+F' },
+  { name: 'again', menu: 'Message', label: 'Send Again', shortcut: 'CmdOrCtrl+Shift+D' },
+  { name: 'edit-draft', menu: 'Message', label: 'Edit Draft' },
   {
     name: 'read',
     menu: 'Message',
@@ -89,15 +95,18 @@ export type CommandName = (typeof menuCommands)[number]['name'];
 const macSigns = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', CmdOrCtrl: '⌘', Meta: '⌘' } as const;
 
 /** A shortcut the way the system writes it in its menus, such as ⇧⌘N. */
-export function shortcutText(name: CommandName, isMac: boolean): string {
-  const commands: readonly MenuCommand[] = menuCommands;
-  const shortcut = commands.find((one) => one.name === name)?.shortcut ?? '';
+export function shortcutLabel(shortcut: string, isMac: boolean): string {
   if (!isMac) return shortcut.replace('CmdOrCtrl', 'Ctrl');
   const parts = shortcut.split('+');
   const key = parts.pop() ?? '';
   // Always in this order, whatever the order in the list above.
   const held = Object.entries(macSigns).filter(([part]) => parts.includes(part));
   return held.map(([, sign]) => sign).join('') + key;
+}
+
+export function shortcutText(name: CommandName, isMac: boolean): string {
+  const commands: readonly MenuCommand[] = menuCommands;
+  return shortcutLabel(commands.find((one) => one.name === name)?.shortcut ?? '', isMac);
 }
 
 /** What the menu bar sends to the window. */
@@ -109,8 +118,16 @@ export interface ChosenCommand {
 
 export const commandNames = menuCommands.map(({ name }) => name);
 
+/** The commands that open a writing window for the message that is selected. */
+export const answers = ['reply', 'reply-all', 'forward', 'again'] as const;
+
 /** The menu that opens on a message in the list. */
 export const messageMenu = [
+  'edit-draft',
+  'reply',
+  'reply-all',
+  'forward',
+  'again',
   'read',
   'flag',
   'archive',

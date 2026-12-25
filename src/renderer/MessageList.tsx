@@ -1,9 +1,15 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, type MouseEvent, memo, useLayoutEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { FoundMessage, MailFolder, MessageSummary } from '../shared/mail.ts';
 import { placeNames } from './folders.ts';
 import { Icon } from './icons.tsx';
-import { folderOf, type MessageList as List, type MailWindow } from './mailWindow.ts';
+import {
+  draftsOnlyHere,
+  folderOf,
+  type MessageList as List,
+  type MailWindow,
+} from './mailWindow.ts';
 import { isMac } from './page.ts';
 import { extendTo, newTop, only, step, toggle } from './selection.ts';
 import { accountName, listDate, messages, nameOf, oneLine, subjectOf } from './words.ts';
@@ -111,6 +117,8 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
       if (now) mail.select(step(now, now.order, key === 'ArrowDown' ? 1 : -1, shiftKey), true);
     } else if ((key === 'Backspace' || key === 'Delete') && !shiftKey) {
       void mail.carryOut('delete');
+    } else if (key === 'Enter' && !shiftKey) {
+      void mail.carryOut('edit-draft');
     } else if (key === 'Escape' && mail.use.getState().searchText) {
       mail.endSearch();
       focusList();
@@ -136,6 +144,7 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
   const isOwn = role === 'sent' || role === 'drafts';
   return (
     <>
+      <DraftsHere mail={mail} />
       <div
         id={listId}
         ref={box}
@@ -147,6 +156,10 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
         tabIndex={0}
         onMouseDown={onMouseDown}
         onClick={onClick}
+        onDoubleClick={(event) => {
+          const id = idUnder(event);
+          if (id !== undefined) void mail.carryOut('edit-draft', [id]);
+        }}
         onKeyDown={onKeyDown}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -187,6 +200,29 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
         <p className="empty">{view.search ? 'No Messages Found' : 'No Messages'}</p>
       )}
     </>
+  );
+}
+
+/** What the server has no copy of yet, so that it cannot be in the list. */
+function DraftsHere({ mail }: { mail: MailWindow }) {
+  const drafts = mail.use(useShallow(draftsOnlyHere));
+  if (drafts.length === 0) return null;
+  return (
+    <section className="drafts-here" aria-label="Only on this computer">
+      <h2>Only on This Computer</h2>
+      <ul>
+        {drafts.map(({ id, to, cc, bcc, subject }) => (
+          <li key={id}>
+            <button type="button" className="quiet" onClick={() => mail.editDraft(id)}>
+              <bdi className="who">
+                {[...to, ...cc, ...bcc].map(nameOf).join(', ') || 'No Recipient'}
+              </bdi>
+              <bdi className="subject">{subjectOf(subject)}</bdi>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

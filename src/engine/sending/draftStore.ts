@@ -504,6 +504,7 @@ function toSummary(row: Row): DraftSummary {
     changedAt: Number(row.changed_at),
     // One that was made from a message of the server and not changed is there as that message.
     isCopied: row.version === row.copy_version && (row.version !== 0 || row.source !== null),
+    isInFolder: row.copy_version !== 0 || row.source !== null,
     isOpen: row.state === 'open',
   };
 }

@@ -1,6 +1,7 @@
 import { hostname } from 'node:os';
 import PostalMime from 'postal-mime';
 import { expect, test } from 'vitest';
+import { sizeWhenSent } from '../../shared/messageSize.ts';
 import type { OutgoingMessage } from '../../shared/outbox.ts';
 import { outgoingMail } from '../testing.ts';
 import { addressKey, finishMessage } from './compose.ts';
@@ -126,4 +127,19 @@ test.each<[string, Partial<OutgoingMessage>]>([
   ['a message of more than 25 MB', { files: [file('a', new Uint8Array(19_000_000))] }],
 ])('refuses %s', async (_, changes) => {
   await expect(finish(changes)).rejects.toMatchObject({ code: 'unfit-message' });
+});
+
+test('the size that a window counts is a little above the real one', async () => {
+  for (const sizes of [[], [0], [1], [57, 58, 1_000_000], [3_000_001]]) {
+    const files = sizes.map((size, index) => file(`${index}.bin`, new Uint8Array(size)));
+    const html = `<p>${'word '.repeat(2_000)}</p>`;
+    const text = 'word '.repeat(2_000);
+    const { source: raw } = await finish({ files, html, text });
+    const counted = sizeWhenSent(
+      sizes.map((size) => ({ size })),
+      html.length + text.length,
+    );
+    expect(counted).toBeGreaterThanOrEqual(raw.length);
+    expect(counted).toBeLessThan(raw.length * 1.02 + 6_000);
+  }
 });

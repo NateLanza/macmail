@@ -8,9 +8,9 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
-import { build, type InlineConfig } from 'vite';
+import { build, type InlineConfig, type Plugin } from 'vite';
 import manifest from '../package.json' with { type: 'json' };
-import { pages } from '../src/shared/bridge.ts';
+import { pages, writingFrame } from '../src/shared/bridge.ts';
 import { wronglyBundled } from './licenses.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -61,6 +61,36 @@ const preload: InlineConfig = {
   },
 };
 
+/** What Squire asks the page for, which `src/renderer/frameScope.ts` gives it. */
+const squireScope =
+  'document, window, Element, HTMLElement, HTMLAnchorElement, HTMLDivElement, HTMLInputElement, ' +
+  'HTMLLIElement, HTMLOListElement, CharacterData, Text, DocumentFragment, Event';
+
+/**
+ * Squire edits the document of the page that it runs in. The text of a message is in a frame where
+ * no script runs, so the editor has to work from the page around it. This makes a function of its
+ * module, which is given the document of the frame.
+ */
+const squireForFrames: Plugin = {
+  name: 'squire-for-frames',
+  transform(code, id) {
+    if (!id.endsWith('squire-rte/dist/squire-raw.mjs')) return undefined;
+    const [body = '', end] = code.split('var Squire_default = Squire;');
+    // Anything else would be another version of Squire, which somebody has to look at first.
+    if (
+      !end ||
+      /^\s*import\b/m.test(body) ||
+      !/^\s*export \{\s*Squire_default as default\s*\};\s*$/.test(end)
+    ) {
+      throw new Error('Squire is not built as it was, so it cannot be wrapped');
+    }
+    return {
+      code: `export default ({ ${squireScope} }) => {\n${body}\nreturn { Squire, removeZWS };\n};`,
+      map: null,
+    };
+  },
+};
+
 /** The style files that ended up in the app. The bundler does not name those a style imports. */
 const styleFiles = new Set<string>();
 
@@ -69,7 +99,7 @@ const windowPages: InlineConfig = {
   base: './',
   configFile: false,
   logLevel: 'warn',
-  plugins: [react()],
+  plugins: [react(), squireForFrames],
   css: {
     postcss: {
       plugins: [
@@ -93,7 +123,9 @@ const windowPages: InlineConfig = {
     target: 'chrome150',
     modulePreload: false,
     rolldownOptions: {
-      input: Object.values(pages).map((page) => join(root, 'src/renderer', page)),
+      input: [...Object.values(pages), writingFrame].map((page) =>
+        join(root, 'src/renderer', page),
+      ),
       // One flat folder: the window's address handler serves plain file names only.
       output: {
         entryFileNames: '[name].js',
@@ -109,6 +141,7 @@ const testHooks: InlineConfig = {
   root,
   configFile: false,
   logLevel: 'warn',
+  plugins: [squireForFrames],
   build: {
     outDir: join(dist, 'renderer'),
     emptyOutDir: false,

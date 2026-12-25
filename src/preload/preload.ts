@@ -10,7 +10,9 @@ import {
   type SettingsBridge,
   selfTestCallNames,
   settingsCallNames,
+  writingCallNames,
 } from '../shared/bridge.ts';
+import type { WritingBridge } from '../shared/writing.ts';
 
 function callers(names: readonly string[]): unknown {
   return Object.fromEntries(
@@ -66,4 +68,9 @@ if (location.pathname === `/${pages.main}`) {
     onSettingsEvent: listen(eventChannels.onSettingsEvent),
     onCheckLine: listen(eventChannels.onCheckLine),
   } satisfies SettingsBridge);
+} else if (location.pathname === `/${pages.writing}`) {
+  contextBridge.exposeInMainWorld('macmail', {
+    ...(callers(writingCallNames) as Pick<WritingBridge, (typeof writingCallNames)[number]>),
+    onWritingEvent: listen(eventChannels.onWritingEvent),
+  } satisfies WritingBridge);
 }
