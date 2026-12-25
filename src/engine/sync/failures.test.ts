@@ -366,6 +366,18 @@ for (const text of passingRefusals) {
   });
 }
 
+test('the code for a full mailbox is not a wrong password either', async () => {
+  const fake = await bench.fake(startGmailFake({ now, idle: false }));
+  const send = '$TAG NO [OVERQUOTA] Later\r\n';
+  fake.script.add({ on: 'command', match: /AUTHENTICATE/, times: 1, send });
+  bench.start('gmail', fake);
+  await until(() => offline() === 1);
+  const busy = { state: 'offline', reason: 'The server is busy.' };
+  expect(bench.engine.status('gmail')).toEqual(busy);
+  bench.clock.advance(10_000);
+  await bench.upToDate('gmail');
+});
+
 test('a refused password stays a refused sign-in, whatever code comes with it', async () => {
   const fake = await bench.fake(startGmailFake({ now, idle: false }));
   for (const text of [

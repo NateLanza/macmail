@@ -186,15 +186,21 @@ export class Cache {
     const updateFlags = this.#database.prepare(
       'UPDATE placements SET flags = ?, is_hidden = ? WHERE folder_id = ? AND uid = ?',
     );
-    // The folder was numbered anew while a change to the message was under way. It stays the same
-    // message, or the change would show on nothing.
+    // Either the folder was numbered anew while a change to the message was under way. Or the server
+    // has begun to move the message and its answer is missing, so it can be in both folders. It
+    // stays the same message, or the change would show on nothing or on one of two.
     const findChanged = this.#database.prepare(`
       SELECT messages.id, 1 AS is_changed
       FROM folders JOIN changes ON folders.path IN (changes.path, changes.target)
         CROSS JOIN messages ON messages.id = changes.message_id
-      WHERE folders.id = ? AND messages.account = ? AND messages.gmail_id IS NULL
-        AND messages.header_id IS ? AND messages.size = ? AND messages.date = ?
-        AND NOT EXISTS (SELECT 1 FROM placements WHERE message_id = messages.id)`);
+      WHERE folders.id = ?1 AND messages.account = ?2 AND messages.gmail_id IS NULL
+        AND messages.header_id IS ?3 AND messages.size = ?4 AND messages.date = ?5
+        AND NOT EXISTS (
+          SELECT 1 FROM placements WHERE message_id = messages.id AND (
+            folder_id = folders.id OR folders.path IS NOT changes.target OR is_tried = 0
+            OR ?6 < COALESCE(copied_from, uid_next, ?6 + 1)
+          )
+        )`);
     const findGmail = this.#database.prepare(
       'SELECT id, is_changed FROM messages WHERE account = ? AND gmail_id = ?',
     );
@@ -219,7 +225,7 @@ export class Cache {
           ? findGmail.get(account, gmailId)
           : headers &&
             !isDeleted(text) &&
-            findChanged.get(folderId, account, headers.messageId, headers.size, date);
+            findChanged.get(folderId, account, headers.messageId, headers.size, date, uid);
       if ((known && known.is_changed === 1) || isDeleted(text)) {
         countHidden.run(Number(!text.includes('\\Seen')), folderId, uid);
       }

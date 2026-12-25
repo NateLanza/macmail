@@ -50,6 +50,8 @@ type Provider = typeof gmail | typeof zoho;
 /** Folders for moving to that both have: a label on Gmail, and an ordinary folder on Zoho. */
 const other = 'Templates';
 
+const later = '$TAG NO [UNAVAILABLE] Later\r\n';
+
 const mail = (subject: string, folders: string[], flags: string[] = ['\\Seen']): FakeMessage => ({
   folders,
   raw: rawMail(subject),
@@ -590,19 +592,161 @@ for (const provider of [gmail, zoho]) {
 
   test(`${kind}: a busy server is asked again and nothing is reported`, async () => {
     const fake = await begin(provider, [mail('One', ['INBOX'])]);
-    for (const command of ['UID MOVE', 'SELECT']) {
-      fake.script.add({
-        on: 'command',
-        command,
-        times: 1,
-        send: '$TAG NO [UNAVAILABLE] Later\r\n',
-      });
+    const [moving, opening] = ['UID MOVE', 'SELECT'].map((command) =>
+      fake.script.add({ on: 'command', command, times: 1, send: later }),
+    );
+    bench.statuses = [];
+    act(kind, 'INBOX', ['One'], { type: 'trash' });
+    // The rule for SELECT comes first, and then the one for UID MOVE.
+    await until(() => opening?.hits === 1);
+    await settle();
+    await bench.nextCheck(kind);
+    expect(moving?.hits).toBe(1);
+    expect(placesOf(onServer(fake), 'One')).toEqual(inAll({ INBOX: '' }));
+    expect(placesOf(inApp(kind), 'One')).toEqual({ [trash]: '' });
+    await bench.nextCheck(kind);
+    expect(placesOf(onServer(fake), 'One')).toEqual({ [trash]: '' });
+    expect(bench.statuses.map(({ state }) => state)).not.toContain('offline');
+    expect(failures).toEqual([]);
+  });
+
+  test(`${kind}: new mail arrives while the server is too busy to move a message`, async () => {
+    const fake = await begin(provider, [mail('One', ['INBOX']), mail('Two', ['INBOX'])]);
+    const busy = fake.script.add({ on: 'command', command: 'UID MOVE', send: later });
+    bench.statuses = [];
+    act(kind, 'INBOX', ['One'], { type: 'trash' });
+    await until(() => busy.hits === 1);
+    await settle();
+    // What is asked for now waits its turn.
+    const count = commands(fake).length;
+    act(kind, 'INBOX', ['Two'], { type: 'flag' });
+    await settle();
+    expect(commands(fake).slice(count)).toEqual([]);
+
+    for (const round of [1, 2, 3]) {
+      // More than one batch, so that the check has breaks in which changes could be made.
+      for (let number = 1; number <= 250; number += 1) {
+        fake.control.addMessage('INBOX', { raw: rawMail(`New ${round} ${number}`) });
+      }
+      await bench.nextCheck(kind);
+      expect(bench.subjects(kind, 'INBOX')).toContain(`New ${round} 250`);
+      expect(placesOf(inApp(kind), 'One')).toEqual({ [trash]: '' });
+      expect(placesOf(inApp(kind), 'Two').INBOX).toBe('flagged');
+      expect(busy.hits).toBe(1 + round);
+    }
+    const [id = 0] = idsOf(kind, 'INBOX', ['New 3 7']);
+    expect(Buffer.from(await bench.engine.body(id)).toString()).toContain('New 3 7');
+    expect(placesOf(onServer(fake), 'One')).toEqual(inAll({ INBOX: '' }));
+
+    busy.remove();
+    await carriedOut(kind);
+    expect(placesOf(onServer(fake), 'One')).toEqual({ [trash]: '' });
+    expect(placesOf(onServer(fake), 'Two').INBOX).toBe('flagged');
+    expect(inApp(kind)).toEqual(onServer(fake));
+    expect(bench.statuses.map(({ state }) => state)).not.toContain('offline');
+    expect(failures).toEqual([]);
+  }, 20_000);
+
+  test(`${kind}: a move whose answer was lost shows once while the server is busy`, async () => {
+    // The check comes to the Inbox before it comes to the folder that the message left.
+    const fake = await begin(provider, [mail('One', [other])]);
+    const [id = 0] = idsOf(kind, other, ['One']);
+    fake.script.add({
+      on: 'response',
+      command: 'UID MOVE',
+      untagged: false,
+      drop: true,
+      close: 'reset',
+      times: 1,
+    });
+    const busy = fake.script.add({ on: 'command', command: 'SELECT', nth: 2, send: later });
+    act(kind, other, ['One'], { type: 'move', to: 'INBOX' });
+    const seen = await watch(kind, 'One', async () => {
+      await until(() => bench.state(kind) === 'offline');
+      await reconnect(kind);
+      await bench.nextCheck(kind);
+      expect(busy.hits).toBeGreaterThan(1);
+      busy.remove();
+      await bench.nextCheck(kind);
+    });
+    expect(seen).toHaveLength(1);
+    expect(placesOf(onServer(fake), 'One')).toEqual(inAll({ INBOX: '' }));
+    expect(inApp(kind)).toEqual(onServer(fake));
+    expect(bench.engine.message(id)).toMatchObject({ subject: 'One', downloaded: true });
+    expect(failures).toEqual([]);
+  });
+
+  test(`${kind}: a deletion that is first put off and then refused is taken back`, async () => {
+    const fake = await begin(provider, [mail('One', [trash])]);
+    const before = onServer(fake);
+    const busy = fake.script.add({ on: 'command', command: 'UID EXPUNGE', send: later });
+    const ids = idsOf(kind, trash, ['One']);
+    act(kind, trash, ['One'], { type: 'delete-forever' });
+    await bench.nextCheck(kind);
+    expect(placesOf(inApp(kind), 'One')).toEqual({});
+    busy.remove();
+    fake.script.add({ on: 'command', command: 'UID EXPUNGE', send: '$TAG NO Never\r\n' });
+    await carriedOut(kind);
+    expect(onServer(fake)).toEqual(before);
+    expect(inApp(kind)).toEqual(before);
+    expect(failures).toEqual([
+      { account: kind, action: 'delete-forever', messages: ids, reason: 'The server refused it.' },
+    ]);
+  });
+
+  test(`${kind}: a full mailbox takes what fits, and the rest is reported`, async () => {
+    const fake = await begin(provider, manyMails(4));
+    let room = 1;
+    const full = fake.script.add({
+      on: 'command',
+      command: 'UID MOVE',
+      when: ({ data }) => {
+        const isOne = /UID MOVE \d+ /i.test(String(data));
+        if (isOne && room > 0) {
+          room -= 1;
+          return false;
+        }
+        return true;
+      },
+      send: '$TAG NO [OVERQUOTA] No room for kim@example.com\r\n',
+    });
+    bench.statuses = [];
+    const names = [1, 2, 3, 4].map((number) => `Mail ${number}`);
+    act(kind, 'INBOX', names, { type: 'trash' });
+    await carriedOut(kind);
+    expect(onServer(fake)[trash]).toHaveLength(1);
+    expect(onServer(fake).INBOX).toHaveLength(4);
+    expect(inApp(kind)).toEqual(onServer(fake));
+    expect(failures).toEqual([
+      {
+        account: kind,
+        action: 'trash',
+        messages: expect.arrayContaining(idsOf(kind, 'INBOX', names)),
+        reason: 'The mailbox is full.',
+      },
+    ]);
+    expect(failures[0]?.messages).toHaveLength(3);
+    const { hits } = full;
+    await bench.nextCheck(kind);
+    expect(full.hits).toBe(hits);
+    expect(bench.statuses.map(({ state }) => state)).not.toContain('offline');
+  });
+
+  test(`${kind}: the code for a full mailbox can also stand for a limit that passes`, async () => {
+    const fake = await begin(provider, [mail('One', ['INBOX'])]);
+    for (const [command, text] of [
+      ['SELECT', 'Later'],
+      ['UID MOVE', 'Account exceeded command or bandwidth limits. (Failure)'],
+    ]) {
+      const send = `$TAG NO [OVERQUOTA] ${text}\r\n`;
+      fake.script.add({ on: 'command', command, times: 1, send });
     }
     act(kind, 'INBOX', ['One'], { type: 'trash' });
-    await until(() => bench.state(kind) === 'offline');
-    expect(bench.engine.status(kind)).toEqual({ state: 'offline', reason: 'The server is busy.' });
+    await settle();
+    await bench.nextCheck(kind);
+    expect(placesOf(onServer(fake), 'One')).toEqual(inAll({ INBOX: '' }));
     expect(placesOf(inApp(kind), 'One')).toEqual({ [trash]: '' });
-    await reconnect(kind);
+    await bench.nextCheck(kind);
     expect(placesOf(onServer(fake), 'One')).toEqual({ [trash]: '' });
     expect(failures).toEqual([]);
   });
@@ -863,6 +1007,83 @@ for (const plugins of [[], ['UIDPLUS'], ['MOVE']]) {
     expect(failures).toEqual([]);
   });
 
+  if (!plugins.includes('MOVE')) {
+    test(`a server ${name}: a copy shows once while the original cannot go yet`, async () => {
+      const fake = await beginOld(['One']);
+      const busy = fake.script.add({
+        on: 'command',
+        command: 'UID STORE',
+        match: /\+FLAGS/,
+        send: later,
+      });
+      act('other', 'INBOX', ['One'], { type: 'archive' });
+      // The Inbox is looked at first, so there the copy is seen before the original.
+      act('other', 'Archive', ['Old'], { type: 'move', to: 'INBOX' });
+      const expected = { Archive: ['One'], INBOX: ['Old', 'Stays'] };
+      expect(inApp('other')).toEqual(expected);
+      const everything = async () => {
+        await bench.nextCheck('other');
+        await bench.nextCheck('other');
+        // A copy was made, and it waits with its original.
+        expect(onServer(fake)).toEqual({ Archive: ['Old', 'One'], INBOX: ['One', 'Stays'] });
+        busy.remove();
+        const busyWithOld = fake.script.add({
+          on: 'command',
+          command: 'UID STORE',
+          mailbox: 'Archive',
+          match: /\+FLAGS/,
+          send: later,
+        });
+        await bench.nextCheck('other');
+        await bench.nextCheck('other');
+        expect(onServer(fake)).toEqual({ Archive: ['Old', 'One'], INBOX: ['Old', 'Stays'] });
+        busyWithOld.remove();
+        await bench.nextCheck('other');
+      };
+      // The counts of all folders are in it, so it notices the other message as well.
+      expect(await watch('other', 'One', everything)).toHaveLength(1);
+      expect(onServer(fake)).toEqual(expected);
+      expect(inApp('other')).toEqual(expected);
+      expect(commands(fake).filter((command) => command === 'UID COPY')).toHaveLength(2);
+      expect(failures).toEqual([]);
+    });
+
+    test(`a server ${name}: a copy that a check has seen goes when the move is refused`, async () => {
+      const fake = await beginOld(['One']);
+      const before = onServer(fake);
+      const store = { on: 'command', command: 'UID STORE', mailbox: 'INBOX', match: /\+FLAGS/ };
+      const busy = fake.script.add({ ...store, on: 'command', send: later });
+      act('other', 'INBOX', ['One'], { type: 'archive' });
+      await bench.nextCheck('other');
+      expect(onServer(fake).Archive).toEqual(['Old', 'One']);
+      expect(inApp('other')).toEqual({ Archive: ['Old', 'One'], INBOX: ['Stays'] });
+      busy.remove();
+      fake.script.add({ ...store, on: 'command', send: '$TAG NO [OVERQUOTA] Full\r\n' });
+      const seen = await watch('other', 'One', () => carriedOut('other'));
+      expect(seen).toHaveLength(2);
+      expect(onServer(fake)).toEqual(before);
+      expect(inApp('other')).toEqual(before);
+      expect(failures.map(({ reason }) => reason)).toEqual(['The mailbox is full.']);
+    });
+
+    test(`a server ${name}: a mailbox too full for the copy leaves everything as it was`, async () => {
+      const fake = await beginOld(['One', 'Two']);
+      const before = onServer(fake);
+      const send = '$TAG NO [OVERQUOTA] Full\r\n';
+      const full = fake.script.add({ on: 'command', command: 'UID COPY', send });
+      act('other', 'INBOX', ['One', 'Two'], { type: 'archive' });
+      await carriedOut('other');
+      expect(onServer(fake)).toEqual(before);
+      expect(inApp('other')).toEqual(before);
+      expect(commands(fake)).not.toContain('UID STORE');
+      expect(failures.map(({ reason }) => reason)).toEqual(['The mailbox is full.']);
+      expect(failures[0]?.messages).toHaveLength(2);
+      const { hits } = full;
+      await bench.nextCheck('other');
+      expect(full.hits).toBe(hits);
+    });
+  }
+
   const writes = plugins.includes('MOVE') ? ['UID MOVE'] : ['UID COPY', 'UID STORE'];
   for (const command of writes) {
     for (const when of ['before', 'after'] as const) {
@@ -913,6 +1134,26 @@ test('when the original cannot be taken away, the copy goes and the message stay
   expect(fake.control.listMessages('Trash')).toEqual([]);
   expect(inApp('other')).toEqual({ INBOX: ['One'] });
   expect(failures.map(({ action }) => action)).toEqual(['trash']);
+});
+
+test('news of mail does not make the engine ask a busy server again, but the user does', async () => {
+  const mails = [mail('One', ['INBOX']), mail('Stays', ['INBOX'])];
+  const fake = await bench.fake(startZohoFake({ now, mail: mails }));
+  fakes.push(fake);
+  bench.start('zoho', fake);
+  await bench.upToDate('zoho');
+  await until(() => commands(fake).includes('IDLE'));
+  const busy = fake.script.add({ on: 'command', command: 'UID MOVE', send: later });
+  act('zoho', 'INBOX', ['One'], { type: 'trash' });
+  await until(() => busy.hits === 1);
+  fake.control.addMessage('INBOX', { raw: rawMail('New') });
+  await until(() => bench.subjects('zoho', 'INBOX').includes('New'));
+  await settle();
+  expect(busy.hits).toBe(1);
+  busy.remove();
+  bench.engine.checkNow('zoho');
+  await until(() => placesOf(onServer(fake), 'One').Trash === '');
+  expect(failures).toEqual([]);
 });
 
 test('no address, subject or folder name is in what a failed change says', async () => {

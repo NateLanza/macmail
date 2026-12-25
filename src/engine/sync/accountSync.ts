@@ -5,7 +5,13 @@ import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
 import { type AccountKind, DownloadBudget } from './budget.ts';
 import { Changer } from './changer.ts';
-import { isRefusal, ServerFaultError, type ServerSettings } from './connection.ts';
+import {
+  isBusy,
+  isConnected,
+  isRefusal,
+  ServerFaultError,
+  type ServerSettings,
+} from './connection.ts';
 import { Downloader } from './downloader.ts';
 import { watchInbox } from './inboxWatcher.ts';
 import { KeptConnection } from './keptConnection.ts';
@@ -59,6 +65,8 @@ export class AccountSync {
   #requests: BodyRequest[] = [];
   #folderRequests: FolderRequest[] = [];
   #isCheckWanted = true;
+  /** The server was too busy for a change, so none is asked for until the next regular check. */
+  #areChangesHeld = false;
   #nextCheck: Timer | undefined;
   /** Background downloads finished since there last were none left. */
   #done = 0;
@@ -109,7 +117,7 @@ export class AccountSync {
   /** Looks for changes now, and tries to connect if that is what is missing. */
   checkNow(): void {
     this.#worker.retryNow();
-    this.#wantCheck();
+    this.#startCheck();
   }
 
   /** The network came back or the computer woke up. */
@@ -185,6 +193,7 @@ export class AccountSync {
     this.#watcher = watcher;
     const lister = new FolderLister(client, this.#options.account.kind === 'gmail');
     this.#isCheckWanted = true;
+    this.#areChangesHeld = false;
     while (client.usable && !this.#isStopped) {
       this.#isAwake = false;
       await this.#answerRequests(client);
@@ -213,11 +222,20 @@ export class AccountSync {
       return;
     }
     this.#showProgress();
-    this.#nextCheck = this.#options.clock.after(this.#options.checkEvery, () => this.#wantCheck());
+    this.#nextCheck = this.#options.clock.after(this.#options.checkEvery, () => this.#startCheck());
   }
 
+  /** Returns whether anything on the server can be different now. */
   async #carryOutChanges(client: ImapFlow): Promise<boolean> {
-    const isChanged = await this.#changer.carryOut(client);
+    if (this.#areChangesHeld) return false;
+    let isChanged = true;
+    try {
+      isChanged = await this.#changer.carryOut(client);
+    } catch (error) {
+      // A server can be too busy to change something and still have new mail to give.
+      if (!isBusy(error) || !isConnected(client)) throw error;
+      this.#areChangesHeld = true;
+    }
     if (isChanged) this.#downloader.forgetPlaces();
     return isChanged;
   }
@@ -287,6 +305,12 @@ export class AccountSync {
     this.#folderRequests = [];
     for (const { reject } of requests) reject(bodyError);
     for (const { reject } of folderRequests) reject(folderError);
+  }
+
+  /** For the timer and the user. News of mail alone does not make a busy server less busy. */
+  #startCheck(): void {
+    this.#areChangesHeld = false;
+    this.#wantCheck();
   }
 
   #wantCheck(): void {

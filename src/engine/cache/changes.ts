@@ -257,6 +257,16 @@ export class ChangeList {
     return { dropped, paths };
   }
 
+  /** The server has removed copies again that a check can have seen meanwhile. */
+  forgetCopies(account: string, path: string, uids: readonly number[]): void {
+    const remove = this.#database.prepare(`
+      DELETE FROM placements
+      WHERE uid = ? AND folder_id = (SELECT id FROM folders WHERE account = ? AND path = ?)`);
+    this.#write(account, () => {
+      for (const uid of uids) remove.run(uid, account, path);
+    });
+  }
+
   /** The changes the server has made and no check has seen. */
   done(account: string): number[] {
     return this.#database

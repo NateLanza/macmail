@@ -27,7 +27,6 @@ The setup version, 0.1.0. It has one window, which checks that the app can run o
 - Electron's own information file asks for camera, microphone and Bluetooth access texts. MacMail never uses them, and refuses every such request from a window.
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
-- A full mailbox counts as a busy server. If a server refuses a move for that reason, the move goes on waiting, and that account is not checked for new mail meanwhile.
 
 Before the safety gate opens for real accounts:
 

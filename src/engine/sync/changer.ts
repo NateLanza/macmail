@@ -2,13 +2,22 @@ import type { FetchMessageObject, ImapFlow } from 'imapflow';
 import type { ChangeFailedEvent } from '../../shared/mail.ts';
 import type { Arrival, ChangeList, WaitingChange } from '../cache/changes.ts';
 import { isBin } from '../cache/overlay.ts';
-import { ask, assertConnected, isRefusal, NotDoneError, ServerFaultError } from './connection.ts';
+import {
+  ask,
+  assertConnected,
+  isConnected,
+  isMailboxFull,
+  isRefusal,
+  NotDoneError,
+  ServerFaultError,
+} from './connection.ts';
 import { fetchReadable } from './downloader.ts';
 import { comparisonQuery, identityQuery, isSame } from './messages.ts';
 import { toRange } from './uids.ts';
 
 const reasons = {
   refused: 'The server refused it.',
+  full: 'The mailbox is full.',
   gone: 'The message is no longer in that folder.',
   several: 'The folder was numbered anew, and more than one message in it could be the right one.',
 } as const;
@@ -18,6 +27,9 @@ const aboutFolder = ['TRYCREATE', 'NONEXISTENT', 'NOPERM', 'CANNOT'];
 
 /** The folder is there and the server will not open it. */
 class FolderRefusedError extends NotDoneError {}
+
+/** There is no room for what was to go into a folder. Unlike a busy server, that does not pass. */
+class MailboxFullError extends NotDoneError {}
 
 interface Options {
   account: string;
@@ -61,7 +73,8 @@ export class Changer {
 
   /**
    * Makes all changes that wait, oldest first. Returns whether there were any. It throws when the
-   * connection is lost or the server is busy, and what is not made then goes on waiting.
+   * connection is lost or the server is busy, and what is not made then goes on waiting. Some of
+   * them can have been made by then.
    */
   async carryOut(client: ImapFlow): Promise<boolean> {
     let ids = this.#changes.next(this.#options.account);
@@ -96,7 +109,7 @@ export class Changer {
       const isAboutFolder =
         error instanceof FolderRefusedError || aboutFolder.includes(serverResponseCode);
       if (left.length <= 1 || isAboutFolder) {
-        this.#drop(left, 'refused');
+        this.#drop(left, error instanceof MailboxFullError ? 'full' : 'refused');
         return;
       }
       // One message can be the reason. Halving finds it, and only it is left out.
@@ -144,12 +157,7 @@ export class Changer {
   async #delete(client: ImapFlow, found: Found[]): Promise<void> {
     const asked = this.#changes.markTried(found);
     if (asked.length === 0) return;
-    try {
-      await removeOpen(client, rangeOf(asked));
-    } catch (error) {
-      if (isRefusal(error) && client.usable) await unmarkOpen(client, asked);
-      throw error;
-    }
+    await removeOpen(client, asked);
     const isMarkedOnly = !client.capabilities.has('UIDPLUS');
     this.#finish(
       asked.map(({ change }) => change),
@@ -162,8 +170,8 @@ export class Changer {
   async #label(client: ImapFlow, target: string, found: Found[]): Promise<void> {
     const asked = this.#changes.markTried(found);
     if (asked.length === 0) return;
-    const { uidMap, uidValidity } = await ask(client, () =>
-      client.messageCopy(rangeOf(asked), target, { uid: true }),
+    const { uidMap, uidValidity } = await file(client, () =>
+      ask(client, () => client.messageCopy(rangeOf(asked), target, { uid: true })),
     );
     this.#finish(
       asked.map(({ change }) => change),
@@ -175,8 +183,8 @@ export class Changer {
     const asked = this.#changes.markTried(found);
     const [first] = asked;
     if (!first) return;
-    const moved = await ask(client, () =>
-      client.messageMove(rangeOf(asked), target, { uid: true }),
+    const moved = await file(client, () =>
+      ask(client, () => client.messageMove(rangeOf(asked), target, { uid: true })),
     );
     const arrivals = toArrivals(asked, moved.uidMap, moved.uidValidity);
     const isKnown = ({ change }: Found) => arrivals.has(change.id);
@@ -216,7 +224,9 @@ export class Changer {
       asked = this.#changes.markTried(found, copiedFrom);
       if (asked.length === 0) return;
       try {
-        await ask(client, () => client.messageCopy(rangeOf(asked), target, { uid: true }));
+        await file(client, () =>
+          ask(client, () => client.messageCopy(rangeOf(asked), target, { uid: true })),
+        );
       } catch (error) {
         if (isRefusal(error)) this.#changes.markTried(asked);
         throw error;
@@ -229,7 +239,7 @@ export class Changer {
     if (copied.length > 0) {
       try {
         if (await open(client, path, true, uidValidity)) {
-          await removeOpen(client, rangeOf(copied));
+          await file(client, () => removeOpen(client, copied));
         }
       } catch (error) {
         if (isRefusal(error) && client.usable) {
@@ -260,17 +270,19 @@ export class Changer {
   ): Promise<void> {
     await unlessRefused(client, async () => {
       await open(client, path, true);
-      await unmarkOpen(client, copied);
       // Only where the original is sure to stay: two messages are better than none.
       const originals = await identify(client, copied.map(toUid), isGmail(copied[0]?.change));
       const unneeded = copied.flatMap(({ change, uid }) => {
         const original = originals.get(uid);
         const copy = copies.get(change.id);
-        return original && !isMarked(original.flags) && copy ? copy.uid : [];
+        return original && !isMarked(original.flags) && copy
+          ? { change, uid: copy.uid, flags: new Set<string>() }
+          : [];
       });
       if (unneeded.length === 0) return;
       await open(client, target, true);
-      await removeOpen(client, toRange(unneeded));
+      await file(client, () => removeOpen(client, unneeded));
+      this.#changes.forgetCopies(this.#options.account, target, unneeded.map(toUid));
     });
   }
 
@@ -482,16 +494,33 @@ async function search(
   return [...messages.values()].filter((message) => isSame(change, message, byDate));
 }
 
+/** For what a change writes to bring messages into another folder. */
+async function file<T>(client: ImapFlow, write: () => Promise<T>): Promise<T> {
+  try {
+    return await write();
+  } catch (error) {
+    if (isMailboxFull(error) && isConnected(client)) throw new MailboxFullError();
+    throw error;
+  }
+}
+
 /**
  * Takes messages out of the open folder, exactly these. A server without UIDPLUS cannot do that,
- * so there they are only marked.
+ * so there they are only marked. When the server says no, for now or for good, they are not left
+ * marked either.
  */
-async function removeOpen(client: ImapFlow, range: string): Promise<void> {
-  await ask(client, () =>
-    client.capabilities.has('UIDPLUS')
-      ? client.messageDelete(range, { uid: true })
-      : client.messageFlagsAdd(range, ['\\Deleted'], { uid: true }),
-  );
+async function removeOpen(client: ImapFlow, found: readonly Found[]): Promise<void> {
+  const range = rangeOf(found);
+  try {
+    await ask(client, () =>
+      client.capabilities.has('UIDPLUS')
+        ? client.messageDelete(range, { uid: true })
+        : client.messageFlagsAdd(range, ['\\Deleted'], { uid: true }),
+    );
+  } catch (error) {
+    if (isConnected(client)) await unmarkOpen(client, found);
+    throw error;
+  }
 }
 
 /** Takes the mark off again. What was marked before stays marked. */

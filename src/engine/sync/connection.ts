@@ -89,12 +89,24 @@ export async function ask<T>(
  * goes on for a moment as if nothing were wrong, and finds nothing.
  */
 export function assertConnected(client: ImapFlow): void {
-  if (client.usable && client.byeReason === undefined) return;
-  throw new ServerFaultError('The connection to the server was lost.');
+  if (!isConnected(client)) throw new ServerFaultError('The connection to the server was lost.');
+}
+
+export const isConnected = (client: ImapFlow) => client.usable && client.byeReason === undefined;
+
+/**
+ * Whether this refusal of a message that was to go into a folder means that there is no room for
+ * it. Everywhere else the same code can stand for a limit that passes, as it does at Gmail.
+ */
+export function isMailboxFull(error: unknown): boolean {
+  const { code, serverResponseCode, responseText = '' } = error as ImapFlowError;
+  return (
+    serverResponseCode === 'OVERQUOTA' && code !== 'ETHROTTLE' && !passingTexts.test(responseText)
+  );
 }
 
 /** The server wants to be left alone for a while. */
-function isBusy(error: unknown): boolean {
+export function isBusy(error: unknown): boolean {
   const { code, serverResponseCode = '', responseText = '' } = error as ImapFlowError;
   return (
     code === 'ETHROTTLE' || passing.includes(serverResponseCode) || passingTexts.test(responseText)
