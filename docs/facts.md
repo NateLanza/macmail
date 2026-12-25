@@ -19,6 +19,8 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - An archived message was gone from the list after 27 to 29 ms while its server was off. (Linux, 2026-12-25)
 - An engine that is killed each time it has started ran again after 0.03 seconds three times, and then after 1, 2, 4 and 8 seconds. (Linux, 2026-12-25)
 - A menu shortcut that has only the Command key cannot be set in Electron away from a Mac. `Ctrl+Meta+A` can, on every system. (2026-12-25)
+- On a Mac, keys that a program makes with `webContents.sendInputEvent` reach the page and not the menu bar. The whole-app tests choose the menu item themselves there, so no test presses a menu shortcut as a keyboard does. (2026-12-25, on GitHub's Mac)
+- For a moment after a window was told to close, Electron still has it. The `name` of a window can be used again only a little after its `closed` event. (2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
 
 ## Read, not measured
