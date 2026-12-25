@@ -1,12 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { CallError } from '../../shared/callError.ts';
 import type { FolderRole } from '../../shared/mail.ts';
-import type {
-  OutboxChange,
-  OutboxHistory,
-  OutboxMessage,
-  OutboxState,
-  OutgoingMessage,
+import {
+  type OutboxAction,
+  type OutboxChange,
+  type OutboxHistory,
+  type OutboxMessage,
+  type OutboxState,
+  type OutgoingMessage,
+  sentShownFor,
 } from '../../shared/outbox.ts';
 import type { Clock } from '../clock.ts';
 import type { AccountSettings, FolderWork } from '../sync/accountSync.ts';
@@ -60,6 +62,8 @@ export class Outbox extends EventEmitter<Events> {
   async send(message: OutgoingMessage, goAt = this.#clock.now()): Promise<number> {
     this.#assertSending(message.account);
     const finished = await finishMessage(message);
+    // The account can have been stopped or removed meanwhile.
+    this.#assertSending(message.account);
     const id = saving('message', () => this.#store.add(message, finished, this.#clock.now(), goAt));
     this.#announce([id]);
     this.#senders.get(message.account)?.wake();
@@ -77,6 +81,8 @@ export class Outbox extends EventEmitter<Events> {
       const { account } = draft.fields;
       this.#assertSending(account);
       const finished = await finishMessage({ ...draft.fields, files: draft.files });
+      // The same as in `send`.
+      this.#assertSending(account);
       const id = saving('message', () =>
         this.#store.addDraft(draft, finished, this.#clock.now(), goAt),
       );
@@ -94,6 +100,11 @@ export class Outbox extends EventEmitter<Events> {
     return this.#store.list([...unsent, 'unclear', 'needs-attention']);
   }
 
+  /** The same, and what was sent in the last 30 days or came back and was not looked at. */
+  view(): OutboxMessage[] {
+    return [...this.list(), ...this.#store.sentSince(this.#clock.now() - sentShownFor)];
+  }
+
   /** Undefined when there is no such message. */
   history(id: number): OutboxHistory | undefined {
     return this.#store.history(id);
@@ -103,6 +114,11 @@ export class Outbox extends EventEmitter<Events> {
   historyOf(messageId: string): OutboxHistory | undefined {
     const id = this.#store.find(messageId);
     return id === undefined ? undefined : this.#store.history(id);
+  }
+
+  /** The same for many, by their Message-IDs, without the attempts. */
+  sentAs(messageIds: readonly string[]): Map<string, OutboxMessage> {
+    return this.#store.sentAs(messageIds);
   }
 
   /**
@@ -136,6 +152,32 @@ export class Outbox extends EventEmitter<Events> {
   /** Its history stays, and what it said is deleted. */
   giveUp(id: number): void {
     this.#change(id, this.#store.giveUp(id));
+  }
+
+  /**
+   * Out of the outbox. If nobody has it yet, a copy goes to Trash, as for a draft that is thrown
+   * away. A message that some have, or may have, keeps its history.
+   */
+  delete(id: number): void {
+    const { state, acceptedAt } = this.#store.read(id) ?? {};
+    if (state === 'unclear' || acceptedAt !== null) this.giveUp(id);
+    else this.drafts.discard(this.takeBack(id));
+  }
+
+  /** The user has looked at the report that it came back. */
+  look(id: number): void {
+    if (this.#store.look(id)) this.#announce([id]);
+  }
+
+  /** Returns the id of the draft that `edit` makes. */
+  act(id: number, action: OutboxAction): number | null {
+    if (action === 'edit') return this.takeBack(id);
+    if (action === 'send-now') this.sendNow(id);
+    if (action === 'send-again') this.sendAgain(id);
+    if (action === 'mark-as-sent') this.markAsSent(id);
+    if (action === 'delete') this.delete(id);
+    if (action === 'look') this.look(id);
+    return null;
   }
 
   /**
@@ -201,6 +243,11 @@ export class Outbox extends EventEmitter<Events> {
     this.drafts.stopAccount(id);
     await this.#senders.get(id)?.stop();
     this.#senders.delete(id);
+  }
+
+  /** For an account that was stopped. The history of what it sent stays. */
+  forgetAccount(id: string): void {
+    this.drafts.forgetAccount(id);
   }
 
   /** What is to be done to messages of the mail folders, because of drafts and messages here. */

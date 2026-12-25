@@ -72,8 +72,9 @@ export interface State {
   unsaved: string;
   /** What the user has to know. It stays until it is dismissed, or put right. */
   problem: string;
-  /** While the message is being sent, or the window is about to close, nothing can be changed. */
+  /** While the message is being sent. Neither then nor while it is closing can anything be changed. */
   isBusy: boolean;
+  isClosing: boolean;
   question: Question | undefined;
   isLinkAsked: boolean;
 }
@@ -84,7 +85,11 @@ export type WritingWindow = ReturnType<typeof createWritingWindow>;
 const savePause = 1_200;
 const tryAgainAfter = 3_000;
 
+const noAccount =
+  'The account of this draft was removed. Until you choose another one in From, the text is only in this window.';
+
 const noStart = 'The draft could not be opened.';
+const staysOpen = 'The draft could not be saved, so this window stays open.';
 
 /** All that a writing window knows and does, apart from drawing it and from editing the text. */
 export function createWritingWindow(macmail: WritingBridge) {
@@ -101,6 +106,7 @@ export function createWritingWindow(macmail: WritingBridge) {
     unsaved: '',
     problem: '',
     isBusy: false,
+    isClosing: false,
     question: undefined,
     isLinkAsked: false,
   }));
@@ -119,6 +125,8 @@ export function createWritingWindow(macmail: WritingBridge) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Something else has thrown the draft away. */
   let isGone = false;
+  /** How often the main process said that the window does not close after all. */
+  let stays = 0;
   /** The questions that were answered with yes are not asked again. */
   const agreed = new Set<Question['kind']>();
   /** The end of the last answer to the main process, and of the last file that is being read. */
@@ -163,11 +171,12 @@ export function createWritingWindow(macmail: WritingBridge) {
     // What is only typed is a recipient too, though not one that a message can go to.
     const all = (kind: RecipientKind) => [...recipients[kind], ...readRecipients(typed[kind])];
     const { html, text: plain } = text.read();
+    // A message can also be written from another address of the account than its usual one.
+    const isUsual = account !== begun.account || own?.address === begun.from.address;
     return {
       ...begun,
       account,
-      from:
-        own && account !== begun.account ? { name: own.name, address: own.address } : begun.from,
+      from: own && isUsual ? { name: own.name, address: own.address } : begun.from,
       to: all('to'),
       cc: all('cc'),
       bcc: all('bcc'),
@@ -190,11 +199,20 @@ export function createWritingWindow(macmail: WritingBridge) {
     try {
       if (isGone) await saveAnew();
       else await saveChanges();
-      set({ unsaved: '' });
+      set(({ problem }) => ({
+        unsaved: '',
+        problem: problem === noAccount || problem.startsWith(staysOpen) ? '' : problem,
+      }));
     } catch (failure) {
       const { code, message } = failure as CallFailure;
       if (code === 'message-gone' && !isGone) {
         draftIsGone();
+        return;
+      }
+      if (code === 'no-such-account') {
+        // To try again helps only when the user has chosen another one.
+        isGone = true;
+        set({ unsaved: 'Its account was removed.', problem: noAccount });
         return;
       }
       set({ unsaved: code === 'engine-stopped' ? 'Mail is not available right now.' : message });
@@ -326,7 +344,7 @@ export function createWritingWindow(macmail: WritingBridge) {
 
   /** What was chosen, dropped or pasted, one after the other. For the text, pictures go into it. */
   function take(chosen: readonly File[], isForText: boolean): void {
-    if (!begun || get().isBusy) return;
+    if (!begun || isLocked()) return;
     for (const file of chosen) taken = taken.then(() => takeOne(file, isForText));
   }
 
@@ -346,6 +364,8 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   // Sending and closing
+
+  const isLocked = () => get().isBusy || get().isClosing;
 
   function ask(kind: Question['kind']): Promise<boolean> {
     if (agreed.has(kind)) return Promise.resolve(true);
@@ -380,7 +400,7 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   async function send(): Promise<void> {
-    if (!begun || get().isBusy || get().question) return;
+    if (!begun || isLocked() || get().question) return;
     set({ isBusy: true, problem: '' });
     try {
       const problem = await trySending();
@@ -411,7 +431,7 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   async function deleteDraft(): Promise<void> {
-    if (get().isBusy || get().question) return;
+    if (isLocked() || get().question) return;
     const isYes = await ask('delete');
     agreed.delete('delete');
     if (!isYes) return;
@@ -426,24 +446,22 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   /** The main process waits for the answer, also when it is about to close the window. */
-  async function saveFor(isClosing: boolean): Promise<void> {
+  async function saveFor(isClosing: boolean, asOf: number): Promise<void> {
     await taken;
     if (isClosing) {
-      set({ isBusy: true });
+      set({ isClosing: asOf === stays });
       if (begun) dropUnusedPictures();
     }
     const isSaved = await save();
     if (isClosing && !isSaved) {
-      const { unsaved } = get();
-      const problem = `The draft could not be saved, so this window stays open. ${unsaved}`;
-      set({ problem, isBusy: false });
+      set(({ unsaved }) => ({ problem: `${staysOpen} ${unsaved}`, isClosing: false }));
     }
     await macmail.finishSaving(isSaved);
   }
 
   function carryOut(name: WritingCommandName, value?: string): void {
-    const { isBusy, question, format } = get();
-    if (!begun || isBusy || question) return;
+    const { question, format } = get();
+    if (!begun || isLocked() || question) return;
     switch (name) {
       case 'send':
         void send();
@@ -476,8 +494,14 @@ export function createWritingWindow(macmail: WritingBridge) {
     }
     if (event.type === 'save') {
       const { isClosing } = event;
-      answered = answered.then(() => saveFor(isClosing));
+      const asOf = stays;
+      answered = answered.then(() => saveFor(isClosing, asOf));
     }
+    if (event.type === 'stay') {
+      stays += 1;
+      set({ isClosing: false });
+    }
+    if (event.type === 'accounts' && begun) set({ accounts: event.accounts });
   }
 
   return {

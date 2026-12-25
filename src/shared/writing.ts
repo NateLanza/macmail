@@ -1,7 +1,7 @@
 /** What a writing window and the main process say to each other, and the commands of the window. */
 import type { MenuCommand } from './commands.ts';
 import type { AnswerKind, Draft, DraftFields, Quote } from './drafts.ts';
-import type { Account } from './mail.ts';
+import type { Address } from './mail.ts';
 import type { OutgoingFile } from './outbox.ts';
 import type { PastingChoices } from './pasting.ts';
 
@@ -10,12 +10,17 @@ export interface Answer {
   quote: Quote;
 }
 
+/** An account that the user can write from, with the name and the address that recipients see. */
+export interface Sender extends Address {
+  /** The id of the account. */
+  id: string;
+}
+
 export interface WritingStart {
   draft: Draft;
   /** What the draft answers. Null when its text has been saved, because the quote is then in it. */
   answer: Answer | null;
-  /** What the user can write from. */
-  accounts: Pick<Account, 'id' | 'name' | 'address'>[];
+  accounts: Sender[];
   pasting: PastingChoices;
 }
 
@@ -48,8 +53,12 @@ export type WritingEvent =
   | { type: 'command'; command: WritingCommand }
   /** Other choices for pasting count from now on. */
   | { type: 'pasting'; pasting: PastingChoices }
-  /** To be answered with `finishSaving`. The window goes when it is closing and all is saved. */
+  /** To be answered with `finishSaving`. When it is closing, nothing can be changed from then on. */
   | { type: 'save'; isClosing: boolean }
+  /** The window does not close after all. */
+  | { type: 'stay' }
+  /** The accounts or their names are different now. */
+  | { type: 'accounts'; accounts: Sender[] }
   /** Something else has thrown the draft away. */
   | { type: 'gone' };
 

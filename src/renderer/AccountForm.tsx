@@ -34,6 +34,7 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
   const [address, setAddress] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState(own?.name ?? '');
+  const [senderName, setSenderName] = useState(own?.senderName ?? '');
   const [problems, setProblems] = useState<SignInProblem[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -61,6 +62,7 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
     const trimmed = (server: MailServer) => ({ ...server, host: server.host.trim() });
     const details = {
       name: name.trim() || own?.address || address.trim(),
+      senderName: senderName.trim(),
       incoming: trimmed(servers.incoming),
       outgoing: trimmed(servers.outgoing),
     };
@@ -183,14 +185,28 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
           The server refused the password. Enter a new one.
         </p>
       )}
-      <Field label="Name">
+      <Field label="Your name" note="Recipients see it next to your address.">
         {(id) => (
           <input
             id={id}
             type="text"
             maxLength={200}
             autoComplete="off"
-            placeholder={own?.address ?? (address.trim() || 'For the sidebar, such as Work')}
+            aria-describedby={`${id}-note`}
+            value={senderName}
+            onChange={({ target }) => setSenderName(target.value)}
+          />
+        )}
+      </Field>
+      <Field label="Name" note="For the sidebar, such as Work. Only you see it.">
+        {(id) => (
+          <input
+            id={id}
+            type="text"
+            maxLength={200}
+            autoComplete="off"
+            aria-describedby={`${id}-note`}
+            placeholder={own?.address ?? address.trim()}
             value={name}
             onChange={({ target }) => setName(target.value)}
           />

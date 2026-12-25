@@ -14,7 +14,7 @@ import { type ListedFile, recipientKinds, type WritingWindow as Writing } from '
 
 export function WritingWindow({ writing }: { writing: Writing }) {
   const isReady = writing.use((state) => state.accounts !== undefined);
-  const isBusy = writing.use((state) => state.isBusy);
+  const isBusy = writing.use((state) => state.isBusy || state.isClosing);
   const hasQuestion = writing.use((state) => state.question !== undefined);
   const subject = writing.use((state) => state.subject);
   const isDone = useRef(true);
@@ -114,9 +114,10 @@ function Fields({ writing }: { writing: Writing }) {
   const shown = writing.use((state) => state.shown);
   const subject = writing.use((state) => state.subject);
   const id = useId();
+  const isThere = accounts.some((one) => one.id === account);
   return (
     <div className="fields">
-      {accounts.length > 1 && (
+      {(accounts.length > 1 || (accounts.length > 0 && !isThere)) && (
         <div className="field">
           <label htmlFor={`${id}-from`}>From:</label>
           <select
@@ -124,9 +125,14 @@ function Fields({ writing }: { writing: Writing }) {
             value={account}
             onChange={({ target }) => writing.setAccount(target.value)}
           >
+            {!isThere && (
+              <option value={account} disabled>
+                Choose an account
+              </option>
+            )}
             {accounts.map(({ id, name, address }) => (
               <option key={id} value={id}>
-                {name === address ? address : `${name} <${address}>`}
+                {name ? `${name} <${address}>` : address}
               </option>
             ))}
           </select>

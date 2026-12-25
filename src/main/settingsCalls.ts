@@ -17,8 +17,11 @@ interface Options {
   onAccounts(): void;
   /** Something that the settings window shows is different now. */
   onChanged(): void;
-  /** The app shows the demo now, or the user's own accounts. They need another engine process. */
-  onOtherAccounts(): Promise<void>;
+  /**
+   * For a change after which the app shows the demo instead of the user's own accounts, or the other
+   * way round. Makes the change, and then shows them. Rejects when it cannot be made now.
+   */
+  showOtherAccounts<T>(change: () => T | Promise<T>): Promise<T>;
 }
 
 /** What a new engine process is told. This is the only way for a password out of the main process. */
@@ -38,7 +41,7 @@ export async function engineSetup(file: SettingsFile, userData: string): Promise
 }
 
 export function answerSettingsCalls(options: Options): void {
-  const { engine, file, onAccounts, onChanged, onOtherAccounts } = options;
+  const { engine, file, onAccounts, onChanged, showOtherAccounts } = options;
   let report: AccountCheckReport | undefined;
 
   /** The engine of the demo must not hear of the user's own accounts. */
@@ -75,11 +78,12 @@ export function answerSettingsCalls(options: Options): void {
   answerCalls<SettingsCalls>(pages.settings, settingsArguments, {
     settings: view,
     changeSettings: async (_, change) => {
-      const before = file.settings;
-      file.change(change);
-      const { showsDemo, checkEvery, allowsDeletingForever } = file.settings;
-      if (showsDemo !== before.showsDemo) await onOtherAccounts();
-      else {
+      const { showsDemo = file.settings.showsDemo } = change;
+      if (showsDemo !== file.settings.showsDemo) {
+        await showOtherAccounts(() => file.change(change));
+      } else {
+        file.change(change);
+        const { checkEvery, allowsDeletingForever } = file.settings;
         // The same as in `giveToEngine`.
         await engine
           .request('changeSettings', { checkEvery, allowsDeletingForever })
@@ -96,11 +100,10 @@ export function answerSettingsCalls(options: Options): void {
       if (file.has(account.address)) throw alreadyThere();
       const problems = await engine.request('trySignIn', { ...account, password });
       if (problems.length > 0) return problems;
-      const { showsDemo } = file.settings;
-      const id = await file.addAccount(account, password);
-      if (showsDemo) await onOtherAccounts();
+      const add = () => file.addAccount(account, password);
+      if (file.settings.showsDemo) await showOtherAccounts(add);
       else {
-        await giveToEngine(id);
+        await giveToEngine(await add());
         onAccounts();
       }
       return [];

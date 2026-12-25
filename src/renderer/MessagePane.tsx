@@ -5,12 +5,14 @@ import { Icon } from './icons.tsx';
 import { focusList } from './MessageList.tsx';
 import { type MailWindow, menuState, type OpenMessage } from './mailWindow.ts';
 import { frameMessage } from './messageFrame.ts';
+import { BounceMark } from './OutboxPane.tsx';
+import type { OutboxWindow } from './outboxWindow.ts';
 import { fileSize, fullDate, messages, nameOf, number, oneLine, subjectOf } from './words.ts';
 
 /** More of a source than anyone reads, and as much as the window can lay out quickly. */
 const longestSource = 1_000_000;
 
-export function MessagePane({ mail }: { mail: MailWindow }) {
+export function MessagePane({ mail, outbox }: { mail: MailWindow; outbox: OutboxWindow }) {
   const open = mail.use((state) => state.open);
   const count = mail.use((state) => state.list?.selected.size ?? 0);
   const summary = mail.use(({ list }) => (open && list?.rows.get(open.id)) ?? open?.summary);
@@ -56,6 +58,7 @@ export function MessagePane({ mail }: { mail: MailWindow }) {
           </button>
         </p>
       )}
+      {summary?.sending && <BounceMark message={summary.sending} outbox={outbox} />}
       {remotePictures > 0 && !open?.isSource && (
         <p className="remote">
           {remotePictures === 1

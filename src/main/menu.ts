@@ -8,6 +8,7 @@ import {
   menuCommands,
   messageMenu,
 } from '../shared/commands.ts';
+import { type DemoServerMode, demoServerModes } from '../shared/outbox.ts';
 
 interface Actions {
   sendCommand(name: string, isByShortcut: boolean): void;
@@ -16,13 +17,44 @@ interface Actions {
   openSettings(): void;
 }
 
-const demoItems = { reset: 'reset-demo', separator: 'after-reset-demo' } as const;
+const demoItems = {
+  reset: 'reset-demo',
+  servers: 'demo-mode',
+  separator: 'after-reset-demo',
+} as const;
 
-/** The menu bar: the standard menus of a Mac, with MacMail's own items in their places. */
+const demoModes = Object.keys(demoServerModes) as DemoServerMode[];
+const idOfMode = (mode: DemoServerMode) => `${demoItems.servers}-${mode}`;
+
+/** The submenu that makes the servers of the demo fail. */
+export const demoServersItem = (
+  choose: (mode: DemoServerMode) => void,
+): MenuItemConstructorOptions => ({
+  id: demoItems.servers,
+  label: 'Demo Servers',
+  submenu: demoModes.map((mode) => ({
+    id: idOfMode(mode),
+    label: demoServerModes[mode],
+    type: 'radio',
+    click: () => choose(mode),
+  })),
+});
+
+export function showDemoServers(menu: Menu | null, mode: DemoServerMode | null): void {
+  const item = mode && menu?.getMenuItemById(idOfMode(mode));
+  // The others of the group are turned off by this.
+  if (item) item.checked = true;
+}
+
+/**
+ * The menu bar: the standard menus of a Mac, with MacMail's own items in their places. `demo` comes
+ * after resetting the demo.
+ */
 export function menuTemplate(
   platform: NodeJS.Platform,
   commands: readonly MenuCommand[],
   actions: Actions,
+  demo: MenuItemConstructorOptions[] = [],
 ): MenuItemConstructorOptions[] {
   const isMac = platform === 'darwin';
   const separator: MenuItemConstructorOptions = { type: 'separator' };
@@ -46,6 +78,7 @@ export function menuTemplate(
       'File',
       [
         { id: demoItems.reset, label: 'Reset Demo Mail', click: actions.resetDemo },
+        ...demo,
         { id: demoItems.separator, type: 'separator' },
         ...(isMac ? [] : [settingsItem, separator]),
         { role: isMac ? 'close' : 'quit' },
@@ -116,7 +149,7 @@ function appMenu(settings: MenuItemConstructorOptions): MenuItemConstructorOptio
   };
 }
 
-/** Resetting the demo is offered only while the demo is shown. */
+/** What is about the demo is offered only while the demo is shown. */
 export function showDemoItems(menu: Menu | null, isDemo: boolean): void {
   for (const id of Object.values(demoItems)) {
     const item = menu?.getMenuItemById(id);
@@ -138,9 +171,16 @@ export function showMenuState(menu: Menu | null, state: MenuState): void {
   }
 }
 
-/** Deleting forever is only for Trash and Junk, and a draft is edited and not answered. */
-const isForSome = (name: CommandName) =>
-  ['delete-forever', 'edit-draft', ...answers].includes(name);
+/**
+ * Deleting forever is only for Trash and Junk, a draft is edited and not answered, and only what
+ * this app sent has a history of sending. Elsewhere they are not even mentioned.
+ */
+const rare: readonly CommandName[] = [
+  'delete-forever',
+  'edit-draft',
+  'sending-history',
+  ...answers,
+];
 
 /** The menu that opens on a message. */
 export function messageMenuTemplate(
@@ -150,8 +190,7 @@ export function messageMenuTemplate(
   return messageMenu.flatMap((name) => {
     const command = menuCommands.find((one) => one.name === name);
     const isEnabled = state.enabled.includes(name);
-    // What is never for this kind of message is not even mentioned.
-    if (!command || (isForSome(name) && !isEnabled)) return [];
+    if (!command || (rare.includes(name) && !isEnabled)) return [];
     return { label: labelOf(command, state), enabled: isEnabled, click: () => choose(name) };
   });
 }

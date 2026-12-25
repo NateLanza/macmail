@@ -46,9 +46,21 @@ A message is shown in a frame of its own, from `app://message`, where no script 
 
 What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
 
+What becomes of a message after the user has pressed Send:
+
+| File | Does |
+|---|---|
+| `src/shared/outbox.ts` | the states of a message, and what windows and engine tell each other about it |
+| `src/main/sending.ts` | answers the main window about the Outbox, asks what has to be asked before quitting, and joins the parts below |
+| `src/main/quitting.ts` | the order of quitting: which windows save when, what is waited for and how long, and what the user is asked |
+| `src/main/outboxNotices.ts` | the system's notifications |
+| `src/renderer/outboxWindow.ts` | what the main window knows and does about the Outbox, without drawing it |
+| `src/renderer/outboxWords.ts` | what is said about each state, and which buttons it has |
+| `OutboxList.tsx`, `OutboxPane.tsx`, `SendingNotices.tsx` beside it | the list, the message with its history, and the notices with "Undo" |
+
 The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `AccountCheck.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
-Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. The text is edited with Squire, in a frame where no script runs, by the page around it:
+Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. It also saves, holds and closes them all before the app quits or shows other accounts. The text is edited with Squire, in a frame where no script runs, by the page around it:
 
 | File | Does |
 |---|---|
@@ -70,11 +82,12 @@ What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`:
 |---|---|
 | `ownAccounts.ts` | the user's own accounts, in the place of `demo.ts` |
 | `signInCheck.ts` | signs in to both servers of an account and says what went wrong |
-| `accountCheck.ts`, `testMessage.ts` | the check of a whole account, and how its one message is recognized |
+| `accountCheck.ts`, `draftCheck.ts`, `checkStep.ts` | the check of a whole account, its part about drafts, and what a step of it can fail with |
+| `testMessage.ts` | how the message and the draft of the check are recognized |
 
-The demo keeps everything in the folder `demo` of the app's data, and the user's own accounts in `mail`. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
+The demo keeps everything in the folder `demo` of the app's data, and the user's own accounts in `mail`. "Reset Demo Mail" in the File menu brings back the invented mail, "Demo Servers" beside it makes its servers fail, and "Check This Mac…" in the Help menu opens the self-test.
 
-Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.
+Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it, and `crash.spec.ts` there kills it 100 times while it sends. Unit tests sit next to the code they test.
 
 ## Work on it
 

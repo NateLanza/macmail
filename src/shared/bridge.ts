@@ -13,6 +13,7 @@ import type {
   SearchQuery,
   SearchResults,
 } from './mail.ts';
+import type { OutboxAction, OutboxEvent, OutboxHistory, OutboxView } from './outbox.ts';
 import type { CheckId, CheckResult } from './selfTest.ts';
 import type {
   AccountDetails,
@@ -99,8 +100,23 @@ export interface MailEvents {
   onLinkTarget(listener: (address: string) => void): () => void;
 }
 
+/** What the main window can ask about messages that are sent. */
+export interface OutboxCalls {
+  outbox(): Promise<OutboxView>;
+  /** Null when the message was taken back before anything was tried. */
+  sendingHistory(id: number): Promise<OutboxHistory | null>;
+  /** Rejects with `too-late` when the message has got further by now. */
+  actOnSending(id: number, action: OutboxAction): Promise<void>;
+  /** While the app is about to quit: does not wait any longer for what is being sent. */
+  skipFinishing(): Promise<void>;
+}
+
+export interface OutboxEvents {
+  onOutboxEvent(listener: (event: OutboxEvent) => void): () => void;
+}
+
 /** `window.macmail` in the main window. A window has no other access to anything. */
-export type Bridge = MailCalls & MailEvents;
+export type Bridge = MailCalls & MailEvents & OutboxCalls & OutboxEvents;
 
 /** `window.macmail` in the window that checks this Mac. */
 export interface SelfTestCalls {
@@ -188,6 +204,13 @@ export const mailCallNames = [
   'openSettings',
 ] as const satisfies readonly (keyof MailCalls)[];
 
+export const outboxCallNames = [
+  'outbox',
+  'sendingHistory',
+  'actOnSending',
+  'skipFinishing',
+] as const satisfies readonly (keyof OutboxCalls)[];
+
 export const selfTestCallNames = [
   'version',
   'runCheck',
@@ -228,10 +251,14 @@ export const eventChannels = {
   onMailEvent: 'event:mail',
   onCommand: 'event:command',
   onLinkTarget: 'event:link-target',
+  onOutboxEvent: 'event:outbox',
   onSettingsEvent: 'event:settings',
   onCheckLine: 'event:check-line',
   onWritingEvent: 'event:writing',
-} as const satisfies Record<keyof (MailEvents & SettingsEvents & WritingEvents), string>;
+} as const satisfies Record<
+  keyof (MailEvents & OutboxEvents & SettingsEvents & WritingEvents),
+  string
+>;
 
 /**
  * What the main process answers a call with. An error would lose its code on the way, and Electron

@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { type CommandName, shortcutText } from '../shared/commands.ts';
 import { Icon, type IconName } from './icons.tsx';
 import { focusList, goToResults } from './MessageList.tsx';
-import { folderOf, type MailWindow, menuState } from './mailWindow.ts';
+import { folderOf, type MailWindow, menuState, selectedIds } from './mailWindow.ts';
 import { isMac } from './page.ts';
 
 interface ToolbarProps {
@@ -15,10 +15,10 @@ interface ToolbarProps {
 export function Toolbar({ mail, searchId, title }: ToolbarProps) {
   const searchText = mail.use((state) => state.searchText);
   const isInTrash = mail.use((state) => folderOf(state)?.role === 'trash');
-  const count = mail.use(({ list }) => list?.selected.size ?? 0);
+  const count = mail.use((state) => selectedIds(state).length);
   const marks = mail.use(
     useShallow((state) => {
-      const { enabled, other } = menuState(state, [...(state.list?.selected ?? [])]);
+      const { enabled, other } = menuState(state, selectedIds(state));
       return [...enabled, ...other.map((name) => `other ${name}`)];
     }),
   );

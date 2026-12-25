@@ -1,13 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
 import { writingCallNames } from '../../src/shared/bridge.ts';
 import type { DraftSummary } from '../../src/shared/drafts.ts';
 import type { Settings } from '../../src/shared/settings.ts';
-import type { WritingCalls } from '../../src/shared/writing.ts';
 import {
   asOtherProgram,
   chooseMenuItem,
@@ -19,10 +17,13 @@ import {
 } from './app.ts';
 import {
   address,
+  answerWith,
   around,
   ask,
   close,
   field,
+  inOutbox,
+  kill,
   launchDemo,
   newMessage,
   other,
@@ -63,46 +64,6 @@ const drafts = (): Promise<DraftSummary[]> => window.evaluate(() => macmail.draf
 const savedText = async (page: Page) =>
   (await ask(page, (macmail) => macmail.startWriting())).draft.fields.text;
 
-/** Ends the app as a crash does, with no time to save anything. */
-async function kill(): Promise<void> {
-  const ended = new Promise((resolve) => app.process().once('exit', resolve));
-  app.process().kill('SIGKILL');
-  await ended;
-}
-
-/** Has the main process answer a call of the writing windows in another way, until it is undone. */
-const answerWith = (name: keyof WritingCalls, how: 'failure' | 'late' | 'as-before') =>
-  app.evaluate(
-    ({ ipcMain }, [name, how]) => {
-      type Handler = (...values: unknown[]) => Promise<unknown>;
-      const { _invokeHandlers: handlers } = ipcMain as unknown as {
-        _invokeHandlers: Map<string, Handler & { before?: Handler }>;
-      };
-      const channel = `call:${name}`;
-      const now = handlers.get(channel);
-      const before = now?.before ?? now;
-      if (!before) throw new Error(`There is no ${name}`);
-      const failure = { code: 'failed', message: 'The disk is full.' };
-      const changed = async (...values: unknown[]) => {
-        if (how === 'failure') return { ok: false, failure };
-        await new Promise((resolve) => setTimeout(resolve, 800));
-        return before(...values);
-      };
-      handlers.set(channel, how === 'as-before' ? before : Object.assign(changed, { before }));
-    },
-    [name, how] as const,
-  );
-
-/** Changes the engine's database of drafts and messages under its hands. */
-function inOutbox(sql: string): void {
-  const path = readdirSync(userData, { recursive: true, encoding: 'utf8' }).find((one) =>
-    one.endsWith('outbox.db'),
-  );
-  const database = new DatabaseSync(join(userData, path ?? ''));
-  database.exec(sql);
-  database.close();
-}
-
 const windowOf = (part: string) => app.windows().find((one) => one.url().includes(part));
 
 test('after a crash the window is back with all but the last two seconds', async () => {
@@ -119,7 +80,7 @@ test('after a crash the window is back with all but the last two seconds', async
     times.push([Date.now(), typed]);
   }
   const killedAt = Date.now();
-  await kill();
+  await kill(app);
 
   const opened = new Promise<Page>((resolve) => {
     void launchDemo(userData).then(async (started) => {
@@ -165,6 +126,50 @@ test('an untouched draft is thrown away on closing, and a changed one is kept', 
   await expect(text(again)).toHaveText('Something');
 });
 
+test('after a crash an untouched reply is gone, and a changed one is back with its quote', async () => {
+  const lines = (subject: string) => [
+    `From: Sam <${other}>`,
+    `Subject: ${subject}`,
+    `Message-ID: <${subject}@studio.example>`,
+    'Content-Type: text/html',
+    '',
+    `<p>What Sam wrote about ${subject}</p>`,
+  ];
+  for (const subject of ['Lakes', 'Hills']) {
+    await deliver(app, 'demo-gmail', lines(subject).join('\r\n'));
+  }
+  const reply = async (subject: string) => {
+    const id = await idOf(window, 'demo-gmail', subject);
+    const page = await writer(app, () =>
+      window.evaluate((id) => macmail.answerMessage('reply', id), id),
+    );
+    await expect(text(page)).toContainText(`What Sam wrote about ${subject}`);
+    return page;
+  };
+  const changed = await reply('Lakes');
+  await text(changed).press('ControlOrMeta+Home');
+  await changed.keyboard.type('My answer');
+  await expect.poll(() => savedText(changed)).toContain('My answer');
+  await reply('Hills');
+  expect((await drafts()).map(({ subject }) => subject).sort()).toEqual(['Re: Hills', 'Re: Lakes']);
+  await kill(app);
+
+  await launch();
+  const back = await expectWindow();
+  await expect(field(back, 'Subject')).toHaveValue('Re: Lakes');
+  await expect(text(back)).toContainText('My answer');
+  await expect(text(back)).toContainText('What Sam wrote about Lakes');
+  expect((await drafts()).map(({ subject }) => subject)).toEqual(['Re: Lakes']);
+  await openFolder(window, 'demo-gmail', 'Drafts');
+  await expect(window.getByRole('region', { name: 'Only on this computer' })).toHaveText(
+    /Re: Lakes/,
+  );
+  await expect(window.getByRole('main')).not.toContainText('Hills');
+  // There is no second window that comes later.
+  await window.waitForTimeout(500);
+  expect(app.windows()).toHaveLength(2);
+});
+
 async function expectWindow(): Promise<Page> {
   await expect.poll(() => windowOf('/writing.html')).toBeDefined();
   return ready(windowOf('/writing.html') as Page);
@@ -207,7 +212,7 @@ test('a draft that no server has yet stands above the folder, and opens like the
 test('a draft that cannot be saved keeps its window, and says so', async () => {
   const page = await newMessage(app, window);
   await text(page).click();
-  await answerWith('saveDraft', 'failure');
+  await answerWith(app, 'saveDraft', 'failure');
   await page.keyboard.type('Precious');
   await expect(page.getByRole('status')).toHaveText(
     'The draft is not saved yet. The disk is full.',
@@ -221,7 +226,7 @@ test('a draft that cannot be saved keeps its window, and says so', async () => {
   await text(page).click();
   await page.keyboard.press('End');
   await page.keyboard.type(' text');
-  await answerWith('saveDraft', 'as-before');
+  await answerWith(app, 'saveDraft', 'as-before');
   await expect(page.getByRole('status')).toHaveText('', { timeout: 8_000 });
   const closed = page.waitForEvent('close');
   await close(app, page);
@@ -233,7 +238,7 @@ test('a draft that cannot be saved keeps its window, and says so', async () => {
 
 test('closing in the middle of saving loses nothing', async () => {
   const page = await newMessage(app, window);
-  await answerWith('saveDraft', 'late');
+  await answerWith(app, 'saveDraft', 'late');
   await text(page).click();
   await page.keyboard.type('First');
   // The first part is being saved, and takes its time.
@@ -273,7 +278,7 @@ test('a draft that disappears is kept by its window as a new one', async () => {
   await page.keyboard.type('Before');
   await expect.poll(() => savedText(page)).toBe('Before');
   const [before] = await drafts();
-  inOutbox('PRAGMA foreign_keys = ON; DELETE FROM drafts');
+  inOutbox(userData, 'PRAGMA foreign_keys = ON; DELETE FROM drafts');
   await page.keyboard.type(' and after');
   await expect(page.getByRole('alert')).toContainText(
     'This draft was sent or deleted somewhere else. The text here is kept, as a new draft.',
@@ -347,7 +352,7 @@ test('files that are too much are named before anything is sent', async () => {
 });
 
 test('two quick clicks send once', async () => {
-  await answerWith('sendDraft', 'late');
+  await answerWith(app, 'sendDraft', 'late');
   const page = await newMessage(app, window);
   await address(page, 'Twice');
   await text(page).click();
@@ -376,23 +381,26 @@ test('when sending is refused, the window stays with the reason and the text', a
   await page.getByRole('button', { name: 'Remove not-an-address' }).click();
 
   // The outbox itself refuses it, after everything before that has worked.
-  inOutbox(`CREATE TRIGGER refuse BEFORE INSERT ON messages
-    BEGIN SELECT raise(ABORT, 'No'); END`);
+  inOutbox(
+    userData,
+    `CREATE TRIGGER refuse BEFORE INSERT ON messages
+    BEGIN SELECT raise(ABORT, 'No'); END`,
+  );
   await button.click();
   await expect(page.getByRole('alert')).toHaveText(
     'The message was not sent. The message could not be saved on this Mac.',
   );
   await expect(text(page)).toHaveText('My text');
   await expect(field(page, 'Subject')).toHaveValue('Refused');
-  inOutbox('DROP TRIGGER refuse');
+  inOutbox(userData, 'DROP TRIGGER refuse');
   expect(await stored(app, 'Refused')).toEqual([]);
 
   // What cannot be saved is not sent either, because an older text would go out.
   await page.keyboard.press('End');
-  await answerWith('saveDraft', 'failure');
+  await answerWith(app, 'saveDraft', 'failure');
   await button.click();
   await expect(page.getByRole('alert')).toHaveText('The message was not sent. The disk is full.');
-  await answerWith('saveDraft', 'as-before');
+  await answerWith(app, 'saveDraft', 'as-before');
   await send(page);
   expect((await received(app, 'Refused')).html).toBe(around('<div>My text</div>'));
 });
@@ -537,14 +545,14 @@ test('the account in From can be changed, and the draft goes with it', async () 
   await address(page, 'From the other', 'alex@gmail-like.test');
   const from = page.getByRole('combobox', { name: 'From:' });
   await expect(from.locator('option')).toHaveText([
-    'Gmail demo <alex@gmail-like.test>',
-    'Zoho demo <alex@studio.example>',
+    'Alex Marlow <alex@gmail-like.test>',
+    'Alex Marlow <alex@studio.example>',
   ]);
-  await from.selectOption({ label: 'Zoho demo <alex@studio.example>' });
+  await from.selectOption({ label: 'Alex Marlow <alex@studio.example>' });
   await send(page);
   await expect.poll(async () => (await stored(app, 'From the other', 'demo-gmail')).length).toBe(1);
   const [message] = await stored(app, 'From the other', 'demo-gmail');
-  expect(message?.from).toEqual({ name: 'Zoho demo', address: 'alex@studio.example' });
+  expect(message?.from).toEqual({ name: 'Alex Marlow', address: 'alex@studio.example' });
 });
 
 test('recipients are added, edited and removed with the keyboard alone', async () => {

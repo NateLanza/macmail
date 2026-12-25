@@ -1,13 +1,14 @@
 /** Helpers for the tests of the windows in which mail is written. */
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { BrowserWindow } from 'electron';
 import type { ElectronApplication, Page } from 'playwright/test';
 import { expect } from 'playwright/test';
 import PostalMime, { type Email } from 'postal-mime';
 import { defaultPasting } from '../../src/shared/pasting.ts';
 import type { Settings } from '../../src/shared/settings.ts';
-import type { WritingBridge } from '../../src/shared/writing.ts';
+import type { WritingBridge, WritingCalls } from '../../src/shared/writing.ts';
 import {
   asOtherProgram,
   chooseMenuItem,
@@ -47,7 +48,17 @@ export async function launchDemo(
 export async function writer(app: ElectronApplication, open: () => Promise<unknown>) {
   const opened = app.waitForEvent('window');
   await open();
-  return ready(await opened);
+  const page = await ready(await opened);
+  await inFront(app, page);
+  return page;
+}
+
+/** Until then the menus are still those of another window, and keys go nowhere. */
+async function inFront(app: ElectronApplication, page: Page): Promise<void> {
+  const window = await app.browserWindow(page);
+  await expect
+    .poll(() => window.evaluate((window: BrowserWindow) => window.isFocused()))
+    .toBe(true);
 }
 
 export async function ready(page: Page): Promise<Page> {
@@ -63,12 +74,12 @@ export const close = async (app: ElectronApplication, page: Page) =>
   (await app.browserWindow(page)).evaluate((window: BrowserWindow) => window.close());
 
 /** Without a window manager, nothing comes forward by itself when a window has closed. */
-export const toMainWindow = (app: ElectronApplication) =>
-  app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((one) => one.webContents.getURL().endsWith('/index.html'))
-      ?.focus(),
-  );
+export async function toMainWindow(app: ElectronApplication): Promise<void> {
+  const main = app.windows().find((one) => one.url().endsWith('/index.html'));
+  if (!main) throw new Error('There is no main window');
+  await (await app.browserWindow(main)).evaluate((window: BrowserWindow) => window.focus());
+  await inFront(app, main);
+}
 
 export const text = (page: Page) => page.frameLocator('iframe').locator('#text');
 
@@ -78,7 +89,7 @@ export const ask = <T>(page: Page, work: (macmail: WritingBridge) => Promise<T>)
 
 /** Selects these words in the text, or puts the cursor behind them. */
 export async function select(page: Page, words: string, isCursor = false): Promise<void> {
-  await page.evaluate(`(() => {
+  await page.evaluate(`(async () => {
     const { contentDocument, contentWindow } = document.querySelector('iframe');
     const root = contentDocument.getElementById('text');
     const words = ${JSON.stringify(words)};
@@ -91,12 +102,12 @@ export async function select(page: Page, words: string, isCursor = false): Promi
       contentWindow.focus();
       root.focus();
       contentWindow.getSelection().setBaseAndExtent(node, ${isCursor} ? end : at, node, end);
+      // The editor hears of it a moment later, on the page's own time.
+      await new Promise((resolve) => setTimeout(resolve, 30));
       return;
     }
     throw new Error('The text has no ' + words);
   })()`);
-  // The editor hears of it a moment later.
-  await page.waitForTimeout(30);
 }
 
 /** A field of the head of the message, by its label. */
@@ -172,8 +183,63 @@ export async function paste(
     ({ clipboard, ClipboardItem }, items) => clipboard.write([new ClipboardItem(items)]),
     items,
   );
+  const heard = app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getFocusedWindow()?.webContents.executeJavaScript(`new Promise((resolve) => {
+      const inText = document.querySelector('iframe')?.contentDocument;
+      for (const one of [document, inText]) {
+        one?.addEventListener('paste', resolve, { capture: true, once: true });
+      }
+      // Where nothing can be pasted, there is nothing to hear.
+      setTimeout(resolve, 2000);
+    }).then(() => {})`),
+  );
   if (item) await chooseMenuItem(app, item);
   else await press(app, 'v', command);
-  // The page hears of it a moment later.
+  await heard;
+  // What is pasted is read after that.
   await new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+/** Ends the app as a crash does, with no time to save anything. */
+export async function kill(app: ElectronApplication): Promise<void> {
+  const ended = new Promise((resolve) => app.process().once('exit', resolve));
+  app.process().kill('SIGKILL');
+  await ended;
+}
+
+/** Has the main process answer a call of the writing windows in another way, until it is undone. */
+export const answerWith = (
+  app: ElectronApplication,
+  name: keyof WritingCalls,
+  how: 'failure' | 'late' | 'as-before',
+) =>
+  app.evaluate(
+    ({ ipcMain }, [name, how]) => {
+      type Handler = (...values: unknown[]) => Promise<unknown>;
+      const { _invokeHandlers: handlers } = ipcMain as unknown as {
+        _invokeHandlers: Map<string, Handler & { before?: Handler }>;
+      };
+      const channel = `call:${name}`;
+      const now = handlers.get(channel);
+      const before = now?.before ?? now;
+      if (!before) throw new Error(`There is no ${name}`);
+      const failure = { code: 'failed', message: 'The disk is full.' };
+      const changed = async (...values: unknown[]) => {
+        if (how === 'failure') return { ok: false, failure };
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        return before(...values);
+      };
+      handlers.set(channel, how === 'as-before' ? before : Object.assign(changed, { before }));
+    },
+    [name, how] as const,
+  );
+
+/** Changes the engine's database of drafts and messages under its hands. */
+export function inOutbox(userData: string, sql: string): void {
+  const path = readdirSync(userData, { recursive: true, encoding: 'utf8' }).find((one) =>
+    one.endsWith('outbox.db'),
+  );
+  const database = new DatabaseSync(join(userData, path ?? ''));
+  database.exec(sql);
+  database.close();
 }

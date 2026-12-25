@@ -1,6 +1,7 @@
 /** What windows know about mail, as plain data that can be sent between processes. */
 
 import type { DraftChange } from './drafts.ts';
+import type { OutboxMessage } from './outbox.ts';
 
 export const folderRoles = [
   'inbox',
@@ -61,6 +62,8 @@ export interface MessageSummary {
   hasAttachments: boolean;
   /** In bytes, attachments included. */
   size: number;
+  /** What became of it, when this app has sent it. */
+  sending?: OutboxMessage;
 }
 
 export interface MessagePage {

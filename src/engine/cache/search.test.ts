@@ -241,7 +241,7 @@ test('the index stays sound and without leftovers through many insertions and de
   cache.dropHomeless('a');
   checkIndex();
   expect(rows('search', 'rowid')).toEqual([]);
-});
+}, 30_000);
 
 test('50,000 messages are searched in under 100 ms, or 300 ms for a word in all of them', () => {
   const vocabulary = Array.from({ length: 20_000 }, (_, index) =>

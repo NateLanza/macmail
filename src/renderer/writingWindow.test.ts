@@ -343,3 +343,89 @@ test('the settings for pasting are those of now', async () => {
   tell({ type: 'pasting', pasting: { ...defaultPasting, bold: true } });
   expect(writing.pasting().bold).toBe(true);
 });
+
+test('a window that does not close after all can be written in again', async () => {
+  const { calls, start, state, tell, type, writing } = setUp();
+  await start();
+  type('new');
+  tell({ type: 'save', isClosing: true });
+  await pass(0);
+  expect(calls).toEqual(['saveDraft new', 'finishSaving true']);
+  expect(state().isClosing).toBe(true);
+  writing.carryOut('send');
+  await pass(0);
+  expect(calls).toHaveLength(2);
+  tell({ type: 'stay' });
+  expect(state().isClosing).toBe(false);
+  // Both at once: the last word counts, although the first takes longer.
+  tell({ type: 'save', isClosing: true });
+  tell({ type: 'stay' });
+  await pass(0);
+  expect(state().isClosing).toBe(false);
+  writing.carryOut('send');
+  await pass(0);
+  expect(calls.at(-1)).toBe('sendDraft');
+});
+
+test('when the account is removed, the window keeps the text until another is chosen', async () => {
+  const { calls, failures, saved, start, state, tell, type, writing } = setUp();
+  await start();
+  failures.set('replaceDraft', failure('no-such-account', 'There is no such account.'));
+  tell({ type: 'gone' });
+  tell({ type: 'accounts', accounts: [{ id: 'b', name: '', address: 'b@example.com' }] });
+  await pass(0);
+  expect(state().problem).toContain('The account of this draft was removed.');
+  // Nothing is gained by asking again and again.
+  const { length } = calls;
+  await pass(60_000);
+  expect(calls).toHaveLength(length);
+  // It is not closed as if everything was saved.
+  tell({ type: 'save', isClosing: true });
+  await pass(0);
+  expect(calls.at(-1)).toBe('finishSaving false');
+  expect(state()).toMatchObject({ isClosing: false, unsaved: 'Its account was removed.' });
+
+  failures.clear();
+  writing.setAccount('b');
+  type('new');
+  await pass(2_000);
+  expect(calls.at(-1)).toBe('replaceDraft new');
+  expect(state()).toMatchObject({ problem: '', unsaved: '' });
+  type('newer');
+  await pass(2_000);
+  expect(saved.at(-1)).toMatchObject({
+    account: 'b',
+    from: { name: '', address: 'b@example.com' },
+    text: 'newer',
+  });
+});
+
+test('a message has the name that the user has now, unless it is from another address', async () => {
+  const accounts = [{ id: 'a', name: 'New Name', address: 'me@example.com' }];
+  const usual = setUp();
+  await usual.start();
+  usual.tell({ type: 'accounts', accounts });
+  usual.writing.carryOut('send');
+  await pass(0);
+  expect(usual.saved.at(-1)?.from).toEqual({ name: 'New Name', address: 'me@example.com' });
+  const from = { name: 'Team', address: 'team@example.com' };
+  const other = setUp({ from });
+  await other.start();
+  other.tell({ type: 'accounts', accounts });
+  other.writing.carryOut('send');
+  await pass(0);
+  expect(other.saved.at(-1)?.from).toEqual(from);
+});
+
+test('the notice that a window stays open goes when the draft is saved', async () => {
+  const { failures, start, state, tell, type } = setUp();
+  await start();
+  failures.set('saveDraft', failure('failed', 'The disk is full.'));
+  type('new');
+  tell({ type: 'save', isClosing: true });
+  await pass(0);
+  expect(state().problem).toMatch(/^The draft could not be saved, so this window stays open\./);
+  failures.clear();
+  await pass(3_000);
+  expect(state()).toMatchObject({ problem: '', unsaved: '' });
+});

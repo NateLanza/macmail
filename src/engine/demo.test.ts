@@ -163,3 +163,50 @@ test('mail goes from one demo account to the other, also when that one is off', 
   await until(() => outbox.history(third)?.message.state === 'confirmed');
   expect(inbox(gmail).filter((raw) => raw.includes('Subject: To Gmail'))).toHaveLength(1);
 });
+
+test.each([
+  ['refuse', 'needs-attention', /^550 /, 0],
+  ['no-answer', 'retrying', /did not answer in time/, 0],
+  ['drop', 'unclear', /connection to the server was lost/, 1],
+  ['offline', 'retrying', /./, 0],
+] as const)('the servers can be set to %s until they are set again', async (...expected) => {
+  const [mode, wanted, reason, taken] = expected;
+  const clock = new TestClock(startTime);
+  const first = await start({ clock });
+  await upToDate(first);
+  expect(first.mode).toBe('working');
+  await first.setMode(mode);
+  await stop(first);
+
+  const demo = await start({ clock });
+  expect(demo.mode).toBe(mode);
+  for (const { id: account } of demo.accounts()) {
+    const { outbox } = demo.engine;
+    const states: string[] = [];
+    outbox.on('changed', ({ message }) => states.push(message?.state ?? ''));
+    const id = await outbox.send(outgoingMail(account));
+    if (mode === 'no-answer') {
+      await until(() => outbox.history(id)?.attempts.length === 1);
+      clock.advance(61_000);
+    }
+    await until(() => states.includes(wanted), 20_000);
+    const { attempts = [] } = outbox.history(id) ?? {};
+    expect(attempts[0]?.words ?? outbox.history(id)?.message.reason).toMatch(reason);
+    if (mode !== 'offline') {
+      expect((await demo.switchServer(account, true)).smtp.taken).toHaveLength(taken);
+    }
+  }
+  await stop(demo);
+  // A new demo has servers that work.
+  expect((await start({ isNew: true })).mode).toBe('working');
+});
+
+test('changes of the servers that come quickly happen one after the other', async () => {
+  const demo = await start();
+  await upToDate(demo);
+  await Promise.all([demo.setMode('offline'), demo.setMode('refuse'), demo.setMode('working')]);
+  expect(demo.mode).toBe('working');
+  await until(() => demo.accounts().every(({ status }) => status.state === 'up-to-date'), 20_000);
+  const id = await demo.engine.outbox.send(outgoingMail('demo-gmail'));
+  await until(() => demo.engine.outbox.history(id)?.message.state === 'confirmed', 20_000);
+});

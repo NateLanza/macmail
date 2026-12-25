@@ -7,6 +7,7 @@ import { allMail } from '../../fakes/gmailRules.ts';
 import type { FakeMessage, FakeServer } from '../../fakes/server.ts';
 import { startZohoFake } from '../../fakes/zoho.ts';
 import type { DraftChange, DraftFields } from '../../shared/drafts.ts';
+import { AccountSync } from '../sync/accountSync.ts';
 import { deleteFromTrash } from '../sync/draftsFolder.ts';
 import {
   Bench,
@@ -123,6 +124,13 @@ function expectOnServer(expected: { drafts?: string[]; trash?: string[]; sent?: 
   if (kind === 'gmail') expect(subjectsIn(allMail).sort()).toEqual([...inDrafts, ...sent].sort());
 }
 
+/** What takes the server some time is there in the end, and nothing comes after it. */
+async function staysOnServer(expected: Parameters<typeof expectOnServer>[0]): Promise<void> {
+  await vi.waitFor(() => expectOnServer(expected), { timeout: 5 * second });
+  await settle();
+  expectOnServer(expected);
+}
+
 const big = { name: 'big.bin', type: '', content: new Uint8Array(5_000_001), contentId: null };
 const small = { name: 'a.txt', type: 'text/plain', content: Buffer.from('A'), contentId: null };
 
@@ -145,18 +153,18 @@ describe.each(kinds)('on the %s fake', (which) => {
 
     // While somebody goes on writing.
     const times: number[] = [];
+    const rounds = vi.spyOn(AccountSync.prototype, 'inFolder');
     for (let step = 1; now() < first + 7 * minute; step++) {
       drafts().save(id, fieldsOf({ subject: `Step ${step}` }));
       bench.clock.advance(10 * second);
-      await until(() => !isCopied(id) || copies().length === 1);
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      // A copy that is due has been begun by now, and nothing else has.
+      await Promise.all(rounds.mock.results.map(({ value }) => value));
       if (copies()[0] === `Step ${step}`) times.push(now() - first);
     }
+    rounds.mockRestore();
     expect(times).toEqual([2 * minute, 4 * minute, 6 * minute]);
     await pass(() => isCopied(id));
-    await settle();
-    expect(copies()).toHaveLength(1);
-    expectOnServer({ drafts: [listed(id)?.subject ?? ''] });
+    await staysOnServer({ drafts: [listed(id)?.subject ?? ''] });
     // From the first copy on there has always been one, and never more than two.
     expect(counts[0]).toBe(1);
     expect(new Set(counts)).toEqual(new Set([1, 2]));
@@ -275,8 +283,7 @@ describe.each(kinds)('on the %s fake', (which) => {
     expect(drafts().list()).toEqual([]);
     expect(() => drafts().open(id)).toThrow(expect.objectContaining({ code: 'message-gone' }));
     await until(() => copies().length === 0);
-    await settle();
-    expectOnServer({ trash: ['Current'] });
+    await staysOnServer({ trash: ['Current'] });
 
     // One that has changed since the copy, while nothing can be reached.
     const other = await writeAndClose('Older');
@@ -288,14 +295,12 @@ describe.each(kinds)('on the %s fake', (which) => {
     rule.remove();
     bench.engine.networkReturned();
     await until(() => copies().length === 0);
-    await settle();
-    expectOnServer({ trash: ['Current', 'Newer'] });
+    await staysOnServer({ trash: ['Current', 'Newer'] });
 
     // One that never had a copy.
     drafts().discard(write({ subject: 'Quick' }));
     await until(() => trashed().length === 3);
-    await settle();
-    expectOnServer({ trash: ['Current', 'Newer', 'Quick'] });
+    await staysOnServer({ trash: ['Current', 'Newer', 'Quick'] });
   });
 
   test('what is sent has nothing of the draft, and the copy goes when it was accepted', async () => {
@@ -314,8 +319,7 @@ describe.each(kinds)('on the %s fake', (which) => {
     fake.smtp.failAlways();
     await pass(() => outbox().history(message)?.message.state === 'confirmed');
     await until(() => copies().length === 0);
-    await settle();
-    expectOnServer({ sent: ['Plans'] });
+    await staysOnServer({ sent: ['Plans'] });
     const [sent] = fake.smtp.taken;
     expect(sent?.to).toEqual(['kim@example.com', 'secret@example.com']);
     for (const source of [sent?.source, inFolder('sent')[0]?.raw]) {
@@ -336,8 +340,7 @@ describe.each(kinds)('on the %s fake', (which) => {
     drafts().save(id, fieldsOf({ subject: 'Better' }));
     drafts().close(id);
     await until(() => isCopied(id));
-    await settle();
-    expectOnServer({ drafts: ['Better'] });
+    await staysOnServer({ drafts: ['Better'] });
   });
 
   test('a draft that is sent before its first copy leaves none', async () => {
@@ -573,6 +576,7 @@ describe.each(kinds)('on the %s fake', (which) => {
       if (what === 'discard') drafts().discard(id);
       else await outbox().sendDraft(id);
       await pass(() => copies().length === 0);
+      await until(() => trashed().length > 0);
       await settle();
       expect(inFolder('trash').map((copy) => String(copy.raw))).toEqual([raw()]);
       expect(fake.smtp.taken).toHaveLength(what === 'send' ? 1 : 0);
@@ -609,8 +613,7 @@ describe.each(kinds)('on the %s fake', (which) => {
       await until(() => copies().length === 1);
       const message = await outbox().sendDraft(write({ subject: 'Sent' }));
       await pass(() => outbox().history(message)?.message.state === 'confirmed');
-      await settle();
-      expectOnServer({ drafts: ['Written elsewhere'], trash: ['Again'], sent: ['Sent'] });
+      await staysOnServer({ drafts: ['Written elsewhere'], trash: ['Again'], sent: ['Sent'] });
     });
   });
 });

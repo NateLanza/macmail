@@ -194,6 +194,32 @@ test('the password of an account is nowhere but encrypted, and works after a res
   await expect(ownList()).toContainText('Up to date', { timeout: 20_000 });
 });
 
+test('the form asks for the name that recipients see and for the one of the sidebar', async () => {
+  await server.start(password);
+  await openSettings();
+  const yourName = settings.getByLabel('Your name');
+  await button('Add Account…').click();
+  await expect(yourName).toHaveAccessibleDescription('Recipients see it next to your address.');
+  await yourName.fill('  Jo Example ');
+  await addOwnAccount();
+  expect(saved().accounts[0]).toMatchObject({ name: 'Work', senderName: 'Jo Example' });
+  await expect(ownGroup()).toBeVisible();
+  await expect(window.getByRole('navigation')).not.toContainText('Jo Example');
+
+  await button('Change…').click();
+  await expect(yourName).toHaveValue('Jo Example');
+  await expect(settings.getByLabel('Name', { exact: true })).toHaveValue('Work');
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await settings.emulateMedia({ colorScheme });
+    const path = join(root, 'out', 'joined', `account-names-${colorScheme}.png`);
+    await settings.screenshot({ path });
+  }
+  await yourName.fill('');
+  await button('Save').click();
+  await expect(ownList()).toBeVisible();
+  expect(saved().accounts[0]).toMatchObject({ name: 'Work', senderName: '' });
+});
+
 test('an account is not saved as long as the sign-in to a server fails', async () => {
   await server.start(password);
   await openSettings();
@@ -607,7 +633,7 @@ test('the account check shows its lines, and its report can be copied', async ()
   await expect(settings.getByText('sends one test message')).toBeVisible();
   await button('Start the Check').click();
   await expect(button('Copy Report')).toBeVisible({ timeout: 100_000 });
-  await expect(settings.getByRole('listitem')).toHaveCount(19);
+  await expect(settings.getByRole('listitem')).toHaveCount(20);
   // The demo's servers cannot encrypt. Everything else works.
   await expect(settings.getByRole('listitem').filter({ hasText: 'Failed' })).toHaveCount(1);
   await expect(settings.getByText('Nothing of the test is left on the server.')).toBeVisible();
@@ -659,7 +685,7 @@ test('only the settings page can make its calls, and only with arguments that fi
     );
 
   const incoming = { host: 'mail.example.com', port: 993, encryption: 'immediate' };
-  const details = { name: 'Kim', incoming, outgoing: incoming };
+  const details = { name: 'Kim', senderName: '', incoming, outgoing: incoming };
   const account = { kind: 'other', address: 'kim@example.com', ...details };
   const fitting: Partial<Record<(typeof settingsCallNames)[number], unknown[]>> = {
     changeSettings: [{ allowsDeletingForever: true }],
@@ -699,6 +725,8 @@ test('only the settings page can make its calls, and only with arguments that fi
       [account, ''],
       [{ ...account, address: 'kim' }, 'x'],
       [{ ...account, name: ' ' }, 'x'],
+      [{ ...account, senderName: undefined }, 'x'],
+      [{ ...account, senderName: 'a'.repeat(201) }, 'x'],
       [{ ...account, kind: 'exchange' }, 'x'],
       [{ ...account, incoming: { ...incoming, host: 'a b' } }, 'x'],
       [{ ...account, incoming: { ...incoming, port: 0 } }, 'x'],

@@ -151,3 +151,10 @@ test('the menu of a message has its commands, and deleting forever only where th
   const inTrash = messageMenuTemplate({ enabled: ['delete-forever'], other: [] }, choose);
   expect(inTrash.at(-1)?.label).toBe('Delete Forever…');
 });
+
+test('the menu of a message has its history only when there is one', () => {
+  const labels = (enabled: CommandName[]) =>
+    messageMenuTemplate({ enabled, other: [] }, vi.fn()).map(({ label }) => label);
+  expect(labels(['read'])).not.toContain('Sending History');
+  expect(labels(['read', 'sending-history'])).toContain('Sending History');
+});

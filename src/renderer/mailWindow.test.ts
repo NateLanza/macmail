@@ -19,6 +19,7 @@ import {
   type MailWindow,
   menuState,
   oneAtATime,
+  selectedIds,
 } from './mailWindow.ts';
 import { only } from './selection.ts';
 
@@ -754,4 +755,40 @@ test('drafts that no folder has are shown with the drafts of their account', asy
   expect(draftsOnlyHere(state())).toEqual([]);
   mail.openFolder('a', 'Drafts');
   expect(draftsOnlyHere(state()).map(({ id }) => id)).toEqual([1]);
+});
+
+test('a status that is told while the accounts are read is newer than what was read', async () => {
+  const slow = held<MailFolder[]>();
+  fake.calls.folders.mockImplementationOnce(() => slow.promise);
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  fake.tell({ type: 'status', account: 'a', status: { state: 'offline', reason: 'Away' } });
+  slow.resolve([]);
+  await settle();
+  expect(state().accounts.map(({ status }) => status.state)).toEqual(['offline', 'up-to-date']);
+});
+
+test('while the Outbox is shown, nothing happens to what is selected behind it', async () => {
+  mail.select(only(4));
+  await mail.carryOut('outbox');
+  expect(state().isOutboxShown).toBe(true);
+  expect(menuState(state(), selectedIds(state())).enabled).toEqual([
+    ...['undo', 'redo', 'delete', 'select-all', 'search', 'sidebar', 'check', 'inbox', 'outbox'],
+    'new',
+  ]);
+  for (const name of ['delete', 'archive', 'flag', 'select-all', 'headers', 'source'] as const) {
+    await mail.carryOut(name);
+  }
+  expect(fake.calls.act).not.toHaveBeenCalled();
+  expect(selected()).toEqual([4]);
+  expect(state().open).toMatchObject({ hasAllHeaders: false, isSource: false });
+  // New mail does not take the Outbox away, and the user does.
+  fake.tell({ type: 'changed', account: 'a', folders: ['INBOX'] });
+  await settle();
+  expect(state().isOutboxShown).toBe(true);
+  mail.openFolder('a', 'INBOX');
+  expect(state().isOutboxShown).toBe(false);
+  mail.showOutbox();
+  mail.setSearchText('Subject');
+  expect(state().isOutboxShown).toBe(false);
 });

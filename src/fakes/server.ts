@@ -34,6 +34,8 @@ export interface FakeOptions {
   state?: FakeState;
   /** False leaves out IDLE, so that new mail is found only by checking. */
   idle?: boolean;
+  /** For tests: changes what a mail program puts into a folder, before it is there. */
+  changesFiled?: (raw: string) => string;
   /** Called after every change to a message or a folder, whoever made it. */
   onChanged?: () => void;
 }
@@ -68,6 +70,22 @@ export interface Sending {
 
 const host = '127.0.0.1';
 
+const changeFiled =
+  (change: (raw: string) => string): Plugin =>
+  (server) => {
+    server.once('pluginsLoaded', () => {
+      const append = server.getCommandHandler('APPEND');
+      if (!append) return;
+      const changing: typeof append = (connection, command, ...rest) => {
+        for (const part of command.attributes ?? []) {
+          if (part?.type === 'LITERAL') part.value = change(String(part.value));
+        }
+        return append(connection, command, ...rest);
+      };
+      server.setCommandHandler('APPEND', changing, server.getCommandOptions('APPEND'));
+    });
+  };
+
 export async function startServer(
   user: string,
   plugins: (string | Plugin)[],
@@ -79,10 +97,11 @@ export async function startServer(
   const { post = new PostOffice(), smtpEncryption } = options;
   // Demo accounts are reachable from this computer only and hold invented mail.
   const password = 'demo';
+  const all = options.changesFiled ? [...plugins, changeFiled(options.changesFiled)] : plugins;
   const server = imapkit({
     storage: state.storage,
     users: { [user]: { password } },
-    plugins: idle ? ['IDLE', ...plugins] : plugins,
+    plugins: idle ? ['IDLE', ...all] : all,
     now,
     journal: true,
     // The server says that something changed only when it keeps a list of the changes.

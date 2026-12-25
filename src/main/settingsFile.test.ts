@@ -37,6 +37,7 @@ const server = { host: 'mail.example.com', port: 993, encryption: 'immediate' } 
 const kim: NewAccount = {
   kind: 'other',
   name: 'Work',
+  senderName: 'Kim Example',
   address: 'kim@example.com',
   incoming: server,
   outgoing: { ...server, port: 465 },
@@ -118,7 +119,8 @@ test('an account is changed with or without its password, and removed with it', 
   const file = open();
   const id = await file.addAccount(kim, password);
   const other = await file.addAccount({ ...kim, address: 'jo@example.com' }, 'other');
-  const details = { name: 'Home', incoming: { ...server, port: 143 }, outgoing: server };
+  const servers = { incoming: { ...server, port: 143 }, outgoing: server };
+  const details = { name: 'Home', senderName: '', ...servers };
   await file.changeAccount(id, details, null);
   expect(open().accounts[0]).toEqual({ ...kim, ...details, id });
   expect(await open().password(id)).toBe(password);

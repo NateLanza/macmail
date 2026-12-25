@@ -62,6 +62,7 @@ const server = z.strictObject({
 
 export const accountDetails = {
   name: z.string().trim().min(1).max(200),
+  senderName: z.string().trim().max(200),
   incoming: server,
   outgoing: server,
 };

@@ -42,7 +42,7 @@
 
 .fields {
   flex: 0 1 auto;
-  min-height: 70px;
+  min-height: 64px;
   max-height: 45vh;
   overflow: hidden auto;
 }

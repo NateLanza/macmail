@@ -13,7 +13,7 @@ import { createSettingsWindow, type SettingsStore } from './settingsWindow.ts';
 
 const server = { host: '127.0.0.1', port: 1, encryption: 'none' } as const;
 const kim: OwnAccount = {
-  ...{ id: 'kim', kind: 'other', name: 'Work', address: 'kim@example.com' },
+  ...{ id: 'kim', kind: 'other', name: 'Work', senderName: '', address: 'kim@example.com' },
   ...{ incoming: server, outgoing: server },
 };
 const { id: _, ...details } = kim;

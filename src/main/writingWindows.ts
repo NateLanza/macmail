@@ -23,8 +23,11 @@ interface Writer {
   answer: Answer | null;
   /** Whether the page has its draft, so that there can be something to save. */
   isReady: boolean;
-  /** The draft is being sent or thrown away by this window, so it is no surprise that it goes. */
-  isEnding: boolean;
+  /**
+   * While the draft is being sent, thrown away or closed by this window, so it is no surprise that
+   * it goes. The window goes at the end when that has worked. Never rejects.
+   */
+  ending: Promise<void> | undefined;
   /** It is saving, and closes when that has worked. */
   isClosing: boolean;
   /** Somebody asked for the draft while its window was closing. */
@@ -32,6 +35,8 @@ interface Writer {
   /** Those who wait for the page's answers to `save`, in the order in which it was asked. */
   asked: ((isSaved: boolean) => void)[];
   brokeDownAt: number;
+  /** The last try to save it has failed. */
+  isUnsaved: boolean;
 }
 
 interface Options {
@@ -47,23 +52,21 @@ export class WritingWindows {
   readonly #engine: EngineClient;
   readonly #settings: Options['settings'];
   readonly #writers = new Map<BrowserWindow, Writer>();
-  /** The app is quitting and goes on with that when the last of these windows is closed. */
-  #isQuitting = false;
-  readonly #quit: () => void;
+  /** While nothing can be written. What wants to open a draft waits for its end. */
+  #held: PromiseWithResolvers<void> | undefined;
 
-  constructor({ engine, settings }: Options, quit: () => void) {
+  constructor({ engine, settings }: Options) {
     this.#engine = engine;
     this.#settings = settings;
-    this.#quit = quit;
   }
 
   /** Shows a draft. The window that it has comes forward. */
-  open(draft: number): void {
-    this.#show(draft, null);
+  open(draft: number): Promise<void> {
+    return this.#show(draft, null);
   }
 
   async openNew(account: string): Promise<void> {
-    this.open((await this.#engine.request('makeDraft', { account })).id);
+    await this.open((await this.#engine.request('makeDraft', { account })).id);
   }
 
   async openAnswer(kind: AnswerKind, message: number): Promise<void> {
@@ -71,18 +74,18 @@ export class WritingWindows {
       kind,
       id: message,
     });
-    this.#show(draft.id, quote && kind !== 'again' ? { kind, quote } : null);
+    await this.#show(draft.id, quote && kind !== 'again' ? { kind, quote } : null);
   }
 
   /** For a message in the folder for drafts. */
   async openMessage(message: number): Promise<void> {
-    this.open((await this.#engine.request('openDraft', { id: message })).id);
+    await this.open((await this.#engine.request('openDraft', { id: message })).id);
   }
 
   /** After a crash: the drafts that had a window. */
   async openAgain(): Promise<void> {
     const drafts = await this.#engine.request('drafts', null);
-    for (const { id, isOpen } of drafts.toReversed()) if (isOpen) this.open(id);
+    for (const { id, isOpen } of drafts.toReversed()) if (isOpen) await this.open(id);
   }
 
   /** Has every open window save what it holds, but does not wait longer than the limit. */
@@ -93,12 +96,47 @@ export class WritingWindows {
     );
   }
 
-  /** The same, and closes those that are saved. */
-  async closeAll(limitMs: number): Promise<void> {
+  /**
+   * The same before the app quits or shows other accounts, and from then on nothing can be written
+   * until `letGo`. Resolves with the subjects of the drafts that are not saved.
+   */
+  async hold(limitMs: number): Promise<string[]> {
+    this.#held ??= Promise.withResolvers();
+    const writers = [...this.#writers.values()];
+    for (const writer of writers) writer.isUnsaved = true;
     await inTime(
-      [...this.#writers.values()].map((writer) => this.#close(writer)),
+      writers.map(async (writer) => {
+        // The engine can have stopped in the middle. The second time asks the next one.
+        const isSaved = (await this.#save(writer, true)) || (await this.#save(writer, true));
+        writer.isUnsaved = !isSaved;
+      }),
       limitMs,
     );
+    return this.#unsaved().map(({ window }) => window.getTitle());
+  }
+
+  /** Closes the windows that are held. A draft that is not saved has its window again next time. */
+  async closeAll(limitMs: number): Promise<void> {
+    await inTime(
+      [...this.#writers.values()].map(async (writer) => {
+        if (!writer.isUnsaved) writer.ending ??= this.#closeDraft(writer);
+        await writer.ending;
+      }),
+      limitMs,
+    );
+    for (const window of this.#writers.keys()) window.destroy();
+  }
+
+  /** Nothing is closed, and the user can go on writing. */
+  letGo(): void {
+    this.#held?.resolve();
+    this.#held = undefined;
+    for (const window of this.#writers.keys()) this.#tell(window, { type: 'stay' });
+  }
+
+  /** What the user has to look after. */
+  showUnsaved(): void {
+    for (const { window } of this.#unsaved()) bringForward(window);
   }
 
   isWriting(window: BrowserWindow | null): boolean {
@@ -121,17 +159,17 @@ export class WritingWindows {
   heard(event: MailEvent): void {
     if (event.type === 'draft' && !event.draft) {
       const writer = [...this.#writers.values()].find(({ draft }) => draft === event.id);
-      if (writer && !writer.isEnding) this.#tell(writer.window, { type: 'gone' });
+      if (writer && !writer.ending) this.#tell(writer.window, { type: 'gone' });
     }
-    // What the ids stand for is not there any more, or is something else.
-    if (event.type === 'everything-changed' && !event.sameIds) {
-      for (const window of this.#writers.keys()) window.destroy();
+    if (event.type !== 'everything-changed') return;
+    if (event.sameIds) {
+      void this.#tellAccounts();
+      return;
     }
-  }
-
-  /** To be called when the app is asked to quit, which it cannot do before these are closed. */
-  quitting(): void {
-    this.#isQuitting = this.#writers.size > 0;
+    // What the ids stand for is not there any more, or is something else. That holds for the drafts
+    // that wait to be opened too, so nobody tells them that they can.
+    this.#held = undefined;
+    for (const window of this.#writers.keys()) window.destroy();
   }
 
   answerCalls(): void {
@@ -145,13 +183,14 @@ export class WritingWindows {
         const writer = writerOf(window);
         const [draft, accounts] = await Promise.all([
           this.#engine.request('readDraft', { id: writer.draft }),
-          this.#engine.request('accounts', null),
+          this.#engine.request('senders', null),
         ]);
+        while (this.#held) await this.#held.promise;
         writer.isReady = true;
         return {
           draft,
           answer: writer.answer,
-          accounts: accounts.map(({ id, name, address }) => ({ id, name, address })),
+          accounts,
           pasting: this.#settings().pasting,
         };
       },
@@ -186,7 +225,8 @@ export class WritingWindows {
     });
   }
 
-  #show(draft: number, answer: Answer | null): void {
+  async #show(draft: number, answer: Answer | null): Promise<void> {
+    while (this.#held) await this.#held.promise;
     const known = [...this.#writers.values()].find((one) => one.draft === draft);
     if (known) {
       known.isWantedAgain = known.isClosing;
@@ -209,11 +249,12 @@ export class WritingWindows {
       draft,
       answer,
       isReady: false,
-      isEnding: false,
+      ending: undefined,
       isClosing: false,
       isWantedAgain: false,
       asked: [],
       brokeDownAt: Number.NEGATIVE_INFINITY,
+      isUnsaved: false,
     };
     this.#writers.set(window, writer);
     window.on('close', (event) => {
@@ -222,10 +263,8 @@ export class WritingWindows {
     });
     window.once('closed', () => {
       this.#writers.delete(window);
-      this.#answerAll(writer, false);
-      if (!this.#isQuitting || this.#writers.size > 0) return;
-      this.#isQuitting = false;
-      this.#quit();
+      // It was sent or thrown away, or its draft belongs to accounts that are not shown any more.
+      this.#answerAll(writer, true);
     });
     window.webContents.on('render-process-gone', () => this.#breakDown(writer));
     window.webContents.on('context-menu', (_, params) => {
@@ -248,44 +287,62 @@ export class WritingWindows {
     for (const answer of writer.asked.splice(0)) answer(isSaved);
   }
 
-  #save(writer: Writer, isClosing: boolean): Promise<boolean> {
+  async #save(writer: Writer, isClosing: boolean): Promise<boolean> {
     // Before the page has its draft, nobody can have written anything.
-    if (!writer.isReady) return Promise.resolve(true);
-    return new Promise((resolve) => {
+    if (!writer.isReady || writer.window.isDestroyed()) return true;
+    const isSaved = await new Promise<boolean>((resolve) => {
       writer.asked.push(resolve);
       this.#tell(writer.window, { type: 'save', isClosing });
     });
+    // The user has just pressed Send. Whoever asks can count on it that this is over.
+    await writer.ending;
+    return isSaved;
   }
 
   /** The window stays when its text could not be saved, and its page says so. */
   async #close(writer: Writer): Promise<void> {
-    if (writer.isEnding) return;
+    if (writer.ending) return;
     writer.isClosing = true;
     if (!(await this.#save(writer, true))) {
       writer.isClosing = false;
-      this.#isQuitting = false;
       if (!writer.window.isDestroyed()) bringForward(writer.window);
       return;
     }
-    if (writer.isEnding || writer.window.isDestroyed()) return;
-    writer.isEnding = true;
-    // When this fails, the draft is still saved, and gets its window again at the next start.
-    await this.#engine.request('closeDraft', { id: writer.draft }).catch(() => {});
-    writer.window.destroy();
-    if (writer.isWantedAgain) this.open(writer.draft);
+    if (writer.ending || writer.window.isDestroyed()) return;
+    writer.ending = this.#closeDraft(writer);
+    await writer.ending;
+    destroy(writer);
+    if (writer.isWantedAgain) await this.open(writer.draft);
+  }
+
+  /** When this fails, the draft is still saved, and gets its window again at the next start. */
+  async #closeDraft({ draft }: Writer): Promise<void> {
+    await this.#engine.request('closeDraft', { id: draft }).catch(() => {});
   }
 
   /** The window goes only after the draft has gone, so whatever fails, the text is there. */
   async #end(writer: Writer, work: () => Promise<void>): Promise<void> {
-    if (writer.isEnding) throw new CallError('too-late', 'This is being done already.');
-    writer.isEnding = true;
+    if (writer.ending) throw new CallError('too-late', 'This is being done already.');
+    const done = work().then(() => destroy(writer));
+    writer.ending = done.catch(() => {});
     try {
-      await work();
+      await done;
     } catch (error) {
-      writer.isEnding = false;
+      writer.ending = undefined;
       throw error;
     }
-    writer.window.destroy();
+  }
+
+  #unsaved(): Writer[] {
+    return [...this.#writers.values()].filter(({ isUnsaved }) => isUnsaved);
+  }
+
+  async #tellAccounts(): Promise<void> {
+    if (this.#writers.size === 0) return;
+    // When this fails, the engine is about to start anew, and this is asked again.
+    const accounts = await this.#engine.request('senders', null).catch(() => undefined);
+    if (!accounts) return;
+    for (const window of this.#writers.keys()) this.#tell(window, { type: 'accounts', accounts });
   }
 
   async #send(id: number): Promise<void> {
@@ -351,6 +408,11 @@ export class WritingWindows {
         : []),
     ];
   }
+}
+
+/** Other accounts can have come in the meantime, and then it is gone already. */
+function destroy({ window }: Writer): void {
+  if (!window.isDestroyed()) window.destroy();
 }
 
 function inTime(work: readonly Promise<unknown>[], limitMs: number): Promise<unknown> {

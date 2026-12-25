@@ -11,16 +11,18 @@ import type {
   MailFolder,
   MessageDetails,
   MessagePage,
+  MessageSummary,
   SearchQuery,
   SearchResults,
   StatusEvent,
 } from '../shared/mail.ts';
+import { hasBounced, type OutboxMessage } from '../shared/outbox.ts';
 import { Actions } from './actions.ts';
 import { Cache } from './cache/cache.ts';
 import { ChangeList } from './cache/changes.ts';
 import { openCache } from './cache/schema.ts';
 import { search } from './cache/search.ts';
-import { readDetails, readFolders, readIds, readPage } from './cache/views.ts';
+import { readDetails, readFolders, readHeaderIds, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { DraftStarter } from './draftStarter.ts';
 import { Errands } from './errands.ts';
@@ -28,7 +30,7 @@ import { forgetMail } from './forgetMail.ts';
 import { Indexer } from './indexer.ts';
 import { Outbox } from './sending/outbox.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
-import { isTestCopy, isTestSubject } from './testMessage.ts';
+import { isTestCopy, isTestDraft, isTestDraftCopy, isTestSubject } from './testMessage.ts';
 
 export { MissingFolderError } from './actions.ts';
 export type { AccountSettings } from './sync/accountSync.ts';
@@ -110,7 +112,10 @@ export class MailEngine extends EventEmitter<Events> {
       status: (id) => this.status(id),
       onChanged: (id, paths) => this.#announce(id, paths),
     });
-    this.outbox.on('changed', () => this.#errands.run());
+    this.outbox.on('changed', ({ message }) => {
+      this.#errands.run();
+      if (message) this.#tellSent(message);
+    });
     this.outbox.drafts.on('changed', () => this.#errands.run());
     this.#indexer.wake();
   }
@@ -149,7 +154,20 @@ export class MailEngine extends EventEmitter<Events> {
     });
     this.#accounts.set(account.id, sync);
     this.outbox.startAccount(account, (role, work) => sync.inFolder(role, work));
+    this.#deleteTestDrafts(account.id);
     this.#errands.run();
+  }
+
+  /** They are left over when the app stopped in the middle of an account check. */
+  #deleteTestDrafts(account: string): void {
+    for (const draft of this.outbox.drafts.list()) {
+      if (draft.account !== account || !isTestSubject(draft.subject)) continue;
+      try {
+        this.deleteTestDraft(draft.id);
+      } catch {
+        // Not made by the check, or tried again at the next start.
+      }
+    }
   }
 
   /** Its mail stays in the cache and can still be read. */
@@ -159,9 +177,10 @@ export class MailEngine extends EventEmitter<Events> {
     this.#accounts.delete(id);
   }
 
-  /** Deletes the mail of an account that was stopped. The history of what it sent stays. */
+  /** Deletes the mail and the drafts of an account that was stopped, and not what it sent. */
   forgetAccount(id: string): void {
     if (this.#accounts.has(id)) throw new Error('The account is running');
+    this.outbox.forgetAccount(id);
     forgetMail(this.#database, id);
   }
 
@@ -204,7 +223,8 @@ export class MailEngine extends EventEmitter<Events> {
 
   /** Part of a folder, newest first. `offset` counts from the newest message. */
   page(account: string, folder: string, offset: number, limit: number): MessagePage {
-    return readPage(this.#database, account, folder, offset, limit);
+    const page = readPage(this.#database, account, folder, offset, limit);
+    return { ...page, messages: this.#withSending(page.messages, () => account) };
   }
 
   /** All of a folder, in the order of `page`. */
@@ -217,12 +237,14 @@ export class MailEngine extends EventEmitter<Events> {
    * and the text of a message a moment after it was downloaded.
    */
   search(query: SearchQuery): SearchResults {
-    return search(this.#database, query);
+    const { total, messages } = search(this.#database, query);
+    return { total, messages: this.#withSending(messages, ({ account }) => account) };
   }
 
   /** Undefined when the message is no longer in the cache. */
   message(id: number): MessageDetails | undefined {
-    return readDetails(this.#database, id);
+    const details = readDetails(this.#database, id);
+    return details && this.#withSending([details], () => this.#cache.accountOf(id))[0];
   }
 
   /** The message as the server has it. It is downloaded first if it is not in the cache. */
@@ -264,9 +286,28 @@ export class MailEngine extends EventEmitter<Events> {
       this.#cache.accountOf(id) !== sent.account ||
       !isTestCopy(await this.body(id), sent)
     ) {
-      throw new CallError('not-allowed', 'This is not the test message.');
+      throw notATest();
     }
     this.#act(sent.account, folder, [id], { type: 'delete-forever' });
+  }
+
+  /** Deletes a draft that the account check has made, with its copies, and no other. */
+  deleteTestDraft(id: number): void {
+    const { drafts } = this.outbox;
+    const draft = drafts.read(id);
+    if (!draft || !isTestDraft(draft.fields)) throw notATest();
+    drafts.deleteForever(id);
+  }
+
+  /**
+   * Moves a copy of the test draft to Trash, or deletes it from there forever. For a copy that a
+   * server has changed, so that the app does not know it as its own.
+   */
+  async removeTestDraftCopy(folder: string, id: number, subject: string): Promise<void> {
+    const account = this.#cache.accountOf(id);
+    if (account === undefined || !isTestDraftCopy(await this.body(id), subject)) throw notATest();
+    const isInTrash = this.#changes.roles(account).get('trash') === folder;
+    this.#act(account, folder, [id], { type: isInTrash ? 'delete-forever' : 'trash' });
   }
 
   #act(account: string, folder: string, ids: readonly number[], action: MailAction): string {
@@ -306,6 +347,32 @@ export class MailEngine extends EventEmitter<Events> {
     return sync.createFolder(path);
   }
 
+  /** Says of those that this app has sent from their account what became of them. */
+  #withSending<M extends MessageSummary>(
+    messages: M[],
+    accountOf: (message: M) => string | undefined,
+  ): M[] {
+    const headerIds = readHeaderIds(
+      this.#database,
+      messages.map(({ id }) => id),
+    );
+    const sent = this.outbox.sentAs([...headerIds.values()]);
+    if (sent.size === 0) return messages;
+    return messages.map((message) => {
+      const sending = sent.get(headerIds.get(message.id) ?? '');
+      return sending?.account === accountOf(message) ? { ...message, sending } : message;
+    });
+  }
+
+  /** The rows of its copies in Sent say something else now. */
+  #tellSent(message: OutboxMessage): void {
+    const { account, state } = message;
+    if (state !== 'confirmed' && !hasBounced(message)) return;
+    const roles = this.#changes.roles(account);
+    const folders = (['sent', 'all'] as const).flatMap((role) => roles.get(role) ?? []);
+    if (folders.length > 0) this.emit('changed', { account, folders });
+  }
+
   #announce(account: string, folders: string[]): void {
     if (folders.length > 0) this.#tellChanged(account, folders);
     this.#accounts.get(account)?.carryOutChanges();
@@ -319,6 +386,8 @@ export class MailEngine extends EventEmitter<Events> {
     this.outbox.drafts.lookAgain(account);
   }
 }
+
+const notATest = () => new CallError('not-allowed', 'This is not from the account check.');
 
 function assertInLimits(checkEvery: number): void {
   if (!(checkEvery >= checkLimits.least && checkEvery <= checkLimits.most)) {

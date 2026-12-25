@@ -140,3 +140,33 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: pasted text takes the look of the text at the cursor. In a list its lines become items.
 - 2026-12-25, stage 2: the margins next to a list that is kept make no empty line, as next to a heading, because the list has space of its own.
 - 2026-12-25, stage 2: the page of a window for writing hears its shortcuts itself, and the menu bar only shows them. Send and Send Again have the same shortcut, as in Apple Mail, and the window in front decides.
+- 2026-12-25, stage 2: before quitting, the app waits up to 30 seconds for a message that is being sent, and the user can skip that. When the Mac logs out or shuts down it waits 5 seconds and asks nothing. With 2 seconds for saving drafts and the time to stop the engine, that is about 13 seconds at most.
+- 2026-12-25, stage 2: when the engine stops while the app wants to quit, the next one is asked once more. After that the app quits without a list, because everything is on the drive.
+- 2026-12-25, stage 2: the dialog when quitting names only what goes out by itself later. What needs attention or an answer has been told already.
+- 2026-12-25, stage 2: "Undo" is offered when a message waits a minute or less. A longer wait is send later, and the Outbox has it.
+- 2026-12-25, stage 2: the window says for 5 seconds that a message was sent, and for 8 seconds that the first try failed. The Outbox says the rest.
+- 2026-12-25, stage 2: "Undo Send" and "Go to Outbox" work in the main window also when another window is in front, because that is the one in which the user has just written.
+- 2026-12-25, stage 2: the number at the Outbox counts what is not sent and what needs the user. A report that a message did not arrive counts until its message was open in the window in front.
+- 2026-12-25, stage 2: "Delete" in the Outbox moves the message to Trash as a draft when nobody can have it. When somebody can, it is given up and its history says who has it, because a draft in Trash would look unsent.
+- 2026-12-25, stage 2: while the app still looks whether an unclear message arrived, the Outbox has no buttons for it. An answer of the app is better than a guess of the user.
+- 2026-12-25, stage 2: a server's words are shown in quotes and cut after 300 characters, so that nobody takes them for the app's. Notifications have none of them, because others can see the screen.
+- 2026-12-25, stage 2: the choice under "Demo Servers" is a file in the demo's folder. So it holds after a restart, and resetting the demo removes it.
+- 2026-12-25, stage 2: changing between the demo and the own accounts waits for what is being sent like quitting. When own messages still wait, the app says that they go out when the own accounts are shown again.
+- 2026-12-25, stage 2: an account is not removed while a draft of it has no copy on the server that is as new as the one here. The user can discard the draft or connect the account.
+- 2026-12-25, stage 2: after a message or a draft was made ready for the outbox, the engine looks again whether the account is still there. Making it takes a moment in which the account can be removed.
+- 2026-12-25, stage 2: the account check knows its test draft by the random word in its subject and by its text, and deletes it for good. The user's own drafts always go to Trash. One that a crash leaves behind is deleted at the next start.
+- 2026-12-25, stage 2: the test message of the account check is not in the Outbox and raises no notification. The report says what became of it.
+- 2026-12-25, stage 2: what an account or a message is told to be while a window reads the list wins over the list, which can be older.
+- 2026-12-25, stage 2: quitting has one order: the windows save, the engine finishes what is being sent, the user hears what waits, the windows save again and close. The windows close only after the last yes, so whoever keeps the app open has them as they were.
+- 2026-12-25, stage 2: between the second saving and the end nothing can be typed, and a draft that somebody wants to open waits. Otherwise a change could come after the last look at what is saved.
+- 2026-12-25, stage 2: a draft that cannot be saved is a question when quitting, and the answer that a quick press of Return gives keeps the app open. While the Mac shuts down nobody is asked.
+- 2026-12-25, stage 2: a failure of the app's own while it decides whether to quit counts as no, and as yes while the Mac shuts down.
+- 2026-12-25, stage 2: with the second saving, a shutdown takes about 15 seconds at most, and not 13 as a line above says.
+- 2026-12-25, stage 2: the change between the demo and own accounts is refused when a draft cannot be saved, and not asked about as when quitting. Nobody has to change accounts at once.
+- 2026-12-25, stage 2: a draft that nobody has changed is thrown away after a crash too. Its quote was only in the window, so somebody could answer without noticing that the original is missing.
+- 2026-12-25, stage 2: an own account has a name for its owner and one for the sidebar. Only the first is in From. When it is empty, From has the address alone, because "Work" says nothing to a recipient.
+- 2026-12-25, stage 2: a window for writing shows and uses the name that the account has now, and a draft that was begun with an older one goes out with the new one.
+- 2026-12-25, stage 2: the windows for writing get the name and address to send from in a list of their own. The list of accounts of the main window has only the names for the sidebar, so the two cannot be mixed up.
+- 2026-12-25, stage 2: the engine leaves the test draft of the account check out of every list and event about drafts, so nothing outside the engine can show or open it, also after a crash.
+- 2026-12-25, stage 2: a window whose account was removed keeps the text and does not try to save until another account is chosen in From. It is not moved to another account by itself, because the sender would change unseen.
+- 2026-12-25, stage 2: in the crash test of the whole app six kinds of crash run side by side, each with an app and servers of its own. There are 20 crashes at each of the five points, and 20 more at any moment around the writing of the message.

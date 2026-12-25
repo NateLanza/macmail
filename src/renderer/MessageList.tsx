@@ -10,11 +10,13 @@ import {
   type MessageList as List,
   type MailWindow,
 } from './mailWindow.ts';
+import { bounceText } from './outboxWords.ts';
 import { isMac } from './page.ts';
 import { extendTo, newTop, only, step, toggle } from './selection.ts';
 import { accountName, listDate, messages, nameOf, oneLine, subjectOf } from './words.ts';
 
-const listId = 'messages';
+/** Of the list of a folder, and of the Outbox in its place. */
+export const listId = 'messages';
 const rowId = (id: number) => `message-${id}`;
 
 /** The keyboard belongs here when nothing else has it. A ring is for someone who uses the keys. */
@@ -264,6 +266,7 @@ const Row = memo(function Row(props: RowProps) {
   if (props.isPointed) classes.push('is-pointed');
   if (message?.unread) classes.push('is-unread');
   const people = message && (isOwn ? message.to : message.from);
+  const bounce = message?.sending && bounceText(message.sending);
   return (
     // biome-ignore lint/a11y/useFocusableInteractive: the list has the focus and names its active row.
     <div
@@ -304,6 +307,13 @@ const Row = memo(function Row(props: RowProps) {
             <time>{listDate(message.date, now)}</time>
           </span>
           <span className="row-bottom">
+            {/* A row has no room for a line more, and this matters more than the subject. */}
+            {bounce && (
+              <span className="bounce" title={bounce}>
+                <Icon name="warning" />
+                {bounce}
+              </span>
+            )}
             <bdi className="subject">{subjectOf(message.subject)}</bdi>
             {message.hasAttachments && <Icon name="attachment" label="Has attachments" />}
             {message.flagged && <Icon name="flagged" label="Flagged" />}

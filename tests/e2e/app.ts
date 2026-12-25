@@ -1,5 +1,6 @@
 /** Helpers for the whole-app tests. */
 import { join } from 'node:path';
+import type { Notification } from 'electron';
 import {
   _electron,
   type ElectronApplication,
@@ -8,8 +9,10 @@ import {
   type Page,
 } from 'playwright/test';
 import { otherClient } from '../../src/engine/testing.ts';
-import type { Bridge } from '../../src/shared/bridge.ts';
-import type { DemoServer } from '../../src/shared/engineCalls.ts';
+import type { EngineClient } from '../../src/main/engineClient.ts';
+import type { Bridge, SettingsBridge } from '../../src/shared/bridge.ts';
+import type { DemoServer, EngineMethod, EngineRequests } from '../../src/shared/engineCalls.ts';
+import type { NewAccount } from '../../src/shared/settings.ts';
 
 export const root = join(import.meta.dirname, '..', '..');
 
@@ -20,6 +23,9 @@ declare global {
   var macmail: Bridge;
   /** Only in builds with test hooks, in the main process. */
   var setDemoServer: (account: string, isRunning: boolean) => Promise<DemoServer>;
+  var testEngine: Pick<EngineClient, 'request'>;
+  /** Every notification of the system that was shown. */
+  var testNotices: Notification[];
 }
 
 export function launchApp(userData: string, ...args: string[]): Promise<ElectronApplication> {
@@ -57,12 +63,65 @@ export async function openSelfTest(app: ElectronApplication): Promise<Page> {
   return opened;
 }
 
+export async function openSettings(app: ElectronApplication): Promise<Page> {
+  const opened = app.waitForEvent('window');
+  await chooseMenuItem(app, 'Settings…');
+  const settings = await opened;
+  await settings.waitForLoadState();
+  return settings;
+}
+
+/** What the settings window can ask for. */
+export const askSettings = <T, V>(
+  settings: Page,
+  work: (macmail: SettingsBridge, value: V) => Promise<T>,
+  value: V,
+): Promise<T> => settings.evaluate(`(${work})(macmail, ${JSON.stringify(value)})`) as Promise<T>;
+
+/** Adds an account of the user without its form, and waits until it is there. Returns its id. */
+export async function addOwnAccount(
+  app: ElectronApplication,
+  window: Page,
+  account: NewAccount,
+  password: string,
+): Promise<string> {
+  const settings = await openSettings(app);
+  const problems = await askSettings(
+    settings,
+    (macmail, { account, password }) => macmail.addAccount(account, password),
+    { account, password },
+  );
+  expect(problems).toEqual([]);
+  await settings.close();
+  let id = '';
+  await expect
+    .poll(async () => {
+      const all = await window.evaluate(() => macmail.accounts());
+      const found = all.find(({ address }) => address === account.address);
+      id = found?.id ?? '';
+      return found?.status.state;
+    })
+    .toBe('up-to-date');
+  return id;
+}
+
 /** Starts or stops the fake server of an account, and says how to reach it. */
 export const setServer = (app: ElectronApplication, account: DemoAccount, isRunning = true) =>
   app.evaluate((_, [id, isOn]) => globalThis.setDemoServer(id, isOn), [
     account,
     isRunning,
   ] as const);
+
+/** Asks the engine itself, also for what only tests can ask. */
+export const engine = <M extends EngineMethod>(
+  app: ElectronApplication,
+  method: M,
+  params: EngineRequests[M]['params'],
+): Promise<EngineRequests[M]['result']> =>
+  app.evaluate((_, [method, params]) => globalThis.testEngine.request(method, params), [
+    method,
+    params,
+  ] as const) as Promise<EngineRequests[M]['result']>;
 
 /** Does something as another mail program of the same account. */
 export async function asOtherProgram<T>(
@@ -161,3 +220,15 @@ export async function press(
 
 /** The Command key on a Mac, and the Control key elsewhere. */
 export const command = process.platform === 'darwin' ? 'meta' : 'control';
+
+/** Resolves when there is a new one. */
+export async function killEngine(app: ElectronApplication): Promise<void> {
+  const processId = () =>
+    app.evaluate(
+      ({ app }) => app.getAppMetrics().find(({ name }) => name === 'MacMail engine')?.pid,
+    );
+  const before = await processId();
+  if (before === undefined) throw new Error('The engine is not running');
+  process.kill(before, 'SIGKILL');
+  await expect.poll(async () => ![before, undefined].includes(await processId())).toBe(true);
+}

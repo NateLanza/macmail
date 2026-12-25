@@ -28,14 +28,24 @@ When the engine process stops, it is started again and the window goes on where 
 The settings are a window of their own, "Settings…" in the app's menu on a Mac and in the File menu elsewhere:
 
 - accounts: add one (Gmail, Zoho or another), change it, remove it, and choose between the demo and the own accounts. An account is saved only when the sign-in to both of its servers works, and this version can only reach servers on the same computer;
-- "Check This Account…" sends one test message from an account to itself, does everything with it that the app can do, deletes it, and gives a report without anything private in it;
+- "Check This Account…" sends one test message from an account to itself, does everything with it that the app can do, saves and changes a draft, deletes both, and gives a report without anything private in it;
 - how often to check for mail, the time to undo sending, whether messages of own accounts can be deleted forever, and what pasted text keeps, with a sample.
 
 A password is encrypted with a key in the Keychain, and is refused where that is not possible.
 
-The engine sends the mail. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other.
+The engine sends the mail. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other. What the user sees after pressing Send:
 
-It keeps drafts in the same database, with a copy in the account's folder for drafts, and can start one from a message: reply, reply to all, forward, send again, or go on with a draft that another program has saved. A message that was answered gets its mark. When a report comes back that a message did not arrive, the message and the recipient are marked. In the demo that can be tried with any address at `bounce.example`. No window shows these marks yet.
+- the Outbox in the sidebar, while something is not sent or needs the user. It lists what is not sent and what was sent in the last 30 days, and says for each message what happened, whom it reached and what can be done;
+- the history of each message, with every attempt and the server's words, also from the message in Sent;
+- "Sending to … Undo" with the seconds that are left, and "Undo Send" in the Message menu, also while the next message is being written. "Undo", and "Edit" in the Outbox, open the message in its window again, with its files, pictures and quote;
+- "Not delivered to …" at a sent message in every list when a report came back. In the demo that can be tried with any address at `bounce.example`;
+- notifications of the system when a message is not sent after 15 minutes, needs attention or an answer, or was not delivered;
+- when the user quits, the windows for writing save, the app finishes what is being sent and names what is still waiting, and a draft that cannot be saved is a question of its own;
+- "Demo Servers" in the File menu, which makes the servers of the demo fail in four ways.
+
+Drafts are in the same database, with a copy in the account's folder for drafts. A message that was answered gets its mark. An account is not removed while a message of it is not sent or a draft of it is only on this computer. When one is removed while a window has a draft of it, the window keeps the text, says so, and goes on with another account.
+
+An own account has two names: "Your name", which recipients see in From, and one for the sidebar, which is in no message.
 
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
@@ -45,7 +55,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 |---|---|---|
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
-| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message, and keeps drafts; the settings, own accounts, the account check and the windows for writing are there |
+| 2 | write and send, clean pasting, adding an account, a check of real accounts | built and tested on Linux; not yet looked at on a Mac |
 | 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
@@ -72,13 +82,14 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
 - The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
-- A reply that nobody has changed has its quote only in its window. After a crash of the whole app the window is back without the quote.
-- The name in From is that of the account, and others see it too.
+- When only the engine process stops, a draft in a window that nobody has changed yet is thrown away with it. The window makes a new one of what is written then, but the message that it answers gets no mark.
 - Recipients are not completed from earlier mail.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.
+- Notifications about sending, their permission, and quitting while the Mac logs out or shuts down have only been tried on Linux. A person has to try them on a Mac.
+- The dialog when quitting names messages that go out by themselves. One that needs attention or an answer is not in it. The Outbox shows it at the next start.
+- When an account is removed within about 2 minutes after a message was sent, and its server files no copies by itself, that message gets no copy in Sent. The history has it.
 - Passwords have only been encrypted on Linux, with a key that everybody knows and that only test builds accept. The Keychain has to be tried on a Mac.
 - The address of an account is also its name for the sign-in, and one password is for both servers.
 - The mail servers of Zoho in Canada and Saudi Arabia are guesses, and those of its other regions apart from `.com` are only from pages of others.
 - After an account is removed, words of its mail can stay in unused parts of the cache file until they are written over.
-- A message that is handed to the outbox in the same moment in which its account is removed can stay there without an account to send it.

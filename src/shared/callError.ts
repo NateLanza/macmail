@@ -31,6 +31,8 @@ export type CallErrorCode =
   | 'no-such-account'
   /** The account cannot be removed while the outbox has messages of it. */
   | 'unsent-messages'
+  /** The same while the server does not have a draft of it. */
+  | 'uncopied-drafts'
   /** Only one account is checked at a time. */
   | 'check-running'
   /**

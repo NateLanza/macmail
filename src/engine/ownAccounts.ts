@@ -48,7 +48,7 @@ export class OwnAccounts {
     return this.#inOrder(() => this.#save(account));
   }
 
-  /** Deletes its mail here. Refused while the outbox has messages of it. */
+  /** Deletes its mail and drafts here. Refused while something of it is nowhere else. */
   remove(id: string): Promise<void> {
     return this.#inOrder(() => this.#remove(id));
   }
@@ -79,11 +79,11 @@ export class OwnAccounts {
   async #remove(id: string): Promise<void> {
     const account = this.#accounts.get(id);
     if (!account) return;
-    this.#assertNothingUnsent(id);
+    this.#assertNothingIsOnlyHere(id);
     await this.engine.stopAccount(id);
     try {
       // One can have come in while the account was stopping.
-      this.#assertNothingUnsent(id);
+      this.#assertNothingIsOnlyHere(id);
     } catch (error) {
       this.#start(account);
       throw error;
@@ -97,14 +97,25 @@ export class OwnAccounts {
     this.engine.startAccount(toSettings(account, account.id));
   }
 
-  #assertNothingUnsent(id: string): void {
-    const count = this.engine.outbox.list().filter(({ account }) => account === id).length;
-    if (count === 0) return;
-    const messages = count === 1 ? '1 message' : `${count} messages`;
-    throw new CallError(
-      'unsent-messages',
-      `The account was not removed, because the Outbox still has ${messages} of it.`,
-    );
+  #assertNothingIsOnlyHere(id: string): void {
+    const { outbox } = this.engine;
+    const isIts = ({ account }: { account: string }) => account === id;
+    const unsent = outbox.list().filter(isIts).length;
+    if (unsent > 0) {
+      const messages = unsent === 1 ? '1 message' : `${unsent} messages`;
+      throw new CallError(
+        'unsent-messages',
+        `The account was not removed, because the Outbox still has ${messages} of it.`,
+      );
+    }
+    const drafts = outbox.drafts.uncopied(id);
+    if (drafts > 0) {
+      const are = drafts === 1 ? '1 draft of it is' : `${drafts} drafts of it are`;
+      throw new CallError(
+        'uncopied-drafts',
+        `The account was not removed, because ${are} only on this Mac so far. MacMail copies drafts to the server when it can be reached.`,
+      );
+    }
   }
 }
 
@@ -118,8 +129,8 @@ export function toSettings(
   return { id, kind, ...incoming, user: address, password, outgoing, addresses };
 }
 
-/** Who a message is from: the address, with the name that the user has given the account. */
-const addressesOf = ({ name, address }: NewAccount) => [{ name, address }];
+/** Who a message is from. The name of the account is for the user alone. */
+const addressesOf = ({ senderName, address }: NewAccount) => [{ name: senderName, address }];
 
 const sameServers = (a: AccountSetup, b: AccountSetup) => {
   const servers = (one: AccountSetup) => {

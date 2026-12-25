@@ -59,6 +59,7 @@ export const menuCommands = [
   },
   { name: 'check', menu: 'Mailbox', label: 'Get New Mail', shortcut: 'CmdOrCtrl+Shift+N' },
   { name: 'inbox', menu: 'Mailbox', label: 'Go to Inbox', shortcut: 'CmdOrCtrl+1' },
+  { name: 'outbox', menu: 'Mailbox', label: 'Go to Outbox' },
   { name: 'reply', menu: 'Message', label: 'Reply', shortcut: 'CmdOrCtrl+R' },
   { name: 'reply-all', menu: 'Message', label: 'Reply All', shortcut: 'CmdOrCtrl+Shift+R' },
   { name: 'forward', menu: 'Message', label: 'Forward', shortcut: 'CmdOrCtrl+Shift+F' },
@@ -88,6 +89,8 @@ export const menuCommands = [
   { name: 'archive', menu: 'Message', label: 'Archive', shortcut: 'Ctrl+Meta+A' },
   { name: 'move', menu: 'Message', label: 'Move To…', shortcut: 'CmdOrCtrl+Shift+M' },
   { name: 'delete-forever', menu: 'Message', label: 'Delete Forever…' },
+  { name: 'undo-send', menu: 'Message', label: 'Undo Send' },
+  { name: 'sending-history', menu: 'Message', label: 'Sending History' },
 ] as const satisfies readonly MenuCommand[];
 
 export type CommandName = (typeof menuCommands)[number]['name'];
@@ -135,6 +138,7 @@ export const messageMenu = [
   'move',
   'delete',
   'delete-forever',
+  'sending-history',
 ] as const satisfies readonly CommandName[];
 
 /** What the window tells the main process, so that a menu offers only what can be done. */

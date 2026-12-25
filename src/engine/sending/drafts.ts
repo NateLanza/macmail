@@ -8,7 +8,7 @@ import type { Clock } from '../clock.ts';
 import type { AccountSettings, FolderWork } from '../sync/accountSync.ts';
 import { chooseFrom, emptyFields } from './answer.ts';
 import { DraftCopier } from './draftCopier.ts';
-import type { DraftStore, NewDraft } from './draftStore.ts';
+import type { CopyState, DraftStore, NewDraft } from './draftStore.ts';
 
 interface Events {
   /** After every change. */
@@ -24,6 +24,8 @@ export class Drafts extends EventEmitter<Events> {
   readonly #store: DraftStore;
   readonly #clock: Clock;
   readonly #copiers = new Map<string, DraftCopier>();
+  /** A window can still be open that wants to write from one of these. */
+  readonly #removed = new Set<string>();
 
   constructor(store: DraftStore, clock: Clock) {
     super();
@@ -43,7 +45,13 @@ export class Drafts extends EventEmitter<Events> {
 
   /** The same for one with something in it already. */
   add(draft: NewDraft): Draft {
+    this.#assertNotRemoved(draft.fields.account);
     return this.open(saving('draft', () => this.#store.add(draft, this.#clock.now())));
+  }
+
+  /** Without a window. Undefined when it is gone. */
+  read(id: number): Draft | undefined {
+    return this.#store.read(id);
   }
 
   /** For a window that shows it from now on. */
@@ -58,6 +66,7 @@ export class Drafts extends EventEmitter<Events> {
 
   /** All but the files. */
   save(id: number, fields: DraftFields): void {
+    this.#assertNotRemoved(fields.account);
     this.#change(id, () => this.#store.save(id, fields, this.#clock.now()));
   }
 
@@ -79,6 +88,11 @@ export class Drafts extends EventEmitter<Events> {
     return this.#store.list();
   }
 
+  /** How many of an account the server does not have as they are now. An empty one is no loss. */
+  uncopied(account: string): number {
+    return this.#store.copies(account).filter(isOnlyHere).length;
+  }
+
   /** Its window was closed. Nothing happens when the draft was sent or discarded before. */
   close(id: number): void {
     const account = this.#store.summary(id)?.account;
@@ -89,6 +103,13 @@ export class Drafts extends EventEmitter<Events> {
   discard(id: number): void {
     const account = this.#store.summary(id)?.account;
     if (!saving('draft', () => this.#store.discard(id))) throw gone();
+    this.tell([id], account);
+  }
+
+  /** No copy of it goes to Trash. Only for what the user has not written. */
+  deleteForever(id: number): void {
+    const account = this.#store.summary(id)?.account;
+    if (!saving('draft', () => this.#store.deleteForever(id))) throw gone();
     this.tell([id], account);
   }
 
@@ -135,6 +156,7 @@ export class Drafts extends EventEmitter<Events> {
     inDraftsFolder: (work: FolderWork) => Promise<void>,
   ): void {
     const { id, user, addresses = [{ name: '', address: user }] } = account;
+    this.#removed.delete(id);
     this.saveAddresses(id, addresses);
     const copier = new DraftCopier({
       account,
@@ -151,6 +173,18 @@ export class Drafts extends EventEmitter<Events> {
     this.#copiers.delete(id);
   }
 
+  /** For one that was removed. The store says what is deleted. */
+  forgetAccount(id: string): void {
+    const drafts = this.list().filter(({ account }) => account === id);
+    this.#store.forgetAccount(id);
+    this.#removed.add(id);
+    // One can still have a window.
+    this.tell(
+      drafts.map((draft) => draft.id),
+      id,
+    );
+  }
+
   /** A message that was a draft has got further, so its copy may have to go. */
   wake(account: string): void {
     this.#copiers.get(account)?.wake();
@@ -161,11 +195,20 @@ export class Drafts extends EventEmitter<Events> {
     this.#copiers.get(account)?.lookAgain();
   }
 
+  #assertNotRemoved(account: string): void {
+    if (this.#removed.has(account)) {
+      throw new CallError('no-such-account', 'There is no such account.');
+    }
+  }
+
   #change(id: number, write: () => boolean): void {
     if (!saving('draft', write)) throw gone();
     this.tell([id]);
   }
 }
+
+const isOnlyHere = ({ task, version, copyVersion }: CopyState) =>
+  task === 'keep' && version !== copyVersion;
 
 /** These two are for the outbox too. */
 export function saving<T>(what: 'draft' | 'message', write: () => T): T {

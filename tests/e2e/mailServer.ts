@@ -1,6 +1,7 @@
 import imapkit from 'imapkit';
 import { FakeSmtp } from '../../src/fakes/smtp.ts';
 import { startZohoFake } from '../../src/fakes/zoho.ts';
+import type { NewAccount } from '../../src/shared/settings.ts';
 
 const host = '127.0.0.1';
 
@@ -36,6 +37,21 @@ export class OwnServer {
       onTaken: () => {},
     });
     this.smtpPort = this.#sending.port;
+  }
+
+  /** As the user gives it to the app. */
+  get account(): NewAccount {
+    const at = (port: number) => ({ host, port, encryption: 'none' as const });
+    return {
+      ...{ kind: 'other', address: this.address, name: 'Work', senderName: 'Jo Example' },
+      ...{ incoming: at(this.port), outgoing: at(this.smtpPort) },
+    };
+  }
+
+  /** The part that takes mail. It is another one after each start. */
+  get smtp(): FakeSmtp {
+    if (!this.#sending) throw new Error('The server is off');
+    return this.#sending;
   }
 
   deliver(raw: string): void {

@@ -6,24 +6,34 @@ import {
   clipboard,
   dialog,
   Menu,
+  type Notification,
   powerMonitor,
   utilityProcess,
 } from 'electron';
 import { eventChannels, pages, type SelfTestCalls } from '../shared/bridge.ts';
-import { type ChosenCommand, type MenuState, menuCommands, textEdits } from '../shared/commands.ts';
+import { CallError } from '../shared/callError.ts';
+import {
+  type ChosenCommand,
+  type CommandName,
+  type MenuState,
+  menuCommands,
+  textEdits,
+} from '../shared/commands.ts';
 import type { MailEvent } from '../shared/mail.ts';
 import { product } from '../shared/product.ts';
 import { type CheckId, type CheckResult, checkIds, formatReport } from '../shared/selfTest.ts';
 import type { SettingsEvent } from '../shared/settings.ts';
+import { inside, short } from '../shared/text.ts';
 import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { menuTemplate, showDemoItems, showMenuState } from './menu.ts';
+import { demoServersItem, menuTemplate, showDemoItems, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import { bringForward, makeWindow } from './pageWindow.ts';
 import { closeChromiumNetwork, protectWindows, registerWindowScheme } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
+import { Sending } from './sending.ts';
 import { answerSettingsCalls, engineSetup } from './settingsCalls.ts';
 import { SettingsFile } from './settingsFile.ts';
 import { vault } from './vault.ts';
@@ -48,16 +58,33 @@ const engine = new EngineClient(startEngine, tellWindows, {
   ...(settings && { setup: () => engineSetup(settings, userData) }),
   onChecked: (line) =>
     windows.get(pages.settings)?.webContents.send(eventChannels.onCheckLine, line),
+  onOutbox: (event) => sending.heard(event),
+  onAlert: (alert, message) => {
+    const notice = sending.alert(alert, message);
+    if (TEST_HOOKS) testNotices.push(notice);
+  },
 });
+const writing = new WritingWindows({
+  engine,
+  settings: () => (settings as SettingsFile).settings,
+});
+const sending = new Sending({
+  engine,
+  mainWindow: () => windows.get(pages.main),
+  openMainWindow,
+  writing,
+});
+/** Every notification that was shown, for the tests. */
+const testNotices: Notification[] = [];
 const messages = new MessagePages();
 const previews = new Previews(join(userData, 'previews'));
 const results = new Map<CheckId, CheckResult>();
 /** The window of each page. There is one of each at most. */
 const windows = new Map<string, BrowserWindow>();
-const writing = new WritingWindows(
-  { engine, settings: () => (settings as SettingsFile).settings },
-  () => app.quit(),
-);
+/** The end of the last change between the demo and the user's own accounts. Never rejects. */
+let lastChange: Promise<unknown> = Promise.resolve();
+/** `maybe` while the user can still say no. */
+let quitting: 'no' | 'maybe' | 'yes' = 'no';
 /** What is offered while there is no main window. */
 const noMail: MenuState = { enabled: ['new'], other: [] };
 /** What the main window can do. */
@@ -73,6 +100,7 @@ function startEngine() {
 }
 
 function tellWindows(event: MailEvent): void {
+  if (event.type === 'everything-changed' && !event.sameIds) sending.forgetIds();
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(eventChannels.onMailEvent, event);
   }
@@ -141,11 +169,16 @@ function openMainWindow(): void {
   });
 }
 
+/** These are about all messages that are sent, also while the user writes the next one. */
+const fromAnywhere: readonly CommandName[] = ['undo-send', 'outbox'];
+
 /** While a message is being written, the menus are for that, and not for the list of mail. */
 function fitMenu(): void {
   const menu = Menu.getApplicationMenu();
   const isWriting = writing.isWriting(BrowserWindow.getFocusedWindow());
-  showMenuState(menu, isWriting ? { ...mailState, enabled: noMail.enabled } : mailState);
+  const ofMail = mailState.enabled.filter((name) => fromAnywhere.includes(name));
+  const enabled = [...noMail.enabled, ...ofMail];
+  showMenuState(menu, isWriting ? { ...mailState, enabled } : mailState);
   showWritingItems(menu, isWriting);
 }
 
@@ -174,8 +207,10 @@ const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height:
 
 function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();
-  if (window && window === windows.get(pages.main)) {
-    window.webContents.send(eventChannels.onCommand, { name, isByShortcut });
+  const main = windows.get(pages.main);
+  if (main && (window === main || fromAnywhere.some((one) => one === name))) {
+    if (window !== main) openMainWindow();
+    main.webContents.send(eventChannels.onCommand, { name, isByShortcut });
     return;
   }
   if (name === 'new') {
@@ -228,10 +263,34 @@ async function reportAndQuit(path: string): Promise<void> {
 }
 
 /** The demo and the user's own accounts never share a process or a folder. */
-async function showOtherAccounts(isDemo: boolean): Promise<void> {
-  showDemoItems(Menu.getApplicationMenu(), isDemo);
-  await writing.closeAll(saveLimit);
-  await engine.replace(stopLimit);
+async function showOtherAccounts<T>(change: () => T | Promise<T>): Promise<T> {
+  if (quitting !== 'no') throw new CallError('too-late', `${product.name} is about to quit.`);
+  const done = lastChange.then(() => changeAccounts(change));
+  lastChange = done.catch(() => {});
+  return done;
+}
+
+async function changeAccounts<T>(change: () => T | Promise<T>): Promise<T> {
+  try {
+    const [unsaved] = await writing.hold(saveLimit);
+    if (unsaved !== undefined) {
+      const draft = `“${inside(short(unsaved, 80))}”`;
+      throw new CallError(
+        'not-saved',
+        `The accounts stay as they are, because the draft ${draft} could not be saved.`,
+      );
+    }
+    const result = await change();
+    const { showsDemo } = (settings as SettingsFile).settings;
+    await writing.closeAll(saveLimit);
+    await sending.finishBeforeChange(showsDemo);
+    showDemoItems(Menu.getApplicationMenu(), showsDemo);
+    await engine.replace(stopLimit);
+    return result;
+  } finally {
+    writing.letGo();
+    writing.showUnsaved();
+  }
 }
 
 async function openApp(settings: SettingsFile): Promise<void> {
@@ -243,6 +302,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
     fitMenu();
   });
   writing.answerCalls();
+  sending.answerCalls();
   answerSettingsCalls({
     engine,
     file: settings,
@@ -251,7 +311,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
       tellSettings({ type: 'changed' });
       writing.pastingChanged(settings.settings.pasting);
     },
-    onOtherAccounts: () => showOtherAccounts(settings.settings.showsDemo),
+    showOtherAccounts,
   });
   answerCalls<SelfTestCalls>(pages.selfTest, selfTestArguments, {
     version: async () => BUILD_VERSION,
@@ -261,12 +321,17 @@ async function openApp(settings: SettingsFile): Promise<void> {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       withWritingItems(
-        menuTemplate(process.platform, menuCommands, {
-          sendCommand,
-          resetDemo,
-          checkThisMac: openSelfTest,
-          openSettings: () => openSettings(),
-        }),
+        menuTemplate(
+          process.platform,
+          menuCommands,
+          {
+            sendCommand,
+            resetDemo,
+            checkThisMac: openSelfTest,
+            openSettings: () => openSettings(),
+          },
+          [demoServersItem((mode) => sending.chooseDemoServers(mode))],
+        ),
         (command) => {
           const window = BrowserWindow.getFocusedWindow();
           if (window && writing.isWriting(window)) void writing.sendCommand(window, command);
@@ -285,6 +350,14 @@ async function openApp(settings: SettingsFile): Promise<void> {
       engine.request('networkReturned', null).catch(() => {});
     });
   }
+  const quitSoon = (event: Electron.Event) => {
+    // The Mac waits for a moment, and then the app has to be gone.
+    event.preventDefault();
+    sending.hurry();
+    app.quit();
+  };
+  // The types leave out that there is an event.
+  powerMonitor.on('shutdown', quitSoon as () => void);
   openMainWindow();
   // When it fails, the drafts are still in their folder.
   void writing.openAgain().catch(() => {});
@@ -299,6 +372,22 @@ async function openApp(settings: SettingsFile): Promise<void> {
     if (!windows.has(pages.main)) openMainWindow();
   });
   app.on('second-instance', openMainWindow);
+}
+
+/** Nothing that is being sent is broken off, and the user hears what would be lost or has to wait. */
+function finishBeforeQuitting(): void {
+  app.on('before-quit', (event) => {
+    if (quitting === 'yes') return;
+    event.preventDefault();
+    if (quitting === 'maybe') return;
+    quitting = 'maybe';
+    void lastChange
+      .then(() => sending.mayQuit())
+      .then((isYes) => {
+        quitting = isYes ? 'yes' : 'no';
+        if (isYes) app.quit();
+      });
+  });
 }
 
 function saveBeforeQuitting(): void {
@@ -323,9 +412,11 @@ if (!settings) {
     Object.assign(globalThis, {
       setDemoServer: (account: string, isRunning: boolean) =>
         engine.request('setDemoServer', { account, isRunning }),
+      testEngine: engine,
+      testNotices,
     });
   }
-  app.on('before-quit', () => writing.quitting());
+  finishBeforeQuitting();
   saveBeforeQuitting();
   void openApp(settings);
 } else {

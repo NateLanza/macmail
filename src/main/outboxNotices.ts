@@ -1,0 +1,52 @@
+import { Notification } from 'electron';
+import type { OutboxAlert, OutboxMessage } from '../shared/outbox.ts';
+import { undelivered } from '../shared/outbox.ts';
+import { namesOf, short, subjectOf } from '../shared/text.ts';
+
+const titles: Record<OutboxAlert, string> = {
+  late: 'Not sent after 15 minutes',
+  'needs-attention': 'A message could not be sent',
+  'needs-answer': 'Did this message arrive?',
+  bounced: 'A message was not delivered',
+};
+
+/** No words of a server, because everybody who sees the screen can read it. */
+export function noticeText(
+  alert: OutboxAlert,
+  message: OutboxMessage,
+): { title: string; body: string } {
+  const { recipients, subject } = message;
+  const failed = alert === 'bounced' ? undelivered(message) : [];
+  const people = namesOf(failed.length > 0 ? failed : recipients);
+  return { title: titles[alert], body: `${people}: ${short(subjectOf(subject), 80)}` };
+}
+
+/**
+ * The system's notifications about messages that did not arrive. Where the user does not allow
+ * them nothing is shown, and the red Outbox says the same.
+ */
+export class OutboxNotices {
+  /** The last one for each message. Without this, nothing would hold them, and clicks get lost. */
+  readonly #shown = new Map<number, Notification>();
+  readonly #onClick: (id: number) => void;
+
+  constructor(onClick: (id: number) => void) {
+    this.#onClick = onClick;
+  }
+
+  show(alert: OutboxAlert, message: OutboxMessage): Notification {
+    const { id } = message;
+    this.#shown.get(id)?.close();
+    const notice = new Notification(noticeText(alert, message));
+    this.#shown.set(id, notice);
+    notice.on('click', () => this.#onClick(id));
+    notice.show();
+    return notice;
+  }
+
+  /** When an id can stand for another message from now on. */
+  clear(): void {
+    for (const notice of this.#shown.values()) notice.close();
+    this.#shown.clear();
+  }
+}

@@ -220,6 +220,21 @@ export class DraftStore {
     });
   }
 
+  /**
+   * Nothing of it comes to Trash. As one that moved to no other account, its row stays until all
+   * copies are deleted.
+   */
+  deleteForever(id: number): boolean {
+    return transaction(this.#database, () => {
+      this.#run('DELETE FROM draft_files WHERE draft_id = ?', id);
+      return this.#isOne(
+        `UPDATE drafts SET state = 'moved', content = NULL, moved_to = NULL
+        WHERE id = ? AND ${isDraft}`,
+        id,
+      );
+    });
+  }
+
   /** All that is known of the copies of an account's drafts. */
   copies(account: string): CopyState[] {
     return this.#all(
@@ -323,6 +338,28 @@ export class DraftStore {
 
   errandIsDone(id: number): void {
     this.#run('DELETE FROM errands WHERE id = ?', id);
+  }
+
+  /**
+   * Deletes all that is here of an account but the history of what it sent. The copies on its
+   * server stay there.
+   */
+  forgetAccount(account: string): void {
+    transaction(this.#database, () => {
+      this.#run('DELETE FROM drafts WHERE account = ?', account);
+      this.#run('DELETE FROM errands WHERE account = ?', account);
+      this.#run('DELETE FROM accounts WHERE id = ?', account);
+      for (const table of ['drafts', 'messages']) {
+        // What is written from another account can answer a message of this one.
+        this.#run(`UPDATE ${table} SET original = NULL WHERE original ->> 'account' = ?`, account);
+      }
+      // Kept for a copy in Sent, which nobody makes any more.
+      this.#run("UPDATE messages SET copy = 'none' WHERE account = ? AND copy = 'wanted'", account);
+      this.#run(
+        'DELETE FROM contents WHERE message_id IN (SELECT id FROM messages WHERE account = ?)',
+        account,
+      );
+    });
   }
 
   /** What the draft leaves behind in the old account, until there is a copy in the new one. */

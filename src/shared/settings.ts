@@ -42,7 +42,10 @@ export interface MailServer {
 
 /** What the user can change about an account later. */
 export interface AccountDetails {
+  /** What the user calls the account. Nobody else sees it. */
   name: string;
+  /** The user's own name, which recipients see. Empty when they gave none. */
+  senderName: string;
   /** For reading mail. */
   incoming: MailServer;
   /** For sending mail. */
