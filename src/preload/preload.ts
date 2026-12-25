@@ -4,6 +4,7 @@ import {
   type CallAnswer,
   callPrefix,
   eventChannels,
+  type LinkTarget,
   mailCallNames,
   type OutboxCalls,
   outboxCallNames,
@@ -40,19 +41,20 @@ function listen<T>(channel: string): (listener: (value: T) => void) => () => voi
 }
 
 /**
- * Chromium says when the pointer comes to a link or leaves it inside the message, but not when it
- * goes straight from a link in the message to the page around it.
+ * Chromium says when the mouse comes to a link or leaves it inside the message. It says nothing when
+ * the mouse goes straight from a link to the page around the message, or comes back from there. So
+ * while there is a link, the main process also says where the mouse is, and the address shows only
+ * when that is in the message.
  */
 const listenToLinks: Bridge['onLinkTarget'] = (listener) => {
-  const stop = listen<string>(eventChannels.onLinkTarget)(listener);
-  const leave = ({ target }: Event) => {
-    if (!(target instanceof HTMLIFrameElement)) listener('');
-  };
-  document.addEventListener('mouseover', leave);
-  return () => {
-    stop();
-    document.removeEventListener('mouseover', leave);
-  };
+  let link = '';
+  return listen<LinkTarget>(eventChannels.onLinkTarget)((target) => {
+    if (typeof target === 'string') link = target;
+    const isOutside =
+      typeof target !== 'string' &&
+      !(document.elementFromPoint(target.x, target.y) instanceof HTMLIFrameElement);
+    listener(isOutside ? '' : link);
+  });
 };
 
 if (location.pathname === `/${pages.main}`) {

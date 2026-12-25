@@ -326,6 +326,12 @@ export const writingCallNames = [
   'writingAccent',
 ] as const satisfies readonly (keyof WritingCalls)[];
 
+/**
+ * What a window hears about links: the address of the one that the mouse has come to, an empty text
+ * when it has left it, and where in the window the mouse is, for as long as there is a link.
+ */
+export type LinkTarget = string | { x: number; y: number };
+
 /** The channel of a call is its name with this in front. */
 export const callPrefix = 'call:';
 

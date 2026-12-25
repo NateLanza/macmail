@@ -1,4 +1,5 @@
 import { BrowserWindow, shell, type WebContents } from 'electron';
+import type { LinkTarget } from '../shared/bridge.ts';
 
 /** How long after a click its link still counts as clicked, in milliseconds. */
 const clickCounts = 1_000;
@@ -17,7 +18,7 @@ export function outsideAddress(address: string): string | undefined {
  */
 export function openLinksOutside(
   contents: WebContents,
-  onTarget: (address: string) => void,
+  onTarget: (target: LinkTarget) => void,
   onMailLink: (link: string) => void,
 ): void {
   let clickedAt = Number.NEGATIVE_INFINITY;
@@ -38,5 +39,16 @@ export function openLinksOutside(
     }
     return { action: 'deny' };
   });
-  contents.on('update-target-url', (_, url) => onTarget(outsideAddress(url) ?? ''));
+  let target = '';
+  contents.on('update-target-url', (_, url) => {
+    target = outsideAddress(url) ?? '';
+    onTarget(target);
+  });
+  contents.on('before-mouse-event', (_, { type, globalX, globalY }) => {
+    if (type !== 'mouseMove' || !target) return;
+    // `x` and `y` count from the corner of the frame that the mouse is in.
+    const inside = BrowserWindow.fromWebContents(contents)?.getContentBounds();
+    if (!inside || globalX === undefined || globalY === undefined) return;
+    onTarget({ x: globalX - inside.x, y: globalY - inside.y });
+  });
 }

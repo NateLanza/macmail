@@ -162,7 +162,7 @@ function protectContents(
   contents.on('will-attach-webview', (event) => event.preventDefault());
   openLinksOutside(
     contents,
-    (address) => contents.send(eventChannels.onLinkTarget, address),
+    (target) => contents.send(eventChannels.onLinkTarget, target),
     onMailLink,
   );
   const { id } = contents;
