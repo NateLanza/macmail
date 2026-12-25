@@ -59,5 +59,5 @@ Use Node 24.24 or later in the 24 line (`.node-version`).
 - Electron refuses to run as root on Linux without `--no-sandbox`. The tests pass it on Linux only.
 - An empty `NODE_OPTIONS` is set when tests start the app, because Electron refuses some values of it.
 - Away from a Mac, Electron fetches a spelling dictionary from a Google server as soon as a window opens, and the request filter does not see it. `src/main/security.ts` turns that off.
-- `npm run e2e` builds with `--test-hooks`, which adds a way to switch the demo servers off. `npm run package` builds without it, and fails if that code is in the app. After `npm run e2e`, `dist/` holds the test build.
+- `npm run e2e` builds with `--test-hooks`, which adds a way to switch the demo servers off and a script that tests load into a window. `npm run package` builds without it, and fails if that code is in the app. After `npm run e2e`, `dist/` holds the test build.
 - TypeScript files in `scripts/` run directly under Node, so they can use only syntax that Node can strip (no enums, no parameter properties).
