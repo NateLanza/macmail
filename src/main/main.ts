@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -60,8 +59,8 @@ function startEngine() {
 }
 
 function tellWindows(event: MailEvent): void {
-  for (const window of BrowserWindow.getAllWindows()) {
-    window.webContents.send(eventChannels.onMailEvent, event);
+  for (const { webContents } of BrowserWindow.getAllWindows()) {
+    if (!webContents.isDestroyed()) webContents.send(eventChannels.onMailEvent, event);
   }
 }
 
@@ -90,19 +89,13 @@ async function openWindow(
   options: Electron.BrowserWindowConstructorOptions,
   prepare: (window: BrowserWindow) => void = () => {},
 ): Promise<void> {
+  while (windows.has(page) && !openPage(page)) await pause(10);
   const open = openPage(page);
   if (open) {
     if (open.isMinimized()) open.restore();
     open.show();
     open.focus();
     return;
-  }
-  const last = windows.get(page);
-  if (last) {
-    await once(last, 'closed');
-    // Its name is free only a moment after it says that it is closed.
-    await pause(50);
-    return openWindow(page, options, prepare);
   }
   const window = new BrowserWindow({
     ...options,
@@ -116,10 +109,12 @@ async function openWindow(
     },
   });
   windows.set(page, window);
+  // Nothing on these pages refuses to close.
   window.once('close', () => going.add(window));
   // On a Mac a window can lose its page a while before it is closed.
   window.webContents.once('destroyed', () => going.add(window));
-  window.once('closed', () => windows.delete(page));
+  // Electron gives the name of a window free only a moment after this.
+  window.once('closed', () => setTimeout(() => windows.delete(page), 100));
   window.once('ready-to-show', () => window.show());
   prepare(window);
   // It fails only when the window is closed before its page is there.

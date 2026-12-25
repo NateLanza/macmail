@@ -175,7 +175,8 @@ export async function press(
       const wanted = inOrder([...modifiers, keyCode]);
       const items = Menu.getApplicationMenu()?.items.flatMap(({ submenu }) => submenu?.items ?? []);
       const item = items?.find((one) => inOrder(one.accelerator?.split('+') ?? []) === wanted);
-      if (item?.enabled) item.click({ triggeredByAccelerator: true });
+      if (!item?.enabled) throw new Error(`Nothing takes ${wanted}`);
+      item.click({ triggeredByAccelerator: true });
     },
     { keyCode, modifiers, isMac, command },
   );

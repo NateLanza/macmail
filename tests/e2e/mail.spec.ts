@@ -441,20 +441,32 @@ test('the main window opens where it was', async () => {
   expect(await bounds()).toEqual(wanted);
 });
 
-test('a window that is asked for while it closes opens again', async () => {
+test('a window that is asked for while it closes, or just after, opens again', async () => {
   // Another window keeps the app alive on a system that is not a Mac.
   await openSelfTest(app);
-  const opened = app.waitForEvent('window');
-  await app.evaluate(({ app, BrowserWindow }) => {
-    const main = BrowserWindow.getAllWindows().find((one) =>
-      one.webContents.getURL().endsWith('/index.html'),
+  const ask = (when: 'at once' | 'closed', event: 'activate' | 'second-instance') =>
+    app.evaluate(
+      ({ app, BrowserWindow }, [when, event]) => {
+        const main = BrowserWindow.getAllWindows().find((one) =>
+          one.webContents.getURL().endsWith('/index.html'),
+        );
+        if (!main) throw new Error('There is no main window');
+        const ask = () => app.emit(event, {}, false);
+        if (when === 'closed') main.once('closed', ask);
+        main.close();
+        if (when === 'at once') ask();
+      },
+      [when, event] as const,
     );
-    main?.close();
-    app.emit('activate', {}, false);
-  });
-  window = await opened;
-  await upToDate(window);
-  expect(app.windows()).toHaveLength(2);
+  for (const when of ['at once', 'closed'] as const) {
+    for (const event of ['activate', 'second-instance'] as const) {
+      const opened = app.waitForEvent('window');
+      await ask(when, event);
+      window = await opened;
+      await upToDate(window);
+      expect(app.windows()).toHaveLength(2);
+    }
+  }
 });
 
 test('on a Mac the app stays open without a window, and a click in the Dock opens it', async () => {
