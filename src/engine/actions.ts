@@ -184,7 +184,7 @@ function planner(
  * On Gmail a flag belongs to the message, and All Mail is the one place that another label's
  * coming and going does not take it out of.
  */
-function placeForFlags({ gmailId, paths }: SeenMessage, path: string, roles: Roles): string {
+export function placeForFlags({ gmailId, paths }: SeenMessage, path: string, roles: Roles): string {
   const all = roles.get('all');
   if (gmailId !== null && all !== undefined && paths.has(all)) return all;
   return paths.has(path) ? path : ([...paths][0] ?? path);

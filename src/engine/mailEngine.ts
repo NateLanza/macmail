@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { CallError } from '../shared/callError.ts';
+import type { AnswerKind, Draft, StartedDraft } from '../shared/drafts.ts';
 import type {
   AccountStatus,
   ChangedEvent,
@@ -21,6 +22,8 @@ import { openCache } from './cache/schema.ts';
 import { search } from './cache/search.ts';
 import { readDetails, readFolders, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
+import { DraftStarter } from './draftStarter.ts';
+import { Errands } from './errands.ts';
 import { Indexer } from './indexer.ts';
 import { Outbox } from './sending/outbox.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
@@ -53,7 +56,8 @@ interface Events {
 
 /**
  * Reads, files and sends mail: downloads the accounts that are started, keeps them current,
- * answers queries and carries out what the user does with messages. Sending is in `outbox`.
+ * answers queries and carries out what the user does with messages. Sending is in `outbox`, and so
+ * are the drafts.
  */
 export class MailEngine extends EventEmitter<Events> {
   readonly outbox: Outbox;
@@ -62,10 +66,14 @@ export class MailEngine extends EventEmitter<Events> {
   readonly #indexer: Indexer;
   readonly #changes: ChangeList;
   readonly #actions: Actions;
+  readonly #errands: Errands;
+  readonly #starter: DraftStarter;
   readonly #clock: Clock;
   readonly #checkEvery: number;
   readonly #silenceLimit: number | undefined;
   readonly #accounts = new Map<string, AccountSync>();
+  /** The accounts whose folder for drafts has changed since they were last up to date. */
+  readonly #draftsChanged = new Set<string>();
 
   constructor(options: Options) {
     super();
@@ -81,13 +89,27 @@ export class MailEngine extends EventEmitter<Events> {
       this.outbox.close();
       throw error;
     }
-    this.#indexer = new Indexer(this.#database);
+    this.#indexer = new Indexer(this.#database, (source) => this.outbox.readReport(source));
     this.#cache = new Cache(this.#database, () => this.#indexer.wake());
     this.#changes = new ChangeList(this.#database);
     this.#actions = new Actions(this.#changes);
     this.#clock = clock;
     this.#checkEvery = checkEvery;
     this.#silenceLimit = silenceLimit;
+    this.#starter = new DraftStarter({
+      outbox: this.outbox,
+      changes: this.#changes,
+      body: (id) => this.body(id),
+    });
+    this.#errands = new Errands({
+      outbox: this.outbox,
+      changes: this.#changes,
+      folders: (id) => this.folders(id),
+      status: (id) => this.status(id),
+      onChanged: (id, paths) => this.#announce(id, paths),
+    });
+    this.outbox.on('changed', () => this.#errands.run());
+    this.outbox.drafts.on('changed', () => this.#errands.run());
     this.#indexer.wake();
   }
 
@@ -101,12 +123,19 @@ export class MailEngine extends EventEmitter<Events> {
       clock: this.#clock,
       checkEvery: this.#checkEvery,
       silenceLimit: this.#silenceLimit,
-      onChanged: (folders) => this.emit('changed', { account: account.id, folders }),
-      onStatus: (status) => this.emit('status', { account: account.id, status }),
+      onChanged: (folders) => this.#tellChanged(account.id, folders),
+      onStatus: (status) => {
+        this.emit('status', { account: account.id, status });
+        if (status.state !== 'up-to-date') return;
+        this.#errands.run();
+        // What the user did in the app itself is on the server only now.
+        if (this.#draftsChanged.delete(account.id)) this.outbox.drafts.lookAgain(account.id);
+      },
       onChangeFailed: (event) => this.emit('change-failed', event),
     });
     this.#accounts.set(account.id, sync);
-    this.outbox.startAccount(account, (work) => sync.inSentFolder(work));
+    this.outbox.startAccount(account, (role, work) => sync.inFolder(role, work));
+    this.#errands.run();
   }
 
   /** Its mail stays in the cache and can still be read. */
@@ -209,6 +238,19 @@ export class MailEngine extends EventEmitter<Events> {
     return undone !== undefined;
   }
 
+  /**
+   * Starts a message from another one. If it is not downloaded yet, that needs a connection. The
+   * draft counts as shown in a window, like each that the drafts themselves make.
+   */
+  answer(kind: AnswerKind, id: number): Promise<StartedDraft> {
+    return this.#starter.answer(kind, id);
+  }
+
+  /** The draft that a message in Drafts is the copy of, or a new one made from it. */
+  openDraft(id: number): Promise<Draft> {
+    return this.#starter.open(id);
+  }
+
   /** Needs a connection. Resolves with the folder's path when it can be used. */
   async createFolder(account: string, path: string): Promise<string> {
     const sync = this.#accounts.get(account);
@@ -217,7 +259,15 @@ export class MailEngine extends EventEmitter<Events> {
   }
 
   #announce(account: string, folders: string[]): void {
-    if (folders.length > 0) this.emit('changed', { account, folders });
+    if (folders.length > 0) this.#tellChanged(account, folders);
     this.#accounts.get(account)?.carryOutChanges();
+  }
+
+  #tellChanged(account: string, folders: string[]): void {
+    this.emit('changed', { account, folders });
+    const path = this.#changes.roles(account).get('drafts');
+    if (path === undefined || !folders.includes(path)) return;
+    this.#draftsChanged.add(account);
+    this.outbox.drafts.lookAgain(account);
   }
 }

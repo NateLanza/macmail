@@ -1,12 +1,32 @@
 import { randomUUID } from 'node:crypto';
-import MailComposer from 'nodemailer/lib/mail-composer';
+import MailComposer, { type MailComposerOptions } from 'nodemailer/lib/mail-composer';
 import MimeNode from 'nodemailer/lib/mime-node';
 import { CallError } from '../../shared/callError.ts';
 import type { Address } from '../../shared/mail.ts';
 import type { OutboxRecipient, OutgoingFile, OutgoingMessage } from '../../shared/outbox.ts';
+import type { DraftVersion } from './draftStore.ts';
 
 /** Our own mark in each message, for finding it again where a server replaces the Message-ID. */
 export const markHeader = 'X-MacMail-Mark';
+
+/** Only in the copies of drafts: which draft it is, and which version of it. */
+const draftHeader = 'X-MacMail-Draft';
+
+/** The names, in small letters, of the headers that `draftOf` needs. */
+export const draftHeaders = [draftHeader.toLowerCase(), 'message-id'];
+
+/**
+ * Which draft a message is our own copy of. Another program that saves a draft anew can leave a
+ * header in it that it does not know, but it gives the message an ID of its own.
+ */
+export function draftOf(
+  headers: ReadonlyMap<string, string>,
+): { mark: string; version: number } | undefined {
+  const [own = '', messageId] = draftHeaders.map((name) => headers.get(name));
+  const [, mark, version] = /^(\S+) (\d+)$/.exec(own) ?? [];
+  const isOurs = mark && messageId?.startsWith(`<${mark}.${version}@`);
+  return isOurs ? { mark, version: Number(version) } : undefined;
+}
 
 /** In bytes, as it is sent. Files take about a third more there than on the disk. */
 const mostBytes = 25_000_000;
@@ -25,7 +45,7 @@ export interface FinishedMessage {
 
 /** Makes the message that every attempt sends. Throws a `CallError` when it cannot be sent. */
 export async function finishMessage(message: OutgoingMessage): Promise<FinishedMessage> {
-  const { inReplyTo, references, html, text, files } = message;
+  const { inReplyTo, references, files } = message;
   const from = checkAddress(message.from);
   const to = message.to.map(checkAddress);
   const cc = message.cc.map(checkAddress);
@@ -45,11 +65,10 @@ export async function finishMessage(message: OutgoingMessage): Promise<FinishedM
   // Before the work, because a very large file would take long and much memory.
   if (files.reduce((sum, { content }) => sum + content.byteLength, 0) > mostBytes) throw tooLarge();
 
-  const messageId = `<${randomUUID()}@${from.address.slice(from.address.lastIndexOf('@') + 1)}>`;
+  const messageId = `<${randomUUID()}@${domainOf(from.address)}>`;
   const mark = randomUUID();
-  const subject = message.subject.replace(/[\r\n]+/g, ' ');
-  const isInside = ({ contentId }: OutgoingFile) => html !== null && contentId !== null;
-  const composer = new MailComposer({
+  const subject = oneLine(message.subject);
+  const source = await write(message, {
     from,
     to,
     cc,
@@ -60,6 +79,55 @@ export async function finishMessage(message: OutgoingMessage): Promise<FinishedM
     headers: { [markHeader]: mark },
     ...(inReplyTo ? { inReplyTo } : {}),
     ...(references.length > 0 ? { references: [...references] } : {}),
+  });
+  if (source.length > mostBytes) throw tooLarge();
+  return { messageId, mark, from: from.address, subject, source, recipients };
+}
+
+/**
+ * The copy of a draft for the server. What is not finished must not keep it from being made, so a
+ * recipient whose address is not complete is left out. Bcc is in it, as in every draft.
+ */
+export async function copyDraft(draft: DraftVersion, mark: string): Promise<Buffer> {
+  const { fields, files, version, changedAt } = draft;
+  const { inReplyTo, references } = fields;
+  const complete = (list: readonly Address[]) =>
+    list.flatMap(({ name, address }) => {
+      const normalized = normalize(address);
+      return normalized ? [{ name: oneLine(name), address: normalized }] : [];
+    });
+  const [from] = complete([fields.from]);
+  const lists = { to: complete(fields.to), cc: complete(fields.cc), bcc: complete(fields.bcc) };
+  const filled = Object.entries(lists).filter(([, list]) => list.length > 0);
+  const content = {
+    ...fields,
+    files: files.map((file) => ({
+      ...file,
+      name: oneLine(file.name),
+      type: oneLine(file.type),
+      contentId: file.contentId && oneLine(file.contentId),
+    })),
+  };
+  return write(content, {
+    ...(from ? { from } : {}),
+    ...Object.fromEntries(filled),
+    subject: oneLine(fields.subject),
+    // Another one for each version: Gmail can take a message with a known ID for one that it has.
+    messageId: `<${mark}.${version}@${from ? domainOf(from.address) : 'localhost'}>`,
+    date: new Date(changedAt),
+    headers: { [draftHeader]: `${mark} ${version}` },
+    ...(inReplyTo ? { inReplyTo: oneLine(inReplyTo) } : {}),
+    ...(references.length > 0 ? { references: references.map(oneLine) } : {}),
+  });
+}
+
+async function write(
+  { html, text, files }: Pick<OutgoingMessage, 'html' | 'text' | 'files'>,
+  headers: MailComposerOptions,
+): Promise<Buffer> {
+  const isInside = ({ contentId }: OutgoingFile) => html !== null && contentId !== null;
+  const composer = new MailComposer({
+    ...headers,
     text,
     ...(html === null ? {} : { html }),
     attachments: files.map((file) => ({
@@ -75,15 +143,15 @@ export async function finishMessage(message: OutgoingMessage): Promise<FinishedM
     disableFileAccess: true,
     disableUrlAccess: true,
   });
-  let source: Buffer;
   try {
-    source = await composer.compile().build();
+    const message = composer.compile();
+    // Whoever wants Bcc in the message has given it. A message to send never does.
+    message.keepBcc = true;
+    return await message.build();
   } catch {
     // The library's words can hold a part of the message.
     throw unfit('The message could not be put together.');
   }
-  if (source.length > mostBytes) throw tooLarge();
-  return { messageId, mark, from: from.address, subject, source, recipients };
 }
 
 /** The same for two ways of writing one address. */
@@ -108,10 +176,10 @@ function normalize(address: string): string | undefined {
   return to.length === 1 ? to[0] : undefined;
 }
 
-function withoutRepeats<R extends Address>(recipients: readonly R[]): R[] {
+export function withoutRepeats<R extends Address>(recipients: readonly R[]): R[] {
   const byKey = new Map<string, R>();
   for (const recipient of recipients) {
-    const key = recipient.address.toLowerCase();
+    const key = addressKey(recipient.address);
     if (!byKey.has(key)) byKey.set(key, recipient);
   }
   return [...byKey.values()];
@@ -126,6 +194,10 @@ function typeOf({ type }: OutgoingFile): { contentType?: string } {
   const isPlain = /^[\w.+-]+\/[\w.+-]+$/.test(type) && !/^(?:message|multipart)\//i.test(type);
   return { contentType: isPlain ? type : 'application/octet-stream' };
 }
+
+const domainOf = (address: string) => address.slice(address.lastIndexOf('@') + 1);
+
+const oneLine = (text: string) => text.replace(/[\r\n\0]+/g, ' ');
 
 function checkLine(value: string, words: string): void {
   if (/[\r\n\0]/.test(value)) throw unfit(words);

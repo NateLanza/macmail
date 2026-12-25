@@ -45,12 +45,24 @@ export type OutboxState =
   /** The user took it out of the outbox. Some may have got it before: see `recipients`. */
   | 'given-up';
 
+/** A report has come back that says that the message did not reach somebody. */
+export interface Bounce {
+  /** When the app read the report. */
+  at: number;
+  /** What the server that gave up said, as far as the report has it. */
+  words: string | null;
+  /** Such as `5.1.1`. */
+  status: string | null;
+}
+
 export interface OutboxRecipient extends Address {
   kind: 'to' | 'cc' | 'bcc';
   /** `open` means that the server has not taken the message for this one yet. */
   state: 'open' | 'accepted' | 'refused';
   /** What the server last said about this one, if it did not take it. */
   words: string | null;
+  /** It can come after `accepted`, and changes no state. */
+  bounce: Bounce | null;
 }
 
 export interface OutboxMessage {
@@ -74,6 +86,8 @@ export interface OutboxMessage {
   needsAnswer: boolean;
   acceptedAt: number | null;
   confirmedAt: number | null;
+  /** When a report came back that does not say whom the message did not reach. */
+  bouncedAt: number | null;
 }
 
 /** How far an attempt came. After `handed-over` the server could have the message. */

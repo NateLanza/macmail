@@ -24,19 +24,23 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 | Engine | `src/engine/` | the databases and every mail connection, and the demo with its fake servers. A crash in a window cannot take a message with it |
 | Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
 
-`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, and `smtp.ts` takes the mail that is sent.
+`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, `smtp.ts` takes the mail that is sent, and `bounceReports.ts` writes what comes back when somebody does not exist, which is anybody at `bounce.example`.
 
-The engine has two databases. `src/engine/cache/` is for `cache.db`, which can be downloaded again, and `src/engine/sync/` keeps it like the server. `src/engine/sending/` is for `outbox.db`, which holds the messages to send and the history of those that were sent, and which the app never deletes:
+The engine has two databases. `src/engine/cache/` is for `cache.db`, which can be downloaded again, and `src/engine/sync/` keeps it like the server. `src/engine/sending/` is for `outbox.db`, which holds the drafts, the messages to send and the history of those that were sent, and which the app never deletes:
 
 | File | Does |
 |---|---|
-| `outbox.ts` | what the rest of the app calls, and the events |
-| `compose.ts` | makes the finished message once, so that every attempt sends the same |
+| `outbox.ts`, `drafts.ts` | what the rest of the app calls, and the events |
+| `compose.ts` | makes the finished message once, so that every attempt sends the same, and the server's copies of drafts |
+| `answer.ts` | what a reply, a forwarded message and one that is sent again begin with |
 | `store.ts`, `schema.ts` | the states of a message, and every change of them |
 | `sender.ts` | decides for one account what is sent when, and looks for the copies |
 | `smtp.ts` | the only place that connects to a server for sending: one attempt |
+| `draftStore.ts` | the drafts on the disk, and what is known of their copies |
+| `draftCopier.ts` | keeps one copy of each draft of an account on the server |
+| `bounceReport.ts` | reads a report about a message that did not arrive |
 
-`src/engine/sync/sentFolder.ts` finds copies in Sent and files our own.
+`src/engine/sync/sentFolder.ts` finds copies in Sent and files our own, and `draftsFolder.ts` beside it does what drafts need in Drafts and Trash. `src/engine/draftStarter.ts` makes drafts from messages of the mail folders, and `src/engine/errands.ts` marks those that were answered.
 
 A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy. The menu commands are listed in `src/shared/commands.ts`.
 

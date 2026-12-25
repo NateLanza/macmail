@@ -1,4 +1,5 @@
 import type { IMAPServer, Plugin, StorageNamespace } from 'imapkit';
+import { zohoReports } from './bounceReports.ts';
 import { zohoDemoMail, zohoUser } from './demoMail.ts';
 import {
   type FakeMessage,
@@ -132,6 +133,6 @@ export async function startZohoFake(options: ZohoOptions): Promise<FakeServer> {
     announce(announced),
   ];
   const copiesTo = options.filesCopies === false ? undefined : 'Sent';
-  const sending = { copiesTo, pipelining: false };
+  const sending = { copiesTo, pipelining: false, writeReports: zohoReports };
   return (await startServer(zohoUser.address, plugins, state, options, sending)).fake;
 }

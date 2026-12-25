@@ -17,6 +17,8 @@ When the engine process stops, it is started again and the window goes on where 
 
 The engine can also send mail, but no window uses that yet. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other.
 
+It keeps drafts in the same database, with a copy in the account's folder for drafts, and can start one from a message: reply, reply to all, forward, send again, or go on with a draft that another program has saved. A message that was answered gets its mark. When a report comes back that a message did not arrive, the message and the recipient are marked. In the demo that can be tried with any address at `bounce.example`. No window uses any of this yet either.
+
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
 ## Next
@@ -25,7 +27,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 |---|---|---|
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
-| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message; nothing of it shows in the app yet |
+| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message, and keeps drafts; nothing of it shows in the app yet |
 | 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
@@ -44,6 +46,8 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Undo of filing reaches back only to the last start of the engine process.
 - When a server files its copy of a sent message in Sent more than 5 minutes after the connection was lost, the message can go out twice.
 - When an account stops filing sent copies by itself, the app learns it from the first message that gets none. If the answer to that very message is lost, it can go out twice.
+- The reports of the fake servers about mail that did not arrive are written from memory of the documented format. Real ones of Gmail and Zoho have to be compared.
+- A recipient that is half typed is only in the draft on this computer, and not in the server's copy.
 - Quick Look, the mark on saved attachments and the Dock have been written on Linux. The `mac` job tests the mark and the Dock, and a person has to look at Quick Look.
 - Electron's own information file asks for camera, microphone and Bluetooth access texts. MacMail never uses them, and refuses every such request from a window.
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.

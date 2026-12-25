@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import imapkit, { type Control, type Plugin, type StorageNamespace } from 'imapkit';
+import type { WriteReports } from './bounceReports.ts';
 import { FakeSmtp, type FakeSmtpOptions, PostOffice, type TakenMail } from './smtp.ts';
 
 export interface FakeMessage {
@@ -61,6 +62,8 @@ export interface Sending {
   /** Puts a Message-ID of its own in place of the one that came with the message. */
   replacesId?: boolean;
   pipelining?: boolean;
+  /** What comes to the sender's Inbox when somebody does not exist. Nothing when left out. */
+  writeReports?: WriteReports;
 }
 
 const host = '127.0.0.1';
@@ -70,7 +73,7 @@ export async function startServer(
   plugins: (string | Plugin)[],
   state: FakeState,
   options: FakeOptions,
-  { copiesTo, replacesId = false, pipelining = true }: Sending = {},
+  { copiesTo, replacesId = false, pipelining = true, writeReports }: Sending = {},
 ): Promise<{ server: Server; fake: FakeServer }> {
   const { now, port = 0, smtpPort = 0, idle = true, onChanged } = options;
   const { post = new PostOffice(), smtpEncryption } = options;
@@ -100,6 +103,11 @@ export async function startServer(
       control.addMessage(copiesTo, { raw, flags: ['\\Seen'], internaldate: new Date(now()) });
     }
     for (const address of to) post.deliver(address, raw);
+    const failed = to.filter((address) => post.isUndeliverable(address));
+    if (failed.length === 0 || !writeReports) return;
+    for (const report of writeReports({ user, now: now(), source: raw, failed })) {
+      control.addMessage('INBOX', { raw: report, internaldate: new Date(now()) });
+    }
   };
   const smtp = await FakeSmtp.start({
     ...{ user, password, host, port: smtpPort, pipelining, onTaken },

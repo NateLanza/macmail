@@ -391,7 +391,13 @@ test('undo gives back a message for those who do not have it yet', async () => {
   const mail = outgoingMail('zoho', { bcc: [wrong], html: '<b>Hello.</b>' });
   const id = await outbox().send(mail);
   await reaches(id, 'needs-attention');
-  expect(outbox().takeBack(id)).toEqual({ ...mail, to: [] });
+  const draft = outbox().takeBack(id);
+  const { files: _, ...fields } = mail;
+  expect(outbox().drafts.open(draft)).toEqual({
+    id: draft,
+    fields: { ...fields, to: [] },
+    files: [],
+  });
   expect(state(id)).toBe('given-up');
   expect(attempts(id)).toHaveLength(1);
   expect(outbox().list()).toEqual([]);
@@ -403,8 +409,13 @@ test('undo while it waits gives everything back and leaves nothing', async () =>
   const mail = outgoingMail('zoho', { files: [file], cc: [{ name: 'C', address: 'c@a.example' }] });
   const id = await outbox().send(mail, now() + 10 * second);
   expect(history(id).message).toMatchObject({ state: 'waiting', nextAt: now() + 10 * second });
-  const back = outbox().takeBack(id);
-  expect(back).toEqual({ ...mail, files: [{ ...file, content: new Uint8Array(file.content) }] });
+  const draft = outbox().takeBack(id);
+  const { files: _, ...fields } = mail;
+  expect(outbox().drafts.open(draft)).toEqual({
+    id: draft,
+    fields,
+    files: [{ ...file, id: expect.any(Number), content: new Uint8Array(file.content) }],
+  });
   expect(outbox().history(id)).toBeUndefined();
   expect(changes.at(-1)).toEqual({ account: 'zoho', id, message: null });
   expect(() => outbox().takeBack(id)).toThrow(expect.objectContaining({ code: 'too-late' }));

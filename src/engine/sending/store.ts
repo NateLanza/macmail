@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
+import type { DraftFields } from '../../shared/drafts.ts';
 import type {
   AttemptRecipient,
   AttemptStage,
@@ -7,11 +8,12 @@ import type {
   OutboxMessage,
   OutboxRecipient,
   OutboxState,
-  OutgoingFile,
   OutgoingMessage,
 } from '../../shared/outbox.ts';
 import { transaction } from '../database.ts';
+import type { BounceReport } from './bounceReport.ts';
 import { addressKey, type FinishedMessage } from './compose.ts';
+import { type DraftVersion, type Original, turnIntoDraft, turnIntoMessage } from './draftStore.ts';
 import type { Outcome } from './smtp.ts';
 
 /** How long to wait after the first failure, the second, and so on. The last one repeats. */
@@ -76,53 +78,32 @@ export class OutboxStore {
 
   /** The message is on the disk when this returns, or nothing of it is. */
   add(message: OutgoingMessage, finished: FinishedMessage, now: number, goAt: number): number {
-    const { files, ...draft } = message;
-    return transaction(this.#database, () => {
-      const id = Number(
-        this.#run(
-          `INSERT INTO messages
-            (account, header_id, mark, sender_name, sender_address, subject, saved_at, state, next_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`,
-          message.account,
-          finished.messageId,
-          finished.mark,
-          message.from.name,
-          finished.from,
-          finished.subject,
-          now,
-          goAt,
-        ).lastInsertRowid,
-      );
-      this.#run('INSERT INTO accounts (id) VALUES (?) ON CONFLICT DO NOTHING', message.account);
-      this.#run(
-        'INSERT INTO contents (message_id, source, draft) VALUES (?, ?, ?)',
-        id,
-        finished.source,
-        JSON.stringify(draft),
-      );
-      for (const [position, { name, type, contentId, content }] of files.entries()) {
-        this.#run(
-          'INSERT INTO files (message_id, position, name, type, content_id, content) VALUES (?, ?, ?, ?, ?, ?)',
-          id,
-          position,
-          name,
-          type,
-          contentId,
-          content,
-        );
+    return transaction(this.#database, () => this.#insert(message, finished, now, goAt));
+  }
+
+  /**
+   * The same for a draft, which is gone when the message is there. Undefined when the draft is not
+   * the one any more that the message was made of.
+   */
+  addDraft(
+    draft: DraftVersion,
+    finished: FinishedMessage,
+    now: number,
+    goAt: number,
+  ): number | undefined {
+    let id: number | undefined;
+    transaction(this.#database, () => {
+      const { fields, files } = draft;
+      const added = this.#insert({ ...fields, files }, finished, now, goAt);
+      const turned = turnIntoMessage(this.#database, draft, added);
+      if (turned) {
+        this.#run('UPDATE messages SET original = ? WHERE id = ?', turned.original, added);
+        id = added;
+      } else {
+        this.#run('DELETE FROM messages WHERE id = ?', added);
       }
-      for (const [position, { name, address, kind }] of finished.recipients.entries()) {
-        this.#run(
-          'INSERT INTO recipients (message_id, position, name, address, kind) VALUES (?, ?, ?, ?, ?)',
-          id,
-          position,
-          name,
-          address,
-          kind,
-        );
-      }
-      return id;
     });
+    return id;
   }
 
   read(id: number): OutboxMessage | undefined {
@@ -141,6 +122,61 @@ export class OutboxStore {
     if (!message) return undefined;
     const attempts = this.#all('SELECT * FROM attempts WHERE message_id = ? ORDER BY id', id);
     return { message, attempts: attempts.map(toAttempt) };
+  }
+
+  /**
+   * Marks those whom a report says that a message of ours did not reach. Returns the message's id
+   * when that was not known yet.
+   */
+  bounce({ messageIds, marks, failed }: BounceReport, now: number): number | undefined {
+    return transaction(this.#database, () => {
+      const id =
+        messageIds.map((one) => this.find(one)).find((one) => one !== undefined) ??
+        marks
+          .map((mark) => this.#get('SELECT id FROM messages WHERE mark = ?', mark))
+          .map((row) => row && Number(row.id))
+          .find((one) => one !== undefined);
+      if (id === undefined) return undefined;
+      let isNew = false;
+      if (failed === null) {
+        isNew =
+          this.#run(
+            'UPDATE messages SET bounced_at = ? WHERE id = ? AND bounced_at IS NULL',
+            now,
+            id,
+          ).changes === 1;
+      } else {
+        const known = new Map(
+          this.#recipients(id).map(({ address }) => [addressKey(address), address]),
+        );
+        for (const { addresses, words, status } of failed) {
+          const address = addresses.map((one) => known.get(addressKey(one))).find(Boolean);
+          if (address === undefined) continue;
+          const { changes } = this.#run(
+            `UPDATE recipients SET bounced_at = ?, bounce_words = ?, bounce_status = ?
+            WHERE message_id = ? AND address = ? AND bounced_at IS NULL`,
+            now,
+            words,
+            status,
+            id,
+            address,
+          );
+          if (changes === 1) isNew = true;
+        }
+      }
+      if (!isNew) return undefined;
+      this.#run('UPDATE messages SET is_bounce_told = 0 WHERE id = ?', id);
+      return id;
+    });
+  }
+
+  /** Those of which the user was not told that they came back. Each is given once. */
+  takeBounced(account: string): number[] {
+    return this.#ids(
+      `UPDATE messages SET is_bounce_told = 1 WHERE account = ? AND is_bounce_told = 0
+      RETURNING id`,
+      account,
+    );
   }
 
   /** Also by the Message-ID that a server gave the copy in Sent. */
@@ -380,33 +416,34 @@ export class OutboxStore {
   }
 
   /**
-   * Takes a message out of the outbox and gives back what was handed in, for those who do not have
-   * it yet. Undefined when it is too late for that.
+   * Takes a message out of the outbox and makes a draft of what was handed in, for those who do not
+   * have it yet. Returns the draft's id, or undefined when it is too late for that.
    */
-  takeBack(id: number): OutgoingMessage | undefined {
+  takeBack(id: number, now: number): number | undefined {
     return transaction(this.#database, () => {
       if (!this.#change(id, isAtRest, 'given-up', { next_at: null })) return undefined;
-      const row = this.#get('SELECT draft FROM contents WHERE message_id = ?', id);
+      const row = this.#get(
+        `SELECT draft, original FROM contents JOIN messages ON messages.id = message_id
+        WHERE message_id = ?`,
+        id,
+      );
       if (!row) throw new Error('The contents of the message are missing');
-      const draft = JSON.parse(String(row.draft)) as Omit<OutgoingMessage, 'files'>;
-      const files = this.#all('SELECT * FROM files WHERE message_id = ? ORDER BY position', id);
+      const fields = JSON.parse(String(row.draft)) as DraftFields;
+      const original = JSON.parse(String(row.original)) as Original | null;
       const done = new Set(
         this.#recipients(id)
           .filter(({ state }) => state === 'accepted')
           .map(({ address }) => addressKey(address)),
       );
       const isLeft = ({ address }: { address: string }) => !done.has(addressKey(address));
+      const [to, cc, bcc] = [fields.to, fields.cc, fields.bcc].map((list) => list.filter(isLeft));
+      const left = { ...fields, to, cc, bcc } as DraftFields;
+      const draft = turnIntoDraft(this.#database, id, left, original, now);
       const isTried = this.#get('SELECT 1 FROM attempts WHERE message_id = ?', id);
       // Without an attempt there is no history to keep.
       if (!isTried) this.#run('DELETE FROM messages WHERE id = ?', id);
       this.#deleteContents(id);
-      return {
-        ...draft,
-        to: draft.to.filter(isLeft),
-        cc: draft.cc.filter(isLeft),
-        bcc: draft.bcc.filter(isLeft),
-        files: files.map(toFile),
-      };
+      return draft;
     });
   }
 
@@ -538,6 +575,55 @@ export class OutboxStore {
     this.#database.close();
   }
 
+  /** To be called in a transaction. */
+  #insert(message: OutgoingMessage, finished: FinishedMessage, now: number, goAt: number): number {
+    const { files, ...draft } = message;
+    const id = Number(
+      this.#run(
+        `INSERT INTO messages
+          (account, header_id, mark, sender_name, sender_address, subject, saved_at, state, next_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`,
+        message.account,
+        finished.messageId,
+        finished.mark,
+        message.from.name,
+        finished.from,
+        finished.subject,
+        now,
+        goAt,
+      ).lastInsertRowid,
+    );
+    this.#run('INSERT INTO accounts (id) VALUES (?) ON CONFLICT DO NOTHING', message.account);
+    this.#run(
+      'INSERT INTO contents (message_id, source, draft) VALUES (?, ?, ?)',
+      id,
+      finished.source,
+      JSON.stringify(draft),
+    );
+    for (const [position, { name, type, contentId, content }] of files.entries()) {
+      this.#run(
+        'INSERT INTO files (message_id, position, name, type, content_id, content) VALUES (?, ?, ?, ?, ?, ?)',
+        id,
+        position,
+        name,
+        type,
+        contentId,
+        content,
+      );
+    }
+    for (const [position, { name, address, kind }] of finished.recipients.entries()) {
+      this.#run(
+        'INSERT INTO recipients (message_id, position, name, address, kind) VALUES (?, ?, ?, ?, ?)',
+        id,
+        position,
+        name,
+        address,
+        kind,
+      );
+    }
+    return id;
+  }
+
   /** The server has it, for those it took at the last attempt that is unclear. */
   #settleUnclear(id: number, now: number): boolean {
     const row = this.#get(
@@ -564,6 +650,12 @@ export class OutboxStore {
   ): boolean {
     const isDone = this.#change(id, from, 'accepted', { needs_answer: 0, reason: null });
     if (!isDone) return false;
+    this.#run(
+      `INSERT INTO errands (account, task, message)
+      SELECT original ->> 'account', original ->> 'flag', original -> 'message' FROM messages
+      WHERE id = ? AND original IS NOT NULL AND accepted_at IS NULL`,
+      id,
+    );
     this.#run(
       `UPDATE messages SET accepted_at = coalesce(accepted_at, ?), copy = coalesce(copy, 'wanted')
       WHERE id = ?`,
@@ -660,6 +752,14 @@ export class OutboxStore {
         kind: row.kind as OutboxRecipient['kind'],
         state: row.state as OutboxRecipient['state'],
         words: toText(row.words),
+        bounce:
+          row.bounced_at === null
+            ? null
+            : {
+                at: Number(row.bounced_at),
+                words: toText(row.bounce_words),
+                status: toText(row.bounce_status),
+              },
       }),
     );
   }
@@ -724,6 +824,7 @@ const toMessage = (row: Row, recipients: OutboxRecipient[]): OutboxMessage => ({
   needsAnswer: row.needs_answer === 1,
   acceptedAt: toNumber(row.accepted_at),
   confirmedAt: toNumber(row.confirmed_at),
+  bouncedAt: toNumber(row.bounced_at),
 });
 
 const toAttempt = (row: Row): OutboxAttempt => ({
@@ -733,11 +834,4 @@ const toAttempt = (row: Row): OutboxAttempt => ({
   result: row.result as OutboxAttempt['result'],
   recipients: JSON.parse(String(row.recipients)) as AttemptRecipient[],
   words: toText(row.words),
-});
-
-const toFile = (row: Row): OutgoingFile => ({
-  name: String(row.name),
-  type: String(row.type),
-  contentId: toText(row.content_id),
-  content: row.content as Uint8Array,
 });

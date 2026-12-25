@@ -98,3 +98,20 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: a gray that most of the copied text has is the color of its page and not formatting, and the same goes for its background. White text without a highlight that is kept counts as none, because nobody could read it.
 - 2026-12-25, stage 2: the background of a paragraph or cell is no highlight. Pages and code editors give one to everything.
 - 2026-12-25, stage 2: a numbered list that is kept also keeps the number it begins with and its letters or Roman numerals, because the text may speak of them.
+- 2026-12-25, stage 2: taking a message back makes a draft of it in the same step, and gives the draft's id. This replaces the line above that says that whoever asks has the only copy: the content is never only in memory now.
+- 2026-12-25, stage 2: a draft and a message are two records, and one turns into the other in one write to the disk. A draft that was sent leaves a record without its text, which knows the copy on the server until that is dealt with.
+- 2026-12-25, stage 2: a draft that somebody opened and never changed is thrown away with its window. One that was made from a message in Drafts is then still there as that message.
+- 2026-12-25, stage 2: a recipient that is half typed is kept on this computer exactly as it was typed and left out of the server's copy, because some servers refuse a message with a broken address.
+- 2026-12-25, stage 2: a message counts as our own copy of a draft when our header names the draft and its Message-ID is the one we gave that version. Another mail program that saves the draft anew can leave our header in it, but it gives the message an ID of its own.
+- 2026-12-25, stage 2: each version of a copy has a Message-ID of its own. Gmail can take a second message with a known ID for the one that it has.
+- 2026-12-25, stage 2: before a copy counts as gone, the whole folder for drafts was looked through and every message was shown. The app reads headers and does not ask the server to search for ours, for the same reason as in Sent.
+- 2026-12-25, stage 2: on Gmail the older copies go to Trash and are deleted there by the message's own id, and which ones is written down first. After a crash the app would not know any more what in Trash is its own to delete.
+- 2026-12-25, stage 2: a copy that the server refuses is tried again with the next change, or after an hour. Other trouble with one draft is tried again after 5 minutes, and none of it stops the other drafts.
+- 2026-12-25, stage 2: a draft that moves to another account gets a new name for its copies. The copy in the old account goes when there is one in the new account.
+- 2026-12-25, stage 2: a draft of another program goes to Trash when our copy of it is there, and also when it was sent or discarded. It never is deleted for good, so the user can always go back to it.
+- 2026-12-25, stage 2: the flag of an answered message, and Trash for another program's draft, are kept in `outbox.db` as errands until the server has made the change. The waiting list for changes is in the cache, which can be made anew. The message is found again by what its headers say.
+- 2026-12-25, stage 2: an errand that fails is not told to the user, who did not ask for it. After five refusals it is dropped, because some servers do not allow `$Forwarded`.
+- 2026-12-25, stage 2: an answer is written from the address of the account that the original came to, and otherwise from the usual one.
+- 2026-12-25, stage 2: bounce reports are read from the queue for the search index, so each body is looked at once, also after a crash. When the result cannot be written down, the report stays in the queue until the next start.
+- 2026-12-25, stage 2: a report is only believed about a recipient that the message had. Somebody who got the message could still invent a report about it, so a report changes nothing but the mark that the user sees.
+- 2026-12-25, stage 2: of a report only the first megabyte is read, and at most 1,000 recipients. All that matters is at its beginning.

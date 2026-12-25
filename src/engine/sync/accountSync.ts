@@ -1,6 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import { CallError } from '../../shared/callError.ts';
-import type { AccountStatus, ChangeFailedEvent } from '../../shared/mail.ts';
+import type { AccountStatus, Address, ChangeFailedEvent, FolderRole } from '../../shared/mail.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
@@ -24,6 +24,8 @@ export interface AccountSettings extends ServerSettings {
   kind: AccountKind;
   /** The server that takes mail to send, with the same user and password. */
   outgoing?: OutgoingServer;
+  /** What the user writes from, the usual address first. The name for signing in when left out. */
+  addresses?: readonly Address[];
 }
 
 /** How often a connection with nothing to do says something, so that it is not taken for dead. */
@@ -54,11 +56,15 @@ interface FolderRequest {
   reject(error: Error): void;
 }
 
-/** Returns whether there is something new in the folder. The path is missing if the folder is. */
-export type SentWork = (client: ImapFlow, path: string | undefined) => Promise<boolean>;
+/** Returns whether there is something new in a folder. The path is missing if the folder is. */
+export type FolderWork = (
+  client: ImapFlow,
+  pathOf: (role: FolderRole) => string | undefined,
+) => Promise<boolean>;
 
-interface SentRequest {
-  work: SentWork;
+interface WorkRequest {
+  role: FolderRole;
+  work: FolderWork;
   resolve(): void;
   reject(error: unknown): void;
 }
@@ -77,7 +83,7 @@ export class AccountSync {
   #status: AccountStatus | undefined;
   #requests: BodyRequest[] = [];
   #folderRequests: FolderRequest[] = [];
-  #sentRequests: SentRequest[] = [];
+  #workRequests: WorkRequest[] = [];
   #lister: FolderLister | undefined;
   /** Those who wait for the end of a check that has not begun yet, or that is running. */
   #checkRequests: (() => void)[] = [];
@@ -105,7 +111,7 @@ export class AccountSync {
       onChanged: options.onChanged,
       onBreak: async (client) => {
         await this.#answerRequests(client);
-        await this.#workInSent(client);
+        await this.#workInFolders(client);
         return this.#carryOutChanges(client);
       },
     });
@@ -186,13 +192,14 @@ export class AccountSync {
   }
 
   /**
-   * Does something in the Sent folder, ahead of downloads. It waits for a connection, however long
-   * that takes. When the connection is lost in the middle, `work` is run again on the next one.
+   * Does something in the folder with that role, ahead of downloads. It waits for a connection,
+   * however long that takes. When the connection is lost in the middle, `work` is run again on the
+   * next one.
    */
-  inSentFolder(work: SentWork): Promise<void> {
+  inFolder(role: FolderRole, work: FolderWork): Promise<void> {
     if (this.#isStopped) return Promise.reject(notRunning());
     return new Promise((resolve, reject) => {
-      this.#sentRequests.push({ work, resolve, reject });
+      this.#workRequests.push({ role, work, resolve, reject });
       this.#wake();
     });
   }
@@ -204,7 +211,7 @@ export class AccountSync {
     await Promise.all([this.#worker.stop(), this.#watcher?.stop()]);
     const error = notRunning();
     this.#rejectRequests(error, error);
-    for (const { reject } of this.#sentRequests.splice(0)) reject(error);
+    for (const { reject } of this.#workRequests.splice(0)) reject(error);
     this.#endChecks(this.#checkRequests);
   }
 
@@ -240,7 +247,7 @@ export class AccountSync {
     while (client.usable && !this.#isStopped) {
       this.#isAwake = false;
       await this.#answerRequests(client);
-      await this.#workInSent(client);
+      await this.#workInFolders(client);
       await this.#carryOutChanges(client);
       await this.#createFolders(client, lister);
       if (this.#isCheckWanted) {
@@ -353,18 +360,19 @@ export class AccountSync {
     }
   }
 
-  async #workInSent(client: ImapFlow): Promise<void> {
+  async #workInFolders(client: ImapFlow): Promise<void> {
     const { account, cache } = this.#options;
-    const findPath = () => cache.folders(account.id).find(({ role }) => role === 'sent')?.path;
+    const pathOf = (wanted: FolderRole) =>
+      cache.folders(account.id).find(({ role }) => role === wanted)?.path;
     for (;;) {
-      const [request] = this.#sentRequests;
+      const [request] = this.#workRequests;
       if (!request) return;
       try {
         // An account that was added just now has no folders in the cache.
-        if (findPath() === undefined && this.#lister) {
+        if (pathOf(request.role) === undefined && this.#lister) {
           await this.#downloader.listFolders(this.#lister);
         }
-        if (await request.work(client, findPath())) this.#isCheckWanted = true;
+        if (await request.work(client, pathOf)) this.#isCheckWanted = true;
         request.resolve();
       } catch (error) {
         // It stays in the list, so the next connection does it again.
@@ -372,7 +380,7 @@ export class AccountSync {
         this.#isCheckWanted = true;
         request.reject(error);
       }
-      this.#sentRequests = this.#sentRequests.filter((one) => one !== request);
+      this.#workRequests = this.#workRequests.filter((one) => one !== request);
     }
   }
 

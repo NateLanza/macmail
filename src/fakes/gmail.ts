@@ -1,4 +1,5 @@
 import type { StorageNamespace } from 'imapkit';
+import { gmailReports } from './bounceReports.ts';
 import { gmailDemoMail, gmailUser } from './demoMail.ts';
 import { allMail, gmailRules, spam, starred, trash } from './gmailRules.ts';
 import {
@@ -97,7 +98,7 @@ export async function startGmailFake(options: GmailOptions): Promise<FakeServer>
     gmailRules,
   ];
   const { replacesId = false } = options;
-  const sending = { copiesTo: '[Gmail]/Sent Mail', replacesId };
+  const sending = { copiesTo: '[Gmail]/Sent Mail', replacesId, writeReports: gmailReports };
   const { server, fake } = await startServer(gmailUser.address, plugins, state, options, sending);
   const ids = server.storeState('x-gm-ext-1', () => ({ highest: firstMessageId }));
   return {

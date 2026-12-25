@@ -54,8 +54,8 @@ interface Search {
 }
 
 /**
- * Carries out the user's changes on the server. Nothing else in the engine writes to a
- * mail account, except `fileCopy` for the copy of a sent message.
+ * Carries out the user's changes on the server. Nothing else in the engine writes to a mail
+ * account, except `fileCopy` for copies of the app's own messages, and `draftsFolder.ts`.
  *
  * Of the library's calls, `messageMove` without MOVE and `messageDelete` without UIDPLUS send a
  * plain EXPUNGE, and `mailboxClose` sends CLOSE. Both would also remove what another mail program
@@ -411,6 +411,8 @@ export class Changer {
     const { account } = this.#options;
     const { dropped, paths } = this.#changes.drop(account, changes);
     for (const { action, messageId } of dropped) {
+      // The user did not ask for it, and the app finds out by itself what became of it.
+      if (action === 'errand') continue;
       const key = `${action} ${reason}`;
       const failure = this.#failures.get(key) ?? {
         account,
@@ -438,10 +440,10 @@ interface Mailbox {
 const isGmail = (change: WaitingChange | undefined) => typeof change?.gmailId === 'string';
 const isMarked = (flags: ReadonlySet<string> | undefined) => flags?.has('\\Deleted') === true;
 const toUid = ({ uid }: { uid: number }) => uid;
-const rangeOf = (found: readonly Found[]) => toRange(found.map(toUid));
+const rangeOf = (found: readonly { uid: number }[]) => toRange(found.map(toUid));
 
 /** Undefined when there is no such folder. */
-async function open(
+export async function open(
   client: ImapFlow,
   path: string,
   forWriting: boolean,
@@ -510,7 +512,10 @@ async function file<T>(client: ImapFlow, write: () => Promise<T>): Promise<T> {
  * so there they are only marked. When the server says no, for now or for good, they are not left
  * marked either.
  */
-async function removeOpen(client: ImapFlow, found: readonly Found[]): Promise<void> {
+export async function removeOpen(
+  client: ImapFlow,
+  found: readonly Pick<Found, 'uid' | 'flags'>[],
+): Promise<void> {
   const range = rangeOf(found);
   try {
     await ask(client, () =>
@@ -525,7 +530,10 @@ async function removeOpen(client: ImapFlow, found: readonly Found[]): Promise<vo
 }
 
 /** Takes the mark off again. What was marked before stays marked. */
-async function unmarkOpen(client: ImapFlow, found: readonly Found[]): Promise<void> {
+async function unmarkOpen(
+  client: ImapFlow,
+  found: readonly Pick<Found, 'uid' | 'flags'>[],
+): Promise<void> {
   const ours = found.filter(({ flags }) => !isMarked(flags));
   if (ours.length === 0) return;
   await unlessRefused(client, () =>

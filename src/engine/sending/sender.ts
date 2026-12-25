@@ -1,6 +1,6 @@
 import type { ImapFlow } from 'imapflow';
 import type { Clock, Timer } from '../clock.ts';
-import type { AccountSettings, SentWork } from '../sync/accountSync.ts';
+import type { AccountSettings, FolderWork } from '../sync/accountSync.ts';
 import { fileCopy, findCopies } from '../sync/sentFolder.ts';
 import { markHeader } from './compose.ts';
 import { BrokenOffError, deliver, type Outcome, type OutgoingServer } from './smtp.ts';
@@ -26,7 +26,7 @@ interface Options {
   store: OutboxStore;
   clock: Clock;
   isPaused: boolean;
-  inSentFolder(work: SentWork): Promise<void>;
+  inSentFolder(work: FolderWork): Promise<void>;
   onChanged(ids: readonly number[]): void;
   onLate(ids: readonly number[]): void;
   onUserNeeded(ids: readonly number[]): void;
@@ -218,7 +218,9 @@ export class AccountSender {
       if (wait === undefined || this.#stopping.signal.aborted) return;
       this.#lookTimer = this.#options.clock.after(wait, () => this.#look());
     };
-    this.#options.inSentFolder((client, path) => this.#lookIn(client, path)).then(end, end);
+    this.#options
+      .inSentFolder((client, pathOf) => this.#lookIn(client, pathOf('sent')))
+      .then(end, end);
   }
 
   /** In how many milliseconds. Undefined when there is nothing to look for. */
@@ -255,7 +257,8 @@ export class AccountSender {
       if (!store.claimCopy(id, clock.now(), ownCopyAfter)) continue;
       // Where the server did not show everything, there could be a copy already.
       const { source, date } = store.source(id);
-      const isFiled = isComplete && (await fileCopy(client, path, source, date));
+      const isFiled =
+        isComplete && (await fileCopy(client, path, source, ['\\Seen'], date)) !== undefined;
       store.ownCopyDone(id, isFiled, clock.now());
       this.#tell([id]);
       if (isFiled) isNew = true;

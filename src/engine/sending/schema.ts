@@ -9,7 +9,9 @@ export const outboxSteps = [
   CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
     -- 1 when the last copy in Sent that had to come was not put there by this app.
-    files_copies INTEGER NOT NULL DEFAULT 0
+    files_copies INTEGER NOT NULL DEFAULT 0,
+    -- What the user writes from, as JSON, for answering while the account does not run.
+    addresses TEXT NOT NULL DEFAULT '[]'
   ) STRICT;
 
   CREATE TABLE messages (
@@ -48,6 +50,12 @@ export const outboxSteps = [
     copy TEXT CHECK (copy IN ('wanted', 'there', 'none')),
     -- 1 from just before the app puts a copy there itself. The answer can get lost.
     is_own_copy INTEGER NOT NULL DEFAULT 0,
+    -- The message it answers or forwards and the flag for that one, as JSON.
+    original TEXT,
+    -- When a report came that names no recipient.
+    bounced_at INTEGER,
+    -- 0 from the moment a report was read until the user was told.
+    is_bounce_told INTEGER NOT NULL DEFAULT 1,
     -- A message that is to go and has no time for it would never go.
     CHECK ((next_at IS NOT NULL) = (state IN ('waiting', 'retrying')))
   ) STRICT;
@@ -80,6 +88,9 @@ export const outboxSteps = [
     kind TEXT NOT NULL CHECK (kind IN ('to', 'cc', 'bcc')),
     state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'accepted', 'refused')),
     words TEXT,
+    bounced_at INTEGER,
+    bounce_words TEXT,
+    bounce_status TEXT,
     PRIMARY KEY (message_id, position)
   ) STRICT;
 
@@ -96,6 +107,65 @@ export const outboxSteps = [
     words TEXT
   ) STRICT;
   CREATE INDEX attempts_by_message ON attempts (message_id);
+
+  -- A draft, and what is known of its copy on the server. When the draft has become something else,
+  -- its row stays without the text until the copy is dealt with.
+  CREATE TABLE drafts (
+    -- Never used again, like that of a message.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account TEXT NOT NULL,
+    -- Names the draft in the header of its copies.
+    mark TEXT NOT NULL UNIQUE,
+    -- Only the first two are drafts, with a window and without. One that was discarded keeps its
+    -- text until a copy is in Trash. 'moved' is what a draft leaves behind in an account when the
+    -- user chooses to write from another one.
+    state TEXT NOT NULL CHECK (state IN ('open', 'closed', 'sent', 'discarded', 'moved')),
+    -- What the window saved, as JSON, without the files.
+    content TEXT,
+    original TEXT,
+    -- Counts the changes. 0 means that nobody has saved anything yet.
+    version INTEGER NOT NULL DEFAULT 0,
+    made_at INTEGER NOT NULL,
+    changed_at INTEGER NOT NULL,
+    -- Since when there are changes that the server's copy does not have.
+    behind_since INTEGER,
+    -- The message that it was sent as, and the draft that a moved one went on as.
+    message_id INTEGER REFERENCES messages ON DELETE SET NULL,
+    moved_to INTEGER,
+    -- The version of the newest copy that is known to be there, or 0, and where it is. The numbers
+    -- are missing when the server did not say them.
+    copy_version INTEGER NOT NULL DEFAULT 0,
+    copy_uid_validity INTEGER,
+    copy_uid INTEGER,
+    copied_at INTEGER,
+    -- Gmail only: the X-GM-MSGIDs of older copies on their way through Trash, as JSON.
+    leaving TEXT NOT NULL DEFAULT '[]',
+    -- The message of another mail program that the draft was made from, as JSON, until it can go.
+    source TEXT,
+    CHECK ((content IS NOT NULL) = (state IN ('open', 'closed', 'discarded')))
+  ) STRICT;
+  CREATE INDEX drafts_by_account ON drafts (account);
+  CREATE INDEX drafts_by_message ON drafts (message_id);
+
+  CREATE TABLE draft_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL REFERENCES drafts ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    content_id TEXT,
+    content BLOB NOT NULL
+  ) STRICT;
+  CREATE INDEX draft_files_by_draft ON draft_files (draft_id);
+
+  -- What is still to be done to messages that this app did not write: a flag for an original that
+  -- was answered, or Trash for a draft of another program that ours has replaced.
+  CREATE TABLE errands (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account TEXT NOT NULL,
+    task TEXT NOT NULL CHECK (task IN ('\\Answered', '$Forwarded', 'trash')),
+    -- What tells the message from others, as JSON. The cache and its ids can be made anew.
+    message TEXT NOT NULL
+  ) STRICT;
   `,
 ];
 

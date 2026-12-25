@@ -12,11 +12,16 @@ const mostCharacters = 200_000;
  */
 export class Indexer {
   readonly #database: DatabaseSync;
+  readonly #onBody: (source: Uint8Array) => Promise<void>;
+  /** Those whose body could not be dealt with. They stay in the list for the next start. */
+  readonly #left = new Set<number>();
   #running: Promise<void> | undefined;
   #isStopped = false;
 
-  constructor(database: DatabaseSync) {
+  /** `onBody` is given each body once, or again after a crash or when it failed. */
+  constructor(database: DatabaseSync, onBody = async (_source: Uint8Array) => {}) {
     this.#database = database;
+    this.#onBody = onBody;
   }
 
   /** To be called at the start and after a body was saved. It returns at once. */
@@ -39,8 +44,9 @@ export class Indexer {
         const next = this.#database
           .prepare(`
             SELECT message_id, source
-            FROM unindexed_bodies JOIN bodies USING (message_id) ORDER BY message_id LIMIT 1`)
-          .get();
+            FROM unindexed_bodies JOIN bodies USING (message_id)
+            WHERE message_id NOT IN (SELECT value FROM json_each(?)) ORDER BY message_id LIMIT 1`)
+          .get(JSON.stringify([...this.#left]));
         if (!next) return;
         await this.#index(Number(next.message_id), next.source as Uint8Array);
       }
@@ -59,8 +65,14 @@ export class Indexer {
     } catch {
       // It cannot be parsed, and could not another time. Its headers are in the index already.
     }
+    try {
+      await this.#onBody(source);
+    } catch {
+      this.#left.add(id);
+    }
     transaction(this.#database, () => {
       if (text) saveText(this.#database, id, text);
+      if (this.#left.has(id)) return;
       this.#database.prepare('DELETE FROM unindexed_bodies WHERE message_id = ?').run(id);
     });
   }

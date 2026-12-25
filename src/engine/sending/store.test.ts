@@ -9,6 +9,7 @@ import type { OutgoingMessage } from '../../shared/outbox.ts';
 import { TestClock } from '../clock.ts';
 import { Bench, outgoingMail, startTime, until } from '../testing.ts';
 import { finishMessage } from './compose.ts';
+import { DraftStore } from './draftStore.ts';
 import { Outbox } from './outbox.ts';
 import { openOutbox, outboxSteps } from './schema.ts';
 import { OutboxStore } from './store.ts';
@@ -47,7 +48,7 @@ test('undo and the start of sending never both succeed', async () => {
       const taken = ids.map((id, round) => {
         Atomics.add(shared, 1, 1);
         while (Atomics.load(shared, 0) <= round);
-        return outbox.takeBack(id) !== undefined;
+        return outbox.takeBack(id, now) !== undefined;
       });
       database.close();
       parentPort.postMessage(taken);
@@ -195,9 +196,11 @@ test('an older database is copied whole before it changes', async () => {
   database.close();
   const [copy = ''] = readdirSync(directory).filter((name) => /^outbox .*\.db$/.test(name));
   expect(copy).toBe('outbox 2026-01-15T12-00-00.000Z.db');
-  const kept = new OutboxStore(openOutbox(join(directory, copy), startTime));
+  const whole = openOutbox(join(directory, copy), startTime);
+  const kept = new OutboxStore(whole);
   expect(kept.read(id)?.subject).toBe('Do not lose me');
-  expect(kept.takeBack(id)?.text).toBe('Hello.');
+  const draft = kept.takeBack(id, startTime) ?? 0;
+  expect(new DraftStore(whole).read(draft)?.fields.text).toBe('Hello.');
   kept.close();
 
   // Opening it once more changes nothing, so there is nothing to copy.

@@ -32,7 +32,10 @@ export interface TakenMail {
   client: string;
 }
 
-/** Brings mail from one fake account to the others. Mail to anybody else goes nowhere. */
+/**
+ * Brings mail from one fake account to the others. Mail to anybody else goes nowhere, and of those
+ * at `bounce.example` the post office knows that they do not exist.
+ */
 export class PostOffice {
   readonly #boxes = new Map<string, (source: Buffer) => void>();
   /** For accounts whose server is off. */
@@ -48,6 +51,10 @@ export class PostOffice {
       this.#boxes.delete(key);
       this.#held.set(key, []);
     };
+  }
+
+  isUndeliverable(address: string): boolean {
+    return address.toLowerCase().endsWith('@bounce.example');
   }
 
   deliver(address: string, source: Buffer): void {
