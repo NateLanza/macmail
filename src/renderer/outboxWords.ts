@@ -67,6 +67,9 @@ const taken = ({ recipients }: OutboxMessage) =>
 const notTaken = ({ recipients }: OutboxMessage) =>
   recipients.filter(({ state }) => state !== 'accepted');
 
+/** For a message that is sent again although nobody knows what became of the first time. */
+const earlierTry = 'An earlier try may have arrived, but its answer is missing.';
+
 /** Undefined when no report came back. */
 export function bounceText(message: OutboxMessage): string | undefined {
   if (!hasBounced(message)) return undefined;
@@ -94,6 +97,9 @@ export function stateText(message: OutboxMessage, now: number): string {
         : `Needs your attention${because(reason)}`;
     case 'given-up':
       if (hasBounced(message)) break;
+      if (message.mayHaveArrived) {
+        return `Not known whether ${namesOf(notTaken(message))} got it`;
+      }
       return taken(message).length > 0 ? `Not sent to ${namesOf(notTaken(message))}` : 'Not sent';
   }
   return bounceText(message) ?? 'Sent';
@@ -105,7 +111,9 @@ export function stateAnnouncement(message: OutboxMessage): string {
     case 'waiting':
       return 'Waiting to be sent';
     case 'retrying':
-      return 'Not sent yet. MacMail tries again.';
+      return message.mayHaveArrived
+        ? `${earlierTry} MacMail tries again.`
+        : 'Not sent yet. MacMail tries again.';
     default:
       return stateText(message, 0);
   }
@@ -113,7 +121,7 @@ export function stateAnnouncement(message: OutboxMessage): string {
 
 /** After the first attempt did not work, for a user who has just pressed Send. */
 export const failedText = (message: OutboxMessage) =>
-  message.state === 'unclear'
+  message.state === 'unclear' || message.mayHaveArrived
     ? `No answer yet for the message to ${namesOf(notTaken(message))}. See the Outbox.`
     : `Not sent to ${namesOf(notTaken(message))} yet. It is in the Outbox.`;
 
@@ -121,6 +129,10 @@ export const failedText = (message: OutboxMessage) =>
 export function whatHappened(message: OutboxMessage, now: number): string {
   const got = taken(message);
   const others = notTaken(message);
+  if (message.mayHaveArrived) {
+    const again = whatHappensAgain(message, now);
+    if (again) return `${again} ${earlierTry}`;
+  }
   switch (message.state) {
     case 'waiting':
       return `This message is sent ${whenItGoes(message, now)}. Until then you can take it back.${isForLater(message) ? ` ${laterNote}` : ''}`;
@@ -159,6 +171,25 @@ export function whatHappened(message: OutboxMessage, now: number): string {
   }
 }
 
+/** The same without a word that nobody has it. Undefined where the usual words have none. */
+function whatHappensAgain(message: OutboxMessage, now: number): string | undefined {
+  const got = taken(message);
+  const others = namesOf(notTaken(message));
+  const start = got.length > 0 ? `This message was sent to ${namesOf(got)}. ` : '';
+  switch (message.state) {
+    case 'retrying':
+      return `${start}MacMail tries again ${whenItIsTried(message, now)} to send it to ${others}.`;
+    case 'needs-attention':
+      return message.isSignInRefused
+        ? `${start}It cannot be sent to ${others} again, because the server refused the name or password of the account. You can change them in Settings.`
+        : `${start}The last try to send it to ${others} did not work.`;
+    case 'given-up':
+      return `${start}You decided not to send it to ${others} again.`;
+    default:
+      return undefined;
+  }
+}
+
 const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
 /** What became of the message for one of its recipients. */
@@ -166,7 +197,7 @@ export function recipientText(recipient: OutboxRecipient, message: OutboxMessage
   if (recipient.bounce) return 'Not delivered';
   if (recipient.state === 'accepted') return 'Taken by the server';
   if (recipient.state === 'refused') return 'Refused by the server';
-  if (message.state === 'unclear') return 'Not known';
+  if (message.state === 'unclear' || message.mayHaveArrived) return 'Not known';
   return message.state === 'given-up' ? 'Not sent' : 'Not sent yet';
 }
 
@@ -189,10 +220,13 @@ export function choicesFor(message: OutboxMessage): Choice[] {
     case 'needs-attention': {
       const label = taken(message).length > 0 ? 'Send to the Others Again' : 'Send Now';
       const time: Choice = { action: 'send-later', label: 'Choose Another Time…' };
+      const risk = message.mayHaveArrived && {
+        risk: 'If an earlier try did arrive, sending it makes a second copy.',
+      };
       return [
-        { action: 'send-now', label },
+        { action: 'send-now', label, ...risk },
         ...(isForLater(message) ? [time] : []),
-        { action: 'edit', label: 'Edit' },
+        { action: 'edit', label: 'Edit', ...risk },
         remove,
       ];
     }
@@ -223,8 +257,15 @@ export function deletingText(message: OutboxMessage): string {
     return 'It may have arrived. MacMail does not send it again, and keeps no copy.';
   }
   const got = taken(message);
-  return got.length > 0
-    ? `It was sent to ${namesOf(got)} already. ${namesOf(notTaken(message))} will not get it.`
+  const others = namesOf(notTaken(message));
+  if (got.length > 0) {
+    const start = `It was sent to ${namesOf(got)} already.`;
+    return message.mayHaveArrived
+      ? `${start} An earlier try may have reached ${others} too. MacMail does not send it again.`
+      : `${start} ${others} will not get it.`;
+  }
+  return message.mayHaveArrived
+    ? 'An earlier try may have arrived. MacMail does not send it again. A copy goes to Trash.'
     : 'It is not sent to anybody. A copy goes to Trash.';
 }
 
@@ -242,11 +283,18 @@ export function tooLateText(
 }
 
 /** What is said when an action was done and the message is out of sight. */
-export const doneTexts: Partial<Record<OutboxAction, string>> = {
-  edit: 'Not sent. The message is a draft again.',
-  delete: 'Deleted the message',
-  'mark-as-sent': 'Marked the message as sent',
-};
+export function doneText(
+  action: OutboxAction,
+  message: OutboxMessage | undefined,
+): string | undefined {
+  if (action === 'edit') {
+    return message?.mayHaveArrived
+      ? 'The message is a draft again. An earlier try may have arrived.'
+      : 'Not sent. The message is a draft again.';
+  }
+  if (action === 'delete') return 'Deleted the message';
+  return action === 'mark-as-sent' ? 'Marked the message as sent' : undefined;
+}
 
 export interface HistoryLine {
   at: number;

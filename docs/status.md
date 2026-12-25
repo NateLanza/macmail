@@ -36,6 +36,8 @@ Mail is written in windows of their own, as many as one likes:
 - a `mailto:` link in a message, or in another app when MacMail is the app for mail links, opens such a window with its recipients, subject and text filled in. Nothing else of the link counts;
 - a window closes after Send only once the message is in the outbox. Before, it asks about an empty subject and a forgotten attachment.
 
+When the network returns, all accounts connect and send at once, also when no window is open.
+
 When the engine process stops, it is started again and the window goes on where it was. When it stops again and again, there are pauses of a second to a minute, and the window says that mail is not available.
 
 The settings are a window of their own, "Settings…" in the app's menu on a Mac and in the File menu elsewhere:
@@ -56,6 +58,7 @@ The engine sends the mail. It keeps each message in a database of its own until 
 - "Sending to … Undo" with the seconds that are left, and "Undo Send" in the Message menu, also while the next message is being written. "Undo", and "Edit" in the Outbox, open the message in its window again, with its files, pictures and quote;
 - "Not delivered to …" at a sent message in every list when a report came back. In the demo that can be tried with any address at `bounce.example`;
 - notifications of the system when a message is not sent after 15 minutes, needs attention or an answer, or was not delivered;
+- what the app says of a message that goes once more after an answer was missing: that an earlier try may have arrived, and never that nobody has it;
 - when the user quits, the windows for writing save, the app finishes what is being sent and names what is still waiting, and a draft that cannot be saved is a question of its own;
 - "Demo Servers" in the File menu, which makes the servers of the demo fail in four ways.
 
@@ -109,7 +112,11 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
 - The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
-- A window for writing can be typed in a moment before it has its draft. A recipient or subject from that moment is lost when the draft arrives. On a busy computer a test meets this now and then.
+- When the page of a writing window breaks down while nothing is being saved, what was typed in the last second or two is gone, and nothing says so. When it breaks down while it is saving, the window stays open with what was saved, and quitting asks about it.
+- When the engine stops after it has written a whole new draft and before its answer, that draft is there twice.
+- In `tests/e2e/message.spec.ts`, the last click of “the frame alone holds hostile messages” once left the message where it was, on GitHub, and 350 tries here did not show why. Nothing was loaded. The test now says how far the click came.
+- A message whose earlier try may have arrived is still called “not sent yet” in the question at quitting, and its copy in Trash after “Delete” looks like any other.
+- The return of the network is noticed by a new address of the computer. When it comes back within 2 seconds with the same address, only a window that is open hears of it. Otherwise each account waits for its next try.
 - A message for later goes only while the Mac is awake and MacMail is open. Otherwise it goes when both are so again.
 - For completion, bulk mail that was downloaded before this version is known only by its address, such as `no-reply`, and not by its `List-Id`.
 - A message that is moved to another folder counts once more in the order of the suggestions, except at Gmail.

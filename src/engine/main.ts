@@ -234,7 +234,7 @@ const handlers: Handlers = {
     (await drafts()).save(id, fields);
     return null;
   },
-  addDraftFile: async ({ id, file }) => (await drafts()).addFile(id, file),
+  addDraftFile: async ({ id, file, key }) => (await drafts()).addFile(id, file, key),
   removeDraftFile: async ({ id, fileId }) => {
     (await drafts()).removeFile(id, fileId);
     return null;

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CallFailure } from '../shared/callError.ts';
-import type { DraftFields } from '../shared/drafts.ts';
+import type { DraftFields, Quote } from '../shared/drafts.ts';
 import { defaultPasting } from '../shared/pasting.ts';
 import { noSignatures } from '../shared/signatures.ts';
 import type { WritingBridge, WritingEvent } from '../shared/writing.ts';
@@ -21,12 +21,23 @@ const fields: DraftFields = {
   references: [],
 };
 
+/** A file that a forwarded message brings along. */
+const original = {
+  ...{ id: 9, name: 'original.txt', type: 'text/plain', content: new Uint8Array(3) },
+  contentId: null,
+};
+
 /** A main process that notes what it is asked, and fails or waits when a test wants it to. */
-function setUp(changes: Partial<DraftFields> = {}) {
+function setUp(changes: Partial<DraftFields> = {}, isForward = false) {
   const calls: string[] = [];
   const saved: DraftFields[] = [];
   const failures = new Map<string, CallFailure>();
   const held = new Map<string, Promise<void>>();
+  /** The calls after whose work the engine stops, so that the answer never comes. */
+  const lost = new Set<string>();
+  /** What the draft has, by the key that the window gave it, and what it was sent with. */
+  const inDraft = new Map<string, { id: number; name: string }>();
+  const sentWith: string[][] = [];
   let tell: (event: WritingEvent) => void = () => {};
   let nextFile = 1;
   const does = async <T>(name: string, result: T, said = ''): Promise<T> => {
@@ -39,8 +50,8 @@ function setUp(changes: Partial<DraftFields> = {}) {
   const account = (id: string) => ({ id, name: `Account ${id}`, address: `${id}@example.com` });
   const macmail: WritingBridge = {
     startWriting: async () => ({
-      draft: { id: 1, fields: { ...fields, ...changes }, files: [] },
-      answer: null,
+      draft: { id: 1, fields: { ...fields, ...changes }, files: isForward ? [original] : [] },
+      answer: isForward ? { kind: 'forward', quote: {} as Quote } : null,
       accounts: [account('a'), account('b')],
       pasting: defaultPasting,
       isNew: false,
@@ -52,13 +63,30 @@ function setUp(changes: Partial<DraftFields> = {}) {
       await does('saveDraft', undefined, ` ${fields.text}`);
       saved.push(fields);
     },
-    addDraftFile: ({ name }) => does('addDraftFile', nextFile++, ` ${name}`),
-    removeDraftFile: (id) => does('removeDraftFile', undefined, ` ${id}`),
+    addDraftFile: async ({ name }, key) => {
+      await does('addDraftFile', undefined, ` ${name}`);
+      const file = inDraft.get(key) ?? { id: nextFile++, name };
+      inDraft.set(key, file);
+      if (lost.has('addDraftFile')) throw failure('engine-stopped', 'The engine stopped.');
+      return file.id;
+    },
+    removeDraftFile: async (id) => {
+      await does('removeDraftFile', undefined, ` ${id}`);
+      for (const [key, file] of inDraft) if (file.id === id) inDraft.delete(key);
+    },
     replaceDraft: async (fields, files) => {
       await does('replaceDraft', undefined, ` ${fields.text}`);
-      return files.map(() => nextFile++);
+      inDraft.clear();
+      return files.map(({ name }) => {
+        const id = nextFile++;
+        inDraft.set(`${id}`, { id, name });
+        return id;
+      });
     },
-    sendDraft: () => does('sendDraft', undefined),
+    sendDraft: async () => {
+      await does('sendDraft', undefined);
+      sentWith.push([...inDraft.values()].map(({ name }) => name));
+    },
     sendDraftLater: (at) => does('sendDraftLater', undefined, ` ${at}`),
     deleteDraft: () => does('deleteDraft', undefined),
     suggestPeople: async () => [],
@@ -89,7 +117,22 @@ function setUp(changes: Partial<DraftFields> = {}) {
   const writing = createWritingWindow(macmail);
   writing.listen();
   return {
-    ...{ calls, failures, held, saved, text, writing },
+    ...{ calls, failures, held, lost, inDraft, sentWith, saved, text, writing },
+    /** The next answers of this call wait until what this returns is called. */
+    hold(name: string) {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held.set(name, promise);
+      return () => {
+        held.delete(name);
+        resolve();
+      };
+    },
+    /** Takes out what the window shows under this name, as its button does. */
+    takeOut(name: string) {
+      const shown = writing.use.getState().files.find((one) => one.name === name);
+      if (!shown) throw new Error(`The window shows no ${name}`);
+      writing.removeFile(shown.key);
+    },
     start: () => writing.start(text),
     type(more: string) {
       words = more;
@@ -211,6 +254,25 @@ test('a draft that is gone is made anew with its text and its files', async () =
   expect(calls.slice(2)).toEqual(['removeDraftFile 2', 'saveDraft newer']);
 });
 
+test('a draft that is gone again while it is made anew is not taken for saved', async () => {
+  const { calls, failures, hold, start, state, tell, type } = setUp();
+  await start();
+  type('new');
+  failures.set('saveDraft', failure('message-gone', 'It is gone.'));
+  const goOn = hold('replaceDraft');
+  tell({ type: 'save', isClosing: true });
+  await pass(10);
+  type('newer');
+  goOn();
+  await pass(10);
+  expect(calls).toContain('finishSaving false');
+  expect(state().unsaved).toBe('Its draft was deleted meanwhile.');
+  failures.clear();
+  await pass(10_000);
+  expect(state().unsaved).toBe('');
+  expect(calls.at(-1)).toBe('replaceDraft newer');
+});
+
 test('files are saved at once, and in their order', async () => {
   const { calls, start, state, writing } = setUp();
   await start();
@@ -243,6 +305,163 @@ test('a picture for the text goes into it, and is dropped when the text has it n
   tell({ type: 'save', isClosing: true });
   await pass(10);
   expect(calls).toContain('removeDraftFile 1');
+});
+
+test('a file that is taken out while it is being saved is not sent', async () => {
+  const { hold, inDraft, sentWith, start, state, takeOut, writing } = setUp();
+  await start();
+  const goOn = hold('addDraftFile');
+  writing.take([file('private.pdf'), file('b.txt')], false);
+  await pass(10);
+  takeOut('private.pdf');
+  expect(state().files.map(({ name }) => name)).toEqual(['b.txt']);
+  // At once, while the file is still on its way.
+  writing.carryOut('send');
+  await pass(10);
+  goOn();
+  await pass(10);
+  expect(sentWith).toEqual([['b.txt']]);
+  expect(inDraft.size).toBe(1);
+});
+
+test('without a further change it is taken out of the draft too', async () => {
+  const { hold, inDraft, start, takeOut, writing } = setUp();
+  await start();
+  const goOn = hold('addDraftFile');
+  writing.take([file('private.pdf')], false);
+  await pass(10);
+  takeOut('private.pdf');
+  goOn();
+  await pass(10);
+  expect([...inDraft.values()]).toEqual([]);
+});
+
+test.each(['saveDraft', 'removeDraftFile', 'addDraftFile', 'replaceDraft'])(
+  'files that come and go during %s: what the window shows is sent, and nothing else',
+  async (name) => {
+    const { calls, hold, sentWith, start, state, takeOut, tell, type, writing } = setUp();
+    await start();
+    writing.take([file('stays.txt'), file('goes.txt'), file('went.txt')], false);
+    await pass(10);
+    const goOn = hold(name);
+    type('new');
+    takeOut('went.txt');
+    writing.take([file('early.txt')], false);
+    if (name === 'replaceDraft') tell({ type: 'gone' });
+    await pass(2_000);
+    expect(calls.at(-1)).toMatch(new RegExp(`^${name}`));
+    takeOut('goes.txt');
+    writing.take([file('late.txt')], false);
+    await pass(10);
+    writing.carryOut('send');
+    await pass(10);
+    goOn();
+    await pass(10);
+    const shown = state().files.map(({ name }) => name);
+    expect(shown).toEqual(['stays.txt', 'early.txt', 'late.txt']);
+    expect(sentWith).toEqual([shown]);
+  },
+);
+
+test('nothing is sent while a file cannot be taken out of the draft, and it is tried again', async () => {
+  const { failures, inDraft, sentWith, start, state, takeOut, writing } = setUp();
+  await start();
+  writing.take([file('private.pdf')], false);
+  await pass(10);
+  failures.set('removeDraftFile', failure('failed', 'The disk is full.'));
+  takeOut('private.pdf');
+  writing.carryOut('send');
+  await pass(10);
+  expect(state().problem).toBe('The message was not sent. The disk is full.');
+  expect(sentWith).toEqual([]);
+  failures.clear();
+  await pass(3_000);
+  expect(state().unsaved).toBe('');
+  expect(inDraft.size).toBe(0);
+  writing.carryOut('send');
+  await pass(10);
+  expect(sentWith).toEqual([[]]);
+});
+
+test('a picture that is deleted from the text while it is being saved is not sent', async () => {
+  const { hold, removePictures, sentWith, start, writing } = setUp();
+  await start();
+  const goOn = hold('addDraftFile');
+  writing.take([file('dot.png', 3, 'image/png')], true);
+  await pass(10);
+  removePictures();
+  writing.carryOut('send');
+  await pass(10);
+  goOn();
+  await pass(10);
+  expect(sentWith).toEqual([[]]);
+});
+
+test('when the answer for a file is lost, it is in the draft once, or not when it was taken out', async () => {
+  const { calls, inDraft, lost, sentWith, start, state, takeOut, writing } = setUp();
+  await start();
+  lost.add('addDraftFile');
+  writing.take([file('a.txt')], false);
+  await pass(10);
+  expect(state().unsaved).toBe('Mail is not available right now.');
+  lost.clear();
+  await pass(3_000);
+  expect(state().unsaved).toBe('');
+  expect(calls).toEqual(['addDraftFile a.txt', 'addDraftFile a.txt']);
+  expect(inDraft.size).toBe(1);
+
+  lost.add('addDraftFile');
+  writing.take([file('private.pdf')], false);
+  await pass(10);
+  takeOut('private.pdf');
+  lost.clear();
+  writing.carryOut('send');
+  await pass(10);
+  expect(sentWith).toEqual([['a.txt']]);
+});
+
+test('while nobody knows whether a file that was taken out is in the draft, nothing is sent', async () => {
+  const { failures, lost, sentWith, start, state, takeOut, writing } = setUp();
+  await start();
+  lost.add('addDraftFile');
+  writing.take([file('private.pdf')], false);
+  await pass(10);
+  takeOut('private.pdf');
+  lost.clear();
+  // This says nothing about the first time.
+  failures.set('addDraftFile', failure('not-saved', 'The disk is full.'));
+  for (let count = 0; count < 2; count += 1) {
+    writing.carryOut('send');
+    await pass(10);
+    expect(state().problem).toBe('The message was not sent. The disk is full.');
+  }
+  failures.clear();
+  writing.carryOut('send');
+  await pass(10);
+  expect(sentWith).toEqual([[]]);
+});
+
+test('a file for which there is no room can be taken out, and the rest is saved', async () => {
+  const { calls, failures, start, state, takeOut, type, writing } = setUp();
+  await start();
+  failures.set('addDraftFile', failure('not-saved', 'The draft could not be saved on this Mac.'));
+  writing.take([file('huge.bin')], false);
+  type('new');
+  await pass(10);
+  expect(state().unsaved).toContain('could not be saved');
+  takeOut('huge.bin');
+  await pass(3_000);
+  expect(state().unsaved).toBe('');
+  expect(calls).toEqual(['addDraftFile huge.bin', 'saveDraft new']);
+});
+
+test('to take a file out of a new answer keeps its quote', async () => {
+  const { calls, start, state, takeOut } = setUp({}, true);
+  await start();
+  expect(state().files.map(({ name }) => name)).toEqual(['original.txt']);
+  takeOut('original.txt');
+  await pass(2_000);
+  expect(calls).toEqual(['removeDraftFile 9', 'saveDraft old']);
 });
 
 test('questions come once each, before anything is sent', async () => {

@@ -81,16 +81,17 @@ export class Drafts extends EventEmitter<Events> {
     this.#change(id, () => this.#store.save(id, fields, this.#clock.now()));
   }
 
-  /** Returns the file's id. */
-  addFile(id: number, file: OutgoingFile): number {
+  /** Returns the file's id. One with this key is there once at most, however often it is added. */
+  addFile(id: number, file: OutgoingFile, key: string | null = null): number {
     let fileId: number | undefined;
     this.#change(id, () => {
-      fileId = this.#store.addFile(id, file, this.#clock.now());
+      fileId = this.#store.addFile(id, file, key, this.#clock.now());
       return fileId !== undefined;
     });
     return Number(fileId);
   }
 
+  /** When it is not there any more, nothing happens. The answer of the first time can be lost. */
   removeFile(id: number, fileId: number): void {
     this.#change(id, () => this.#store.removeFile(id, fileId, this.#clock.now()));
   }

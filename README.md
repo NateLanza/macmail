@@ -82,13 +82,14 @@ What becomes of a message after the user has pressed Send:
 | `src/main/sending.ts` | answers the main window about the Outbox, asks what has to be asked before quitting, and joins the parts below |
 | `src/main/quitting.ts` | the order of quitting: which windows save when, what is waited for and how long, and what the user is asked |
 | `src/main/outboxNotices.ts` | the system's notifications |
+| `src/main/networkWatch.ts` | notices that the network has returned, also while no window is open, so that the engine connects and sends at once |
 | `src/renderer/outboxWindow.ts` | what the main window knows and does about the Outbox, without drawing it |
 | `src/renderer/outboxWords.ts` | what is said about each state, and which buttons it has |
 | `OutboxList.tsx`, `OutboxPane.tsx`, `SendingNotices.tsx` beside it | the list, the message with its history, and the notices with "Undo" |
 
 The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `OtherAddresses.tsx`, `AccountCheck.tsx`, `Reading.tsx`, `Composing.tsx`, `Signatures.tsx`, `SignatureEditor.tsx`, `Pasting.tsx` and `Notifications.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
-Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. It also saves, holds and closes them all before the app quits or shows other accounts. The text is edited with Squire, in a frame where no script runs, by the page around it:
+Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. It also saves, holds and closes them all before the app quits or shows other accounts. A page that breaks down while it is saving counts as not saved. The text is edited with Squire, in a frame where no script runs, by the page around it:
 
 | File | Does |
 |---|---|

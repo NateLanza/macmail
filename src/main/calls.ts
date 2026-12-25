@@ -237,7 +237,7 @@ export const timeToSend = z.int().positive().max(8_640_000_000_000_000);
 export const writingArguments: Arguments<WritingCalls> = {
   startWriting: z.tuple([]),
   saveDraft: z.tuple([draftFields]),
-  addDraftFile: z.tuple([outgoingFile]),
+  addDraftFile: z.tuple([outgoingFile, z.uuid()]),
   removeDraftFile: z.tuple([z.int().positive()]),
   replaceDraft: z.tuple([draftFields, z.array(outgoingFile).max(10_000)]),
   sendDraft: z.tuple([]),

@@ -42,6 +42,8 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - A window with `javascript: false` can be printed and made into a PDF, and a `<template shadowrootmode>` in its page works. (Linux, 2026-12-25)
 - On Linux an item of the menu that is not visible still takes its shortcut. (2026-12-25)
 - Playwright's `page.close()` closes an Electron window without its `close` event. (2026-12-25)
+- After the start the engine counts the people of new mail in parts of 300 messages, and each part is one flushed write. For 100,000 messages that took 3.4 seconds in 340 parts of about 10 ms, and one part up to 180 ms. While four other programs wrote to the same disk it took 45 seconds, with parts of up to 400 ms. Nothing else gets an answer from the engine during a part. (Linux, 2026-12-25)
+- A test can replace what the main process reads with `os.networkInterfaces()` through `process.getBuiltinModule('node:os')`, as long as the code takes the function from the module at each call. (2026-12-25)
 
 ## Read, not measured
 

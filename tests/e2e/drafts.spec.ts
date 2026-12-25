@@ -331,6 +331,24 @@ test('copies in Bcc are not in the message, and files arrive byte for byte', asy
   expect(Buffer.from(file?.content as ArrayBuffer).equals(content)).toBe(true);
 });
 
+test('a file that is taken out while it is still being saved is not sent', async () => {
+  const page = await newMessage(app, window);
+  await address(page, 'Taken out');
+  await answerWith(app, 'addDraftFile', 'late');
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach…' }).click();
+  const [mimeType, buffer] = ['application/octet-stream', randomBytes(1_000_000)];
+  await (await chooser).setFiles([
+    { name: 'private.bin', mimeType, buffer },
+    { name: 'plan.bin', mimeType, buffer },
+  ]);
+  await expect(page.getByRole('button', { name: 'Remove plan.bin' })).toBeVisible();
+  await page.getByRole('button', { name: 'Remove private.bin' }).click();
+  await send(page);
+  const { attachments } = await received(app, 'Taken out');
+  expect(attachments.map(({ filename }) => filename)).toEqual(['plan.bin']);
+});
+
 test('files that are too much are named before anything is sent', async () => {
   const page = await newMessage(app, window);
   await address(page, 'Too much');
@@ -463,6 +481,7 @@ test('two windows at a time do not mix, and each reaches only its own draft', as
     };
     const { draft } = (await macmail.startWriting()) as { draft: { fields: object } };
     const codes: unknown[] = [];
+    const file = { name: 'a', type: '', content: new Uint8Array(1), contentId: null };
     for (const id of ids) {
       for (const [name, ...values] of [
         ['startWriting', id],
@@ -470,7 +489,11 @@ test('two windows at a time do not mix, and each reaches only its own draft', as
         ['saveDraft', draft.fields, id],
         ['sendDraft', id],
         ['deleteDraft', id],
-        ['addDraftFile', { name: 'a', type: '', content: new Uint8Array(1), contentId: null, id }],
+        ['addDraftFile', { ...file, id }, crypto.randomUUID()],
+        ['addDraftFile', file, crypto.randomUUID(), id],
+        ['addDraftFile', file],
+        ['addDraftFile', file, 'not a key'],
+        ['addDraftFile', file, id],
       ] as const) {
         codes.push(
           await macmail[name]?.(...values).then(

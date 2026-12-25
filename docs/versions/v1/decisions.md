@@ -231,3 +231,14 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 3: when a message counts as read, what is told about new mail and the rest are optional in the settings file, so its version stays 1 and an older file is read as it is.
 - 2026-12-25, stage 3: new accounts are not told about when the user has chosen single accounts, until they are chosen too.
 - 2026-12-25, stage 3: the window's calls `page`, `messageIds` and `search` are gone. The engine keeps them for its own tests.
+- 2026-12-25, stage 3: the window for writing gives each file a key, and the engine keeps it with the file. Adding the same key again answers with the file that is there, so an answer that was lost puts nothing into a message twice.
+- 2026-12-25, stage 3: taking out a file that the draft no longer has is no failure, for the same reason.
+- 2026-12-25, stage 3: a file that is taken out while it is being saved is taken out of the draft as soon as its number is known, and nothing is sent before that. When the answer was lost, the window adds the file once more under its key to learn the number.
+- 2026-12-25, stage 3: the main process looks every 2 seconds which addresses the computer has, and an address that is new and leads out counts as the return of the network. Electron's `net` is not used, because it can also connect, and one way less to do that is one less to watch over.
+- 2026-12-25, stage 3: a message that the user sends once more, or that goes again after a new sign-in, begins a new time of 15 minutes, and being late is told again.
+- 2026-12-25, stage 3: a page that breaks down while it is saving has not saved. Its window stays open, also when it was to be closed, and shows what was saved before. The question at quitting calls the message by the title that it had.
+- 2026-12-25, stage 3: when the result of a message could not be written down, the account's next sender finds that out before it sends anything, and tries again every 10 seconds while the disk is full. At that moment nothing of the account can be on its way. An account that is sending already cannot be started a second time.
+- 2026-12-25, stage 3: a message may have arrived when an attempt without an answer had handed it over for somebody who still counts as without it. The engine tells that with the message, and a complete look in Sent that finds nothing takes it back, where the server files copies by itself.
+- 2026-12-25, stage 3: the choices for such a message stay the same. Only the words change, and sending or editing it names the second copy that can come of it.
+- 2026-12-25, stage 3: a draft that is deleted again while its window makes it anew counts as not saved, so nothing is sent or closed, and the window tries again.
+- 2026-12-25, stage 3: stages 2 and 3 are merged as one pull request. The review of the whole version mended code of stage 2 with means of stage 3, and doing that twice would only add risk.

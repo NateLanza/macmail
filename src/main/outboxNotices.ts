@@ -10,6 +10,12 @@ const titles: Record<OutboxAlert, string> = {
   bounced: 'A message was not delivered',
 };
 
+/** For one of which an earlier try may have arrived. */
+const titlesAgain: Partial<typeof titles> = {
+  late: 'Not sent again after 15 minutes',
+  'needs-attention': 'A message could not be sent again',
+};
+
 /** No words of a server, because everybody who sees the screen can read it. */
 export function noticeText(
   alert: OutboxAlert,
@@ -18,7 +24,8 @@ export function noticeText(
   const { recipients, subject } = message;
   const failed = alert === 'bounced' ? undelivered(message) : [];
   const people = namesOf(failed.length > 0 ? failed : recipients);
-  return { title: titles[alert], body: `${people}: ${short(subjectOf(subject), 80)}` };
+  const title = (message.mayHaveArrived && titlesAgain[alert]) || titles[alert];
+  return { title, body: `${people}: ${short(subjectOf(subject), 80)}` };
 }
 
 /** The one for all messages that went later than the user had chosen. */

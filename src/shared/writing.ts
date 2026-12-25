@@ -46,8 +46,11 @@ export interface WritingCalls {
   startWriting(): Promise<WritingStart>;
   /** Everything but the files. It is on the disk when this resolves. */
   saveDraft(fields: DraftFields): Promise<void>;
-  /** Resolves with the file's id. */
-  addDraftFile(file: OutgoingFile): Promise<number>;
+  /**
+   * Resolves with the file's id. `key` is a UUID that names the file: when the draft has one with
+   * this key already, nothing is added, and the id is that of the one that is there.
+   */
+  addDraftFile(file: OutgoingFile, key: string): Promise<number>;
   removeDraftFile(id: number): Promise<void>;
   /** For a draft that is gone: makes another one for this window. Resolves with the files' ids. */
   replaceDraft(fields: DraftFields, files: OutgoingFile[]): Promise<number[]>;

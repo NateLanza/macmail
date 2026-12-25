@@ -2,6 +2,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { BrowserWindow } from 'electron';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
 import type { SmtpFault } from '../../src/fakes/smtp.ts';
 import { defaultPasting } from '../../src/shared/pasting.ts';
@@ -17,7 +18,18 @@ import {
 } from './app.ts';
 import { answerDialogs, answerLater, press, quit, said, shutDown } from './dialogs.ts';
 import { OwnServer } from './mailServer.ts';
-import { address, ask, field, inOutbox, ready, send, text, writer } from './writing.ts';
+import {
+  address,
+  answerWith,
+  ask,
+  close,
+  field,
+  inOutbox,
+  ready,
+  send,
+  text,
+  writer,
+} from './writing.ts';
 
 const password = 'an invented password';
 
@@ -203,6 +215,82 @@ test('Quit Anyway loses only the last changes, and the window is back at the nex
   const [again] = writers();
   if (!again) throw new Error('The window is gone again');
   await expect(text(await ready(again))).toHaveText('The words of Precious');
+});
+
+/** Has the page of this window break down as soon as it is saving, and waits for the next page. */
+async function breakWhileSaving(page: Page, begin: () => Promise<void>): Promise<void> {
+  await answerWith(app, 'saveDraft', 'late');
+  const contents = await app.browserWindow(page);
+  await begin();
+  await page.waitForTimeout(300);
+  const loaded = contents.evaluate(
+    ({ webContents }: BrowserWindow) =>
+      new Promise<void>((resolve) => {
+        webContents.once('did-finish-load', () => resolve());
+        webContents.forcefullyCrashRenderer();
+      }),
+  );
+  await loaded;
+}
+
+/** What stands in the text of the only window for writing, whose page is not the first one. */
+const textNow = () =>
+  app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find(({ webContents }) => webContents.getURL().includes('/writing.html'))
+      ?.webContents.executeJavaScript(
+        "document.querySelector('iframe')?.contentDocument?.getElementById('text')?.textContent",
+      ),
+  );
+
+test.describe('a page that breaks down while it is saving', () => {
+  for (const stage of ['at first', 'after the question about what waits'] as const) {
+    test(`${stage}: quitting asks about its draft, and goes on with what was saved`, async () => {
+      if (stage !== 'at first') await wait();
+      const page = await writeAndSave('Precious');
+      const asked = stage === 'at first' ? [] : [waitingQuestion];
+      if (stage !== 'at first') {
+        await quit(app);
+        await expect.poll(() => said(app)).toEqual(asked);
+      }
+      await breakWhileSaving(page, async () => {
+        await page.keyboard.type(', and more');
+        await (stage === 'at first' ? quit(app) : press(app, 0));
+      });
+      await expect.poll(() => said(app)).toEqual([...asked, unsavedQuestion]);
+      await press(app, 1);
+      await expect.poll(textNow).toBe('The words of Precious');
+      await answerWith(app, 'saveDraft', 'as-before');
+
+      // Nothing is held any more, and nothing is unsaved.
+      const closed = ended();
+      await quit(app);
+      if (stage !== 'at first') {
+        await expect.poll(() => said(app)).toHaveLength(3);
+        await press(app, 0);
+      }
+      await closed;
+      await launch();
+      expect(await textOf('Precious')).toBe('The words of Precious');
+    });
+  }
+
+  test('its window stays, and can be closed after that', async () => {
+    const page = await writeAndSave('Precious');
+    await breakWhileSaving(page, async () => {
+      await page.keyboard.type(', and more');
+      await close(app, page);
+    });
+    await expect.poll(textNow).toBe('The words of Precious');
+    expect((await drafts()).map(({ isOpen }) => isOpen)).toEqual([true]);
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find(({ webContents }) => webContents.getURL().includes('/writing.html'))
+        ?.close(),
+    );
+    await expect.poll(async () => (await drafts()).map(({ isOpen }) => isOpen)).toEqual([false]);
+    await expect.poll(textNow).toBeUndefined();
+  });
 });
 
 test('one being sent, one waiting and one still open: all three are there in the end', async () => {

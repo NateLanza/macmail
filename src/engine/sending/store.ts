@@ -112,13 +112,13 @@ export class OutboxStore {
 
   read(id: number): OutboxMessage | undefined {
     const row = this.#get('SELECT * FROM messages WHERE id = ?', id);
-    return row && toMessage(row, this.#recipients(id));
+    return row && this.#toMessage(row);
   }
 
   /** All that no server has taken for everybody yet, oldest first. */
   list(states: readonly OutboxState[]): OutboxMessage[] {
     const rows = this.#all(`SELECT * FROM messages WHERE state IN (${quote(states)}) ORDER BY id`);
-    return rows.map((row) => toMessage(row, this.#recipients(Number(row.id))));
+    return rows.map((row) => this.#toMessage(row));
   }
 
   /** What was sent since then, also to a part of the recipients only, and all that is unseen. */
@@ -129,7 +129,7 @@ export class OutboxStore {
         AND (accepted_at >= ? OR is_bounce_seen = 0) ORDER BY id`,
       time,
     );
-    return rows.map((row) => toMessage(row, this.#recipients(Number(row.id))));
+    return rows.map((row) => this.#toMessage(row));
   }
 
   history(id: number): OutboxHistory | undefined {
@@ -219,9 +219,7 @@ export class OutboxStore {
       JOIN messages ON header_id = value OR copy_header_id = value`,
       JSON.stringify(messageIds),
     );
-    return new Map(
-      rows.map((row) => [String(row.asked), toMessage(row, this.#recipients(Number(row.id)))]),
-    );
+    return new Map(rows.map((row) => [String(row.asked), this.#toMessage(row)]));
   }
 
   /** The oldest message that may go now. */
@@ -384,8 +382,8 @@ export class OutboxStore {
 
   signInAgain(account: string, now: number): number[] {
     return this.#ids(
-      `UPDATE messages SET state = 'retrying', next_at = ?1, trying_since = ?1, failures = 0,
-        is_sign_in_refused = 0, is_told = 0
+      `UPDATE messages SET state = 'retrying', next_at = ?1, trying_since = ?1, is_late_told = 0,
+        failures = 0, is_sign_in_refused = 0, is_told = 0
       WHERE account = ?2 AND state = 'needs-attention' AND is_sign_in_refused = 1 RETURNING id`,
       now,
       account,
@@ -423,13 +421,22 @@ export class OutboxStore {
     );
   }
 
-  /** What was being sent when the app stopped. To be called before anything is sent. */
-  recover(now: number): void {
-    transaction(this.#database, () => {
-      const words = 'MacMail stopped before it was done.';
+  /**
+   * What was being sent when the app stopped, or when this account did, without a word about how it
+   * ended. Nothing may be on its way then: a message that is would be sent a second time. Returns
+   * the ids of those messages.
+   */
+  recover(now: number, account: string | null = null): number[] {
+    return transaction(this.#database, () => {
+      const words =
+        account === null
+          ? 'MacMail stopped before it was done.'
+          : 'What came of it could not be saved on this Mac.';
       const broken = this.#all(
         `SELECT attempts.id, message_id, reached FROM attempts
-        JOIN messages ON messages.id = message_id WHERE state = 'sending' AND ended_at IS NULL`,
+        JOIN messages ON messages.id = message_id
+        WHERE state = 'sending' AND ended_at IS NULL AND (?1 IS NULL OR account = ?1)`,
+        account,
       );
       for (const row of broken) {
         const isHandedOver = row.reached === 'handed-over';
@@ -448,6 +455,7 @@ export class OutboxStore {
           this.#retry(id, ['sending'], words, now, undefined);
         }
       }
+      return broken.map((row) => Number(row.message_id));
     });
   }
 
@@ -538,6 +546,7 @@ export class OutboxStore {
         this.#change(id, ['needs-attention'], 'retrying', {
           next_at: now,
           trying_since: now,
+          is_late_told: 0,
           failures: 0,
           is_sign_in_refused: 0,
         });
@@ -551,11 +560,15 @@ export class OutboxStore {
     });
   }
 
-  /** The user's answer for an unclear message: it did not arrive. */
+  /**
+   * The user's answer for an unclear message: it goes once more. Whether it has arrived is as open
+   * as before.
+   */
   sendAgain(id: number, now: number): boolean {
     return this.#change(id, ['unclear'], 'retrying', {
       next_at: now,
       trying_since: now,
+      is_late_told: 0,
       failures: 0,
       needs_answer: 0,
     });
@@ -607,7 +620,7 @@ export class OutboxStore {
           const isMissing = copies?.length === 0 && look.isComplete && others === 0;
           isChanged =
             isMissing && account?.files_copies === 1
-              ? this.sendAgain(id, now)
+              ? this.#ruleOut(id) && this.sendAgain(id, now)
               : this.#change(id, ['unclear'], 'unclear', { needs_answer: 1 });
         }
       }
@@ -824,6 +837,37 @@ export class OutboxStore {
     });
     const last = [...(attempts.pop() ?? [])];
     return attempts.filter((taken) => !last.every((address) => taken.has(address))).length;
+  }
+
+  /** A look in Sent has shown that no attempt whose answer is missing has arrived. */
+  #ruleOut(id: number): boolean {
+    this.#run(
+      "UPDATE attempts SET is_ruled_out = 1 WHERE message_id = ? AND result = 'unclear'",
+      id,
+    );
+    return true;
+  }
+
+  #toMessage(row: Row): OutboxMessage {
+    const id = Number(row.id);
+    const recipients = this.#recipients(id);
+    const message = toMessage(row, recipients);
+    return this.#mayHaveArrived(id, recipients) ? { ...message, mayHaveArrived: true } : message;
+  }
+
+  /** Whether an attempt whose answer is missing can have reached somebody who counts as without it. */
+  #mayHaveArrived(id: number, recipients: readonly OutboxRecipient[]): boolean {
+    const without = recipients.filter(({ state }) => state !== 'accepted');
+    if (without.length === 0) return false;
+    const attempts = this.#all(
+      `SELECT recipients FROM attempts
+      WHERE message_id = ? AND result = 'unclear' AND is_ruled_out = 0`,
+      id,
+    );
+    const taken = attempts
+      .flatMap((row) => JSON.parse(String(row.recipients)) as AttemptRecipient[])
+      .filter(({ answer }) => answer === 'taken');
+    return without.some(({ address }) => taken.some((one) => one.address === address));
   }
 
   #recipients(id: number): OutboxRecipient[] {

@@ -4,6 +4,9 @@ import {
   bounceText,
   canUndo,
   choicesFor,
+  deletingText,
+  doneText,
+  failedText,
   historyLines,
   quote,
   recipientText,
@@ -189,4 +192,54 @@ test('a message for later says when it goes, can get another time, and is not un
   // Once it was tried, it is as every other message.
   const tried = { ...later, state: 'retrying' as const };
   expect(choicesFor(tried).map(({ action }) => action)).not.toContain('send-later');
+});
+
+test('nobody is told that a message was not sent when an earlier try may have arrived', () => {
+  const open = person('Sam');
+  const nobody = {};
+  const some = { recipients: [taken, open] };
+  const states: Partial<OutboxMessage>[] = [
+    { state: 'retrying', nextAt: now, reason: 'The server did not answer in time.' },
+    { state: 'needs-attention', reason: '550 No' },
+    { state: 'needs-attention', isSignInRefused: true },
+    { state: 'given-up' },
+  ];
+  for (const state of states) {
+    for (const who of [nobody, some]) {
+      const one = message({ ...state, ...who, mayHaveArrived: true });
+      expect(whatHappened(one, now)).toMatch(
+        /An earlier try may have arrived, but its answer is missing\.$/,
+      );
+      const all = [stateText(one, now), whatHappened(one, now), stateAnnouncement(one)];
+      all.push(failedText(one), recipientText(open, one), deletingText(one));
+      all.push(doneText('edit', one) ?? '');
+      expect(all.join('\n')).not.toMatch(/not sent|not send it to|could not be sent|will not get/i);
+      expect(recipientText(open, one)).toBe('Not known');
+      expect(deletingText(one)).toMatch(/An earlier try may have/);
+      const risky = choicesFor(one).filter(({ risk }) => risk);
+      expect(risky.map(({ action }) => action)).toEqual(
+        state.state === 'given-up' ? [] : ['send-now', 'edit'],
+      );
+    }
+  }
+  const [retrying] = states;
+  const again = { ...retrying, mayHaveArrived: true } as const;
+  expect(whatHappened(message({ ...again, ...some }), now)).toMatch(
+    /^This message was sent to Kim\. MacMail tries again now to send it to Sam\. An earlier/,
+  );
+  expect(deletingText(message({ ...again, ...some }))).toBe(
+    'It was sent to Kim already. An earlier try may have reached Sam too. MacMail does not send it again.',
+  );
+  expect(deletingText(message(again))).toBe(
+    'An earlier try may have arrived. MacMail does not send it again. A copy goes to Trash.',
+  );
+
+  // And of every other one it is still said.
+  const plain = message({ ...retrying });
+  expect(deletingText(plain)).toBe('It is not sent to anybody. A copy goes to Trash.');
+  expect(deletingText(message({ ...retrying, ...some }))).toBe(
+    'It was sent to Kim already. Sam will not get it.',
+  );
+  expect(doneText('edit', plain)).toBe('Not sent. The message is a draft again.');
+  expect(failedText(plain)).toBe('Not sent to Kim and Sam yet. It is in the Outbox.');
 });

@@ -149,7 +149,7 @@ export class Outbox extends EventEmitter<Events> {
     this.#change(id, this.#store.sendLater(id, goAt));
   }
 
-  /** For an unclear message: it did not arrive. */
+  /** For an unclear message: the user wants it sent once more. */
   sendAgain(id: number): void {
     this.#change(id, this.#store.sendAgain(id, this.#clock.now()), true);
   }
@@ -221,6 +221,8 @@ export class Outbox extends EventEmitter<Events> {
     inFolder: (role: FolderRole, work: FolderWork) => Promise<void>,
   ): void {
     const { id, outgoing } = account;
+    // A second one would take what the first is sending for something that was left behind.
+    if (this.#senders.has(id)) throw new Error('The account is sending already');
     this.drafts.startAccount(account, (work) => inFolder('drafts', work));
     this.#running.add(id);
     try {
@@ -254,8 +256,10 @@ export class Outbox extends EventEmitter<Events> {
   async stopAccount(id: string): Promise<void> {
     this.#running.delete(id);
     this.drafts.stopAccount(id);
-    await this.#senders.get(id)?.stop();
-    this.#senders.delete(id);
+    const sender = this.#senders.get(id);
+    await sender?.stop();
+    // Asked twice, the second must not take away one that was started in between.
+    if (this.#senders.get(id) === sender) this.#senders.delete(id);
   }
 
   /** For an account that was stopped. The history of what it sent stays. */

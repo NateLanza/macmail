@@ -51,6 +51,8 @@ export class AccountSender {
   /** What the server said when it refused the sign-in. Nothing is tried while it is set. */
   #refusal: string | undefined;
   #isPaused: boolean;
+  /** Whether what the sender before this one left without a result has been looked after. */
+  #hasRecovered = false;
   #timer: Timer | undefined;
   #lookTimer: Timer | undefined;
   #isLooking = false;
@@ -124,6 +126,14 @@ export class AccountSender {
     const now = clock.now();
     let wait: number | undefined = writeAgainAfter;
     this.#try(() => {
+      // Before the first message goes, so what is `sending` now is nobody's. When it cannot be
+      // written down, nothing goes, and it is tried again.
+      if (!this.#hasRecovered) {
+        const found = store.recover(now, account.id);
+        this.#hasRecovered = true;
+        this.#tell(found);
+        if (found.length > 0) this.#look();
+      }
       store.markMissed(now);
       if (this.#refusal !== undefined) {
         this.#tell(store.holdForSignIn(account.id, this.#refusal, now));
@@ -179,7 +189,7 @@ export class AccountSender {
     sending.end = run();
   }
 
-  /** What is not written down is found out again at the next start, so stopping is no loss. */
+  /** What is not written down is found out again by the next sender, so stopping is no loss. */
   async #finish(attempt: Attempt, outcome: Outcome, isBrokenOff: boolean): Promise<void> {
     const { store, clock } = this.#options;
     const now = clock.now();

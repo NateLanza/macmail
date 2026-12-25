@@ -86,6 +86,11 @@ export interface OutboxMessage {
   isSignInRefused: boolean;
   /** Only for `unclear`: nothing more can be found out, so the user has to say what to do. */
   needsAnswer: boolean;
+  /**
+   * Only there when it is so: the answer to an attempt is missing, and nothing has shown since that
+   * it did not arrive. So somebody who counts as without the message can have it.
+   */
+  mayHaveArrived?: true;
   acceptedAt: number | null;
   confirmedAt: number | null;
   /** When a report came back that does not say whom the message did not reach. */

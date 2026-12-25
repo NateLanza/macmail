@@ -11,7 +11,7 @@ import {
   type OutboxMessage,
 } from '../shared/outbox.ts';
 import { type MailWindow, oneAtATime } from './mailWindow.ts';
-import { canUndo, choicesFor, doneTexts, tooLateText } from './outboxWords.ts';
+import { canUndo, choicesFor, doneText, tooLateText } from './outboxWords.ts';
 import { laterWords } from './sendLater.ts';
 
 export interface OutboxState {
@@ -141,9 +141,10 @@ export function createOutboxWindow(macmail: Bridge, mail: MailWindow) {
   }
 
   async function act(id: number, action: OutboxAction): Promise<void> {
+    const message = messageOf(id);
     try {
       await macmail.actOnSending(id, action);
-      const text = doneTexts[action];
+      const text = doneText(action, message);
       if (text) mail.say(text);
       await refresh();
     } catch (failure) {

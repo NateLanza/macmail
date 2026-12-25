@@ -138,7 +138,7 @@ export interface EngineRequests {
   /** From here on `id` is that of a draft. */
   readDraft: { params: { id: number }; result: Draft };
   saveDraft: { params: { id: number; fields: DraftFields }; result: null };
-  addDraftFile: { params: { id: number; file: OutgoingFile }; result: number };
+  addDraftFile: { params: { id: number; file: OutgoingFile; key: string }; result: number };
   removeDraftFile: { params: { id: number; fileId: number }; result: null };
   /** Makes one with all of this in it. It is not thrown away when nothing in it is changed. */
   addDraft: { params: { fields: DraftFields; files: OutgoingFile[] }; result: Draft };

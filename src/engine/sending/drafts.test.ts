@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import PostalMime from 'postal-mime';
@@ -673,6 +674,35 @@ test('an account that does not run has drafts, and the copy comes later', async 
   bench.start('zoho', fake);
   await until(() => isCopied(id));
   expect(copies()).toEqual(['Plans']);
+});
+
+test('a file is in a draft once, and out of it for good, however often it is asked for', async () => {
+  kind = 'zoho';
+  const id = write();
+  const other = write();
+  const names = () =>
+    drafts()
+      .open(id)
+      .files.map((file) => file.name);
+  const key = randomUUID();
+  const first = drafts().addFile(id, small, key);
+  // The engine stopped before the window had the answer.
+  await bench.restart();
+  expect(drafts().addFile(id, small, key)).toBe(first);
+  expect(names()).toEqual(['a.txt']);
+  // The same file can be attached twice, and the key counts for one draft only.
+  drafts().addFile(id, small, 'b24c5b6e-7c1c-4a53-9d9b-0d3f4b2f6f0e');
+  expect(drafts().addFile(other, small, key)).not.toBe(first);
+  expect(names()).toEqual(['a.txt', 'a.txt']);
+
+  drafts().removeFile(id, first);
+  drafts().removeFile(id, first);
+  expect(names()).toEqual(['a.txt']);
+  expect(drafts().open(other).files).toHaveLength(1);
+  drafts().discard(id);
+  const gone = expect.objectContaining({ code: 'message-gone' });
+  expect(() => drafts().addFile(id, small, key)).toThrow(gone);
+  expect(() => drafts().removeFile(id, first)).toThrow(gone);
 });
 
 test('one that nobody saved is thrown away, and the others say whether they had a window', () => {

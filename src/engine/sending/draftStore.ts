@@ -193,22 +193,27 @@ export class DraftStore {
     });
   }
 
-  /** Returns the file's id. */
-  addFile(id: number, file: OutgoingFile, now: number): number | undefined {
-    return transaction(this.#database, () =>
-      this.#countChange(id, now) ? this.#insertFile(id, file) : undefined,
-    );
+  /** Returns the file's id. It is the one that is there already when the draft has this key. */
+  addFile(id: number, file: OutgoingFile, key: string | null, now: number): number | undefined {
+    return transaction(this.#database, () => {
+      if (!this.#isThere(id)) return undefined;
+      const known = this.#get('SELECT id FROM draft_files WHERE draft_id = ? AND key = ?', id, key);
+      if (known) return Number(known.id);
+      this.#countChange(id, now);
+      return this.#insertFile(id, file, key);
+    });
   }
 
+  /** False when there is no such draft any more. */
   removeFile(id: number, fileId: number, now: number): boolean {
     return transaction(this.#database, () => {
-      const isThere = this.#isOne(
-        `DELETE FROM draft_files WHERE id = ? AND draft_id =
-          (SELECT id FROM drafts WHERE id = ? AND ${isDraft})`,
+      if (!this.#isThere(id)) return false;
+      const wasThere = this.#isOne(
+        'DELETE FROM draft_files WHERE id = ? AND draft_id = ?',
         fileId,
         id,
       );
-      return isThere && this.#countChange(id, now);
+      return !wasThere || this.#countChange(id, now);
     });
   }
 
@@ -397,6 +402,10 @@ export class DraftStore {
     this.#run(`UPDATE drafts SET source = NULL WHERE source IS NOT NULL AND ${where}`, ...values);
   }
 
+  #isThere(id: number): boolean {
+    return this.#get(`SELECT 1 FROM drafts WHERE id = ? AND ${isDraft}`, id) !== undefined;
+  }
+
   #countChange(id: number, now: number): boolean {
     return this.#isOne(
       `UPDATE drafts SET version = version + 1, changed_at = ?1,
@@ -407,15 +416,21 @@ export class DraftStore {
     );
   }
 
-  #insertFile(id: number, { name, type, contentId, content }: OutgoingFile): number {
+  #insertFile(
+    id: number,
+    { name, type, contentId, content }: OutgoingFile,
+    key: string | null = null,
+  ): number {
     return Number(
       this.#run(
-        'INSERT INTO draft_files (draft_id, name, type, content_id, content) VALUES (?, ?, ?, ?, ?)',
+        `INSERT INTO draft_files (draft_id, name, type, content_id, content, key)
+        VALUES (?, ?, ?, ?, ?, ?)`,
         id,
         name,
         type,
         contentId,
         content,
+        key,
       ).lastInsertRowid,
     );
   }

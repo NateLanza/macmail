@@ -208,6 +208,115 @@ test('an older database is copied whole before it changes', async () => {
   expect(readdirSync(directory).filter((name) => name.startsWith('outbox '))).toHaveLength(1);
 });
 
+test('files and attempts from before the last steps stay as they were', async () => {
+  const before = openOutbox(path, startTime, outboxSteps.slice(0, -2));
+  before.exec(`
+    INSERT INTO drafts (id, account, mark, state, content, version, made_at, changed_at)
+      VALUES (7, 'any', 'm', 'closed', '${JSON.stringify(outgoingMail('any'))}', 1, 1, 1);
+    INSERT INTO draft_files (id, draft_id, name, type, content) VALUES (3, 7, 'a.txt', '', x'41');`);
+  before.close();
+  const drafts = new DraftStore(openOutbox(path, startTime));
+  const file = { name: 'b.txt', type: '', content: new Uint8Array(1), contentId: null };
+  const id = drafts.addFile(7, file, 'key', startTime);
+  expect(drafts.addFile(7, file, 'key', startTime)).toBe(id);
+  expect(drafts.read(7)?.files.map(({ name }) => name)).toEqual(['a.txt', 'b.txt']);
+});
+
+/** Tries to send it, and says what came of that. */
+function attempt(
+  store: OutboxStore,
+  id: number,
+  now: number,
+  result: 'later' | 'refused' | 'no-sign-in' | 'unclear' | 'accepted',
+  answers: Record<string, 'taken' | 'refused' | 'later'> = { 'kim@example.com': 'taken' },
+): void {
+  const begun = store.begin(id, now);
+  if (!begun) throw new Error('It did not begin');
+  const recipients = Object.entries(answers).map(([address, answer]) => ({
+    ...{ address, answer, words: answer === 'taken' ? null : '550 No' },
+  }));
+  const reached = result === 'unclear' ? 'handed-over' : 'answered';
+  store.finish(begun, { reached, result, recipients, words: '450 Words' }, now);
+}
+
+const minute = 60_000;
+
+test.each(['sendNow', 'sendAgain', 'signInAgain'] as const)(
+  'a message that was late is told as late once more after %s',
+  async (what) => {
+    const store = new OutboxStore(openOutbox(path, startTime));
+    const id = await add(store);
+    attempt(store, id, startTime, 'later');
+    let now = startTime + 15 * minute;
+    expect(store.takeLate('any', now)).toEqual([id]);
+    attempt(
+      store,
+      id,
+      now,
+      ({ sendNow: 'refused', sendAgain: 'unclear', signInAgain: 'no-sign-in' } as const)[what],
+    );
+    now += 60 * minute;
+    if (what === 'signInAgain') expect(store.signInAgain('any', now)).toEqual([id]);
+    else expect(store[what](id, now)).toBe(true);
+    attempt(store, id, now, 'later');
+    expect(store.takeLate('any', now + 15 * minute - 1)).toEqual([]);
+    expect(store.nextTime('any', now + minute)).toBe(now + 15 * minute);
+    expect(store.takeLate('any', now + 15 * minute)).toEqual([id]);
+    expect(store.takeLate('any', now + 60 * minute)).toEqual([]);
+    store.close();
+  },
+);
+
+test('a message says as long as it is so that an earlier try may have arrived', async () => {
+  const store = new OutboxStore(openOutbox(path, startTime));
+  const mayHave = (id: number) => store.read(id)?.mayHaveArrived;
+  const sam = { name: 'Sam', address: 'sam@example.com' };
+  const [kims, sams] = ['kim@example.com', sam.address];
+
+  const id = await add(store, { cc: [sam] });
+  attempt(store, id, startTime, 'later');
+  expect(store.read(id)).not.toHaveProperty('mayHaveArrived');
+  let now = startTime + minute;
+  attempt(store, id, now, 'unclear', { [kims]: 'taken', [sams]: 'taken' });
+  expect(mayHave(id)).toBe(true);
+  store.sendAgain(id, now);
+  expect(store.list(['retrying'])).toMatchObject([{ mayHaveArrived: true }]);
+  attempt(store, id, now, 'later', {});
+  expect(mayHave(id)).toBe(true);
+  // Kim has it now for certain, and of Sam nobody knows it.
+  now += minute;
+  attempt(store, id, now, 'accepted', { [kims]: 'taken', [sams]: 'refused' });
+  expect(store.read(id)).toMatchObject({ state: 'needs-attention', mayHaveArrived: true });
+  store.sendNow(id, now);
+  attempt(store, id, now, 'accepted', { [sams]: 'taken' });
+  expect(store.read(id)).toMatchObject({ state: 'accepted' });
+  expect(mayHave(id)).toBeUndefined();
+
+  // The server had refused Sam before it got the message, so Sam cannot have it.
+  const other = await add(store, { cc: [sam] });
+  attempt(store, other, now, 'unclear', { [kims]: 'taken', [sams]: 'refused' });
+  store.markAsSent(other, now);
+  expect(store.read(other)).toMatchObject({ state: 'needs-attention' });
+  expect(mayHave(other)).toBeUndefined();
+  store.close();
+});
+
+test('a look in Sent that shows that it did not arrive settles that', async () => {
+  const store = new OutboxStore(openOutbox(path, startTime));
+  const teaching = await add(store);
+  attempt(store, teaching, startTime, 'accepted');
+  const look = { startedAt: startTime, copies: ['<1@example.com>'], isComplete: true };
+  store.settle(teaching, look, startTime);
+  const id = await add(store);
+  attempt(store, id, startTime, 'unclear');
+  expect(store.read(id)?.mayHaveArrived).toBe(true);
+  const later = startTime + 5 * minute;
+  store.settle(id, { startedAt: later, copies: [], isComplete: true }, later);
+  expect(store.read(id)).toMatchObject({ state: 'retrying' });
+  expect(store.read(id)?.mayHaveArrived).toBeUndefined();
+  store.close();
+});
+
 test('what was being sent at a crash is tried again, or in question', async () => {
   const store = new OutboxStore(openOutbox(path, startTime));
   const attempts = [];
@@ -232,4 +341,92 @@ test('what was being sent at a crash is tried again, or in question', async () =
   // Nobody can hand over the end of a message that is not being sent any more.
   expect(() => next.handOver(early, [])).toThrow();
   next.close();
+});
+
+test('one account is recovered without touching what another is sending', async () => {
+  const store = new OutboxStore(openOutbox(path, startTime));
+  const [own, other] = [await add(store), await add(store, { account: 'other' })];
+  for (const id of [own, other]) store.begin(id, startTime);
+  expect(store.recover(startTime, 'any')).toEqual([own]);
+  expect(store.read(own)?.state).toBe('retrying');
+  expect(store.read(other)?.state).toBe('sending');
+  expect(store.recover(startTime, 'any')).toEqual([]);
+  store.close();
+});
+
+test.each([true, false])(
+  'a result that could not be written is looked after when the account starts again (room: %s)',
+  async (hasRoom) => {
+    const bench = new Bench();
+    const fake = await bench.fake(startZohoFake({ now: () => bench.clock.now(), mail: [] }));
+    bench.start('zoho', fake);
+    const { outbox } = bench.engine;
+    const other = new DatabaseSync(join(bench.directory, 'outbox.db'));
+    const state = (id: number) => outbox.history(id)?.message.state;
+    const first = await outbox.send(outgoingMail('zoho', { subject: 'First' }));
+    await until(() => state(first) === 'confirmed');
+    // One of which the server says yes and nobody can write that down, and one that it never gets.
+    for (const fault of [undefined, { at: 'data', does: 'drop' }] as const) {
+      other.exec(`CREATE TRIGGER no_room BEFORE UPDATE OF ended_at ON attempts
+        BEGIN SELECT RAISE(ROLLBACK, 'full'); END`);
+      if (fault) fake.smtp.failNext(fault);
+      const before = fake.smtp.taken.length;
+      let isDropped = false;
+      fake.smtp.onPoint = (point) => {
+        if (point === 'data') isDropped = true;
+      };
+      const id = await outbox.send(outgoingMail('zoho', { subject: 'Second' }));
+      await until(() => (fault ? isDropped : fake.smtp.taken.length > before));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(state(id)).toBe('sending');
+      await bench.engine.stopAccount('zoho');
+      expect(state(id)).toBe('sending');
+      if (hasRoom) other.exec('DROP TRIGGER no_room');
+      const told: (string | undefined)[] = [];
+      outbox.on('changed', ({ message }) => told.push(message?.state));
+      bench.start('zoho', fake);
+      if (!hasRoom) {
+        // Nothing else goes until this is written down, and then it is as if there had been room.
+        const next = await outbox.send(outgoingMail('zoho', { subject: 'Next' }));
+        expect([state(id), state(next)]).toEqual(['sending', 'waiting']);
+        other.exec('DROP TRIGGER no_room');
+        bench.clock.advance(10_000);
+      }
+      if (fault) {
+        expect(state(id)).toBe('retrying');
+        bench.clock.advance(10_000);
+      } else expect(told[hasRoom ? 0 : 1]).toBe('unclear');
+      await until(() => state(id) === 'confirmed', 20_000);
+      await until(() => outbox.list().length === 0, 20_000);
+      outbox.removeAllListeners();
+    }
+    const subjects = fake.smtp.taken.map(
+      ({ source }) => /Subject: (.*)\r/.exec(String(source))?.[1],
+    );
+    expect(subjects.filter((subject) => subject === 'Second')).toHaveLength(2);
+    other.close();
+    await bench.close();
+  },
+);
+
+test('an account cannot start while its last message is still on its way', async () => {
+  const bench = new Bench();
+  const fake = await bench.fake(startZohoFake({ now: () => bench.clock.now(), mail: [] }));
+  bench.start('zoho', fake);
+  const { outbox } = bench.engine;
+  fake.smtp.failNext({ at: 'end', does: 'silence' });
+  const id = await outbox.send(outgoingMail('zoho'));
+  await until(() => outbox.history(id)?.attempts[0]?.reached === 'handed-over');
+  const { host, port, user, password, smtp } = fake;
+  const account = { id: 'zoho', kind: 'zoho', host, port, user, password } as const;
+  const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
+  const start = () =>
+    outbox.startAccount({ ...account, encryption: 'none', outgoing }, async () => {});
+  expect(start).toThrow('sending already');
+  const stopped = [bench.engine.stopAccount('zoho'), outbox.stopAccount('zoho')];
+  expect(start).toThrow('sending already');
+  expect(outbox.history(id)?.message.state).toBe('sending');
+  await Promise.all(stopped);
+  expect(outbox.history(id)?.message.state).toBe('unclear');
+  await bench.close();
 });

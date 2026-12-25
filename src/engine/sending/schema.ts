@@ -178,6 +178,11 @@ export const outboxSteps = [
     address TEXT PRIMARY KEY,
     forgotten_at INTEGER NOT NULL
   ) STRICT;`,
+  // What the window for writing calls a file. When the engine has stopped before its answer, the
+  // window adds the file once more, and it must not be there twice.
+  'ALTER TABLE draft_files ADD COLUMN key TEXT',
+  // 1 when a look in Sent has shown that this attempt, whose answer is missing, did not arrive.
+  'ALTER TABLE attempts ADD COLUMN is_ruled_out INTEGER NOT NULL DEFAULT 0',
 ];
 
 /**

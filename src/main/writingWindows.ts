@@ -33,6 +33,11 @@ interface Writer {
   /** Whether the page has its draft, so that there can be something to save. */
   isReady: boolean;
   /**
+   * What the window was called when its page broke down while it was saving, until the page that
+   * comes after it has the draft. What was written last may be lost.
+   */
+  lostTitle: string | undefined;
+  /**
    * While the draft is being sent, thrown away or closed by this window, so it is no surprise that
    * it goes. The window goes at the end when that has worked. Never rejects.
    */
@@ -130,7 +135,7 @@ export class WritingWindows {
       }),
       limitMs,
     );
-    return this.#unsaved().map(({ window }) => window.getTitle());
+    return this.#unsaved().map(({ window, lostTitle }) => lostTitle ?? window.getTitle());
   }
 
   /** Closes the windows that are held. A draft that is not saved has its window again next time. */
@@ -216,6 +221,7 @@ export class WritingWindows {
         ]);
         while (this.#held) await this.#held.promise;
         writer.isReady = true;
+        writer.lostTitle = undefined;
         const { answer, isNew, link } = writer;
         const { pasting, signatures, checksSpelling } = this.#settings();
         return { draft, answer, accounts, pasting, isNew, link, signatures, checksSpelling };
@@ -225,8 +231,8 @@ export class WritingWindows {
         await this.#engine.request('saveDraft', { id: writer.draft, fields });
         Object.assign(writer, isSaved);
       },
-      addDraftFile: (window, file) =>
-        this.#engine.request('addDraftFile', { id: writerOf(window).draft, file }),
+      addDraftFile: (window, file, key) =>
+        this.#engine.request('addDraftFile', { id: writerOf(window).draft, file, key }),
       removeDraftFile: async (window, fileId) => {
         await this.#engine.request('removeDraftFile', { id: writerOf(window).draft, fileId });
       },
@@ -302,6 +308,7 @@ export class WritingWindows {
       ...isSaved,
       ...beginning,
       isReady: false,
+      lostTitle: undefined,
       ending: undefined,
       isClosing: false,
       isLeavingDraft: false,
@@ -326,14 +333,20 @@ export class WritingWindows {
     });
   }
 
-  /** The draft is on the disk, so a page that broke down can begin anew with it. */
+  /**
+   * The draft is on the disk, so a page that broke down can begin anew with it. What it was asked
+   * to save may not be in there, so the window stays, and the user sees what is left. That is no
+   * endless circle, because a page is asked nothing before it has the draft.
+   */
   #breakDown(writer: Writer): void {
     if (writer.window.isDestroyed()) return;
-    this.#answerAll(writer, true);
+    const wasSaving = writer.asked.length > 0;
     writer.isReady = false;
+    if (wasSaving) writer.lostTitle = writer.window.getTitle();
+    this.#answerAll(writer, false);
     const isAgain = performance.now() - writer.brokeDownAt < breaksAgain;
     writer.brokeDownAt = performance.now();
-    if (isAgain) writer.window.destroy();
+    if (isAgain && !wasSaving) writer.window.destroy();
     else writer.window.webContents.reload();
   }
 
@@ -342,8 +355,9 @@ export class WritingWindows {
   }
 
   async #save(writer: Writer, isClosing: boolean): Promise<boolean> {
-    // Before the page has its draft, nobody can have written anything.
-    if (!writer.isReady || writer.window.isDestroyed()) return true;
+    if (writer.window.isDestroyed()) return true;
+    // Before the page has its draft, nobody can have written anything in it.
+    if (!writer.isReady) return writer.lostTitle === undefined;
     const isSaved = await new Promise<boolean>((resolve) => {
       writer.asked.push(resolve);
       this.#tell(writer.window, { type: 'save', isClosing });
@@ -353,12 +367,16 @@ export class WritingWindows {
     return isSaved;
   }
 
-  /** The window stays when its text could not be saved, and its page says so. */
+  /**
+   * The window stays when its text could not be saved, and its page says so. A page that broke down
+   * meanwhile shows what was saved before.
+   */
   async #close(writer: Writer): Promise<void> {
     if (writer.ending) return;
     writer.isClosing = true;
     if (!(await this.#save(writer, true))) {
       writer.isClosing = false;
+      writer.isWantedAgain = false;
       if (!writer.window.isDestroyed()) bringForward(writer.window);
       return;
     }

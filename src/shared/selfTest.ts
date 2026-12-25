@@ -26,10 +26,6 @@ export const statusLabels: Record<CheckStatus, string> = {
   'not-run': 'Not run',
 };
 
-export function isCheckId(value: unknown): value is CheckId {
-  return checkIds.some((id) => id === value);
-}
-
 /** The text that "Copy results" puts on the clipboard. */
 export function formatReport(version: string, results: readonly CheckResult[]): string {
   const lines = results.map(

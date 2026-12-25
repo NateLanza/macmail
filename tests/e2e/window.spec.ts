@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
-import { rawMail } from '../../src/engine/testing.ts';
+import { outgoingMail, rawMail } from '../../src/engine/testing.ts';
 import {
   accountGroup,
   asOtherProgram,
@@ -11,11 +11,13 @@ import {
   command,
   type DemoAccount,
   deliver,
+  engine,
   folder,
   onServer as folderOnServer,
   launchApp,
   list,
   openFolder,
+  openSelfTest,
   press,
   row,
   rows,
@@ -691,6 +693,42 @@ test('the network returns, the Mac wakes up or the user asks, and the accounts c
     await expect(offline).toHaveCount(0, { timeout: 1_500 });
     await upToDate(window);
   }
+});
+
+test('the network returns while the main window is closed, and all connect and send at once', async () => {
+  await upToDate(window);
+  const states = async () => {
+    const accounts = await engine(app, 'accounts', null);
+    return accounts.map(({ status }) => status.state);
+  };
+  const outbox = async () =>
+    (await engine(app, 'outbox', null)).map(({ state, nextAt }) => ({ state, nextAt }));
+  /** What the system says about the addresses of this computer, from now on. */
+  const has = (...addresses: string[]) =>
+    app.evaluate((_, addresses) => {
+      const os = process.getBuiltinModule('node:os');
+      const en0 = addresses.map((address) => ({ address, internal: false }));
+      Object.assign(os, { networkInterfaces: () => ({ en0 }) });
+    }, addresses);
+  // The app goes on without a main window. Away from a Mac it needs another one for that.
+  await openSelfTest(app);
+  await has('fe80::1');
+  await setServer(app, 'demo-gmail', false);
+  await window.close();
+  await expect.poll(states, { timeout: 15_000 }).toContain('offline');
+  await engine(app, 'testSend', { message: outgoingMail('demo-gmail'), undoFor: 0 });
+  // After its second try a message waits for half a minute, and an account about as long.
+  await expect
+    .poll(async () => (await outbox()).map(({ nextAt }) => (nextAt ?? 0) - Date.now() > 20_000), {
+      timeout: 20_000,
+    })
+    .toEqual([true]);
+  await setServer(app, 'demo-gmail', true);
+  await has('fe80::1', '192.0.2.7');
+  await expect.poll(states, { timeout: 4_000 }).toEqual(['up-to-date', 'up-to-date']);
+  await expect
+    .poll(async () => (await outbox()).map(({ state }) => state), { timeout: 4_000 })
+    .toEqual(['confirmed']);
 });
 
 test('the panes keep the widths they were given, and the sidebar can be hidden', async () => {

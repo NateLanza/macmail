@@ -62,6 +62,10 @@ export interface ListedFile {
 interface KeptFile {
   /** What the draft has it under. Undefined until it is saved. */
   id: number | undefined;
+  /** Names it to the engine, so that asking again does not put it into the draft twice. */
+  uuid: string;
+  /** It was handed over, and nobody has said that this failed. So the draft can have it. */
+  isHandedOver?: boolean;
   file: OutgoingFile;
   /** Came with a signature. It is saved together with a change of the user, and not before. */
   isOfSignature?: true;
@@ -153,8 +157,8 @@ export function createWritingWindow(macmail: WritingBridge) {
   /** The signature, the quote or the link that it began with is not in the draft yet. */
   let isOnlyHere = false;
   const files = new Map<number, KeptFile>();
-  /** The ids of files that are taken out here and still are in the draft. */
-  const removed = new Set<number>();
+  /** Files that are taken out here and still are in the draft, or can be. */
+  const removed = new Set<KeptFile>();
   let nextKey = 1;
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** Something else has thrown the draft away. */
@@ -188,7 +192,7 @@ export function createWritingWindow(macmail: WritingBridge) {
     }
     begun = draft.fields;
     const { account, to, cc, bcc, subject } = draft.fields;
-    for (const { id, ...file } of draft.files) files.set(nextKey++, { id, file });
+    for (const { id, ...file } of draft.files) keep({ id, file });
     const { signatures, checksSpelling } = given;
     isOnlyHere = given.isNew || given.answer !== null;
     editor.load(given, isOnlyHere ? usualSignature(draft.fields.from.address, signatures) : '');
@@ -272,26 +276,68 @@ export function createWritingWindow(macmail: WritingBridge) {
     await saveOnce();
     // The draft was gone, and is made anew.
     if (isGone) await saveOnce();
+    if (isGone && get().unsaved === '') {
+      // The new one is gone too. What was written after it was made is only here.
+      set({ unsaved: 'Its draft was deleted meanwhile.' });
+      timer ??= setTimeout(() => void save(), tryAgainAfter);
+    }
     return get().unsaved === '';
   }
 
   async function saveChanges(): Promise<void> {
     const isWaiting = [...files.values()].some((one) => one.id === undefined && !one.isOfSignature);
-    // A file is worth keeping, and then so is what the message began with.
-    if (isWaiting && isOnlyHere) saved = '';
     // A window in which nothing was done leaves its draft as it is, so that it can be thrown away.
     if (!isWaiting && removed.size === 0 && JSON.stringify(readFields()) === saved) return;
-    for (const id of removed) {
-      await macmail.removeDraftFile(id);
-      removed.delete(id);
+    do {
+      await saveFiles();
+      const fields = readFields();
+      const now = JSON.stringify(fields);
+      // Something was done to it, and then what the message began with is worth keeping too.
+      if (now === saved && !isOnlyHere) return;
+      await macmail.saveDraft(fields);
+      saved = now;
+      isOnlyHere = false;
+      // A file can have come or gone in the meantime.
+    } while (nextFile());
+  }
+
+  /** One that the draft has and should not have, or the other way round. */
+  function nextFile(): KeptFile | undefined {
+    const isInDraft = ({ id }: KeptFile) => id !== undefined;
+    const all = [...removed, ...files.values()];
+    return [...removed].find(isInDraft) ?? all.find((one) => !isInDraft(one));
+  }
+
+  /**
+   * Ends when the draft has the files that the window shows, and no others. Files can come and go
+   * while this waits, so it looks again after every answer.
+   */
+  async function saveFiles(): Promise<void> {
+    for (let next = nextFile(); next; next = nextFile()) {
+      if (next.id === undefined) await addToDraft(next);
+      else {
+        await macmail.removeDraftFile(next.id);
+        removed.delete(next);
+      }
     }
-    for (const kept of files.values()) kept.id ??= await macmail.addDraftFile(kept.file);
-    const fields = readFields();
-    const now = JSON.stringify(fields);
-    if (now === saved) return;
-    await macmail.saveDraft(fields);
-    saved = now;
-    isOnlyHere = false;
+  }
+
+  /**
+   * One that is taken out while this waits has to go again. When the engine stopped before its
+   * answer, nobody knows whether it is there: asked once more, the engine says under which id.
+   */
+  async function addToDraft(kept: KeptFile): Promise<void> {
+    const canBeThere = kept.isHandedOver;
+    kept.isHandedOver = true;
+    try {
+      kept.id = await macmail.addDraftFile(kept.file, kept.uuid);
+    } catch (failure) {
+      if (!canBeThere && (failure as CallFailure).code !== 'engine-stopped') {
+        kept.isHandedOver = false;
+        removed.delete(kept);
+      }
+      throw failure;
+    }
   }
 
   async function saveAnew(): Promise<void> {
@@ -301,10 +347,18 @@ export function createWritingWindow(macmail: WritingBridge) {
       fields,
       kept.map(({ file }) => file),
     );
-    for (const [index, one] of kept.entries()) one.id = ids[index];
+    // What was in the old draft is of no concern any more.
     removed.clear();
+    const shown = new Set(files.values());
+    for (const [index, one] of kept.entries()) {
+      one.id = ids[index];
+      if (!shown.has(one)) removed.add(one);
+    }
     saved = JSON.stringify(fields);
+    isOnlyHere = false;
     isGone = false;
+    // What has changed in the meantime belongs in it too.
+    await saveChanges();
   }
 
   function draftIsGone(): void {
@@ -425,21 +479,25 @@ export function createWritingWindow(macmail: WritingBridge) {
     });
   }
 
+  function keep(kept: Omit<KeptFile, 'uuid'>): void {
+    files.set(nextKey++, { ...kept, uuid: crypto.randomUUID() });
+  }
+
   /** It is saved at once, so the original can be deleted. */
   function addFile(file: OutgoingFile): void {
-    files.set(nextKey++, { id: undefined, file });
+    keep({ id: undefined, file });
     listFiles();
     void save();
   }
 
   function addSignatureFile(file: OutgoingFile): void {
-    files.set(nextKey++, { id: undefined, file, isOfSignature: true });
+    keep({ id: undefined, file, isOfSignature: true });
     listFiles();
   }
 
   function removeFile(key: number): void {
-    const id = files.get(key)?.id;
-    if (id !== undefined) removed.add(id);
+    const kept = files.get(key);
+    if (kept && (kept.id !== undefined || kept.isHandedOver)) removed.add(kept);
     files.delete(key);
     listFiles();
     changed();

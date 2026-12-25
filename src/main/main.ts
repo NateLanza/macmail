@@ -38,6 +38,7 @@ import {
   withoutDeleting,
 } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
+import { watchNetwork } from './networkWatch.ts';
 import { NewMailNotices } from './newMailNotices.ts';
 import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
 import { printMessage, printOnPaper } from './printing.ts';
@@ -457,11 +458,13 @@ async function openApp(settings: SettingsFile): Promise<void> {
   showDemoItems(Menu.getApplicationMenu(), settings.settings.showsDemo);
   engine.start();
   unreadCount.refresh();
+  const networkReturned = () => {
+    // When it fails, the engine is about to start anew and connects by itself.
+    engine.request('networkReturned', null).catch(() => {});
+  };
+  watchNetwork(networkReturned);
   for (const event of ['resume', 'unlock-screen'] as const) {
-    powerMonitor.on(event as 'resume', () => {
-      // When it fails, the engine is about to start anew and connects by itself.
-      engine.request('networkReturned', null).catch(() => {});
-    });
+    powerMonitor.on(event as 'resume', networkReturned);
   }
   const quitSoon = (event: Electron.Event) => {
     // The Mac waits for a moment, and then the app has to be gone.
