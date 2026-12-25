@@ -23,6 +23,7 @@ import type {
   SettingsView,
   SignInProblem,
 } from './settings.ts';
+import type { Signatures } from './signatures.ts';
 import type { WritingCalls, WritingEvents } from './writing.ts';
 
 /**
@@ -67,8 +68,11 @@ export interface MailCalls {
   /** Shows it with Quick Look, on a Mac. */
   previewAttachment(id: number, index: number): Promise<void>;
 
-  /** Opens a window for a new message from this account. */
-  newMessage(account: string): Promise<void>;
+  /**
+   * Opens a window for a new message from this account. Without one, it is from the account that
+   * the settings name for this.
+   */
+  newMessage(account: string | null): Promise<void>;
   /** The same for one that answers a message, passes it on or sends it again. */
   answerMessage(kind: AnswerKind, id: number): Promise<void>;
   /** The same for a message in the folder for drafts. */
@@ -107,6 +111,8 @@ export interface OutboxCalls {
   sendingHistory(id: number): Promise<OutboxHistory | null>;
   /** Rejects with `too-late` when the message has got further by now. */
   actOnSending(id: number, action: OutboxAction): Promise<void>;
+  /** Another time for a message that waits. False when it does not wait any more. */
+  sendLater(id: number, at: number): Promise<boolean>;
   /** While the app is about to quit: does not wait any longer for what is being sent. */
   skipFinishing(): Promise<void>;
 }
@@ -132,6 +138,13 @@ export interface SettingsCalls {
   changeSettings(change: SettingsChange): Promise<void>;
   /** Back to what a paste usually keeps. */
   resetPasting(): Promise<void>;
+  signatures(): Promise<Signatures>;
+  /** Saves all of them, with the addresses that they are chosen for. */
+  changeSignatures(signatures: Signatures): Promise<void>;
+  /** Whether the system gives links to a mail address to this app. */
+  opensMailLinks(): Promise<boolean>;
+  /** Asks the system for that. Resolves with whether it is so now. */
+  takeMailLinks(): Promise<boolean>;
   /** Signs in to both servers first. Saved only when the answer is empty. */
   addAccount(account: NewAccount, password: string): Promise<SignInProblem[]>;
   /** The same. The password that is there stays when it is null. */
@@ -208,6 +221,7 @@ export const outboxCallNames = [
   'outbox',
   'sendingHistory',
   'actOnSending',
+  'sendLater',
   'skipFinishing',
 ] as const satisfies readonly (keyof OutboxCalls)[];
 
@@ -221,6 +235,10 @@ export const settingsCallNames = [
   'settings',
   'changeSettings',
   'resetPasting',
+  'signatures',
+  'changeSignatures',
+  'opensMailLinks',
+  'takeMailLinks',
   'addAccount',
   'changeAccount',
   'removeAccount',
@@ -238,7 +256,10 @@ export const writingCallNames = [
   'removeDraftFile',
   'replaceDraft',
   'sendDraft',
+  'sendDraftLater',
   'deleteDraft',
+  'suggestPeople',
+  'forgetPerson',
   'paste',
   'finishSaving',
   'writingAccent',

@@ -3,6 +3,7 @@ import type { Bridge } from '../shared/bridge.ts';
 import type { CallFailure } from '../shared/callError.ts';
 import {
   type DemoServerMode,
+  isForLater,
   isUnsent,
   needsUser,
   type OutboxAction,
@@ -11,6 +12,7 @@ import {
 } from '../shared/outbox.ts';
 import { type MailWindow, oneAtATime } from './mailWindow.ts';
 import { canUndo, choicesFor, doneTexts, tooLateText } from './outboxWords.ts';
+import { laterWords } from './sendLater.ts';
 
 export interface OutboxState {
   /** As the engine gives them, oldest first. */
@@ -26,7 +28,7 @@ export interface OutboxState {
 export type OutboxWindow = ReturnType<typeof createOutboxWindow>;
 
 /** How long the window says that a message was sent, or was not, in milliseconds. */
-const saidFor = { sent: 5_000, failed: 8_000 } as const;
+const saidFor = { later: 8_000, sent: 5_000, failed: 8_000 } as const;
 
 /** What the sidebar counts: what is not sent, and what the user has to know. */
 export const counted = (messages: readonly OutboxMessage[]) =>
@@ -44,7 +46,7 @@ export function parts(messages: readonly OutboxMessage[]) {
 }
 
 export interface SendingNotice {
-  kind: 'undo' | 'sending' | 'sent' | 'failed';
+  kind: 'undo' | 'later' | 'sending' | 'sent' | 'failed';
   message: OutboxMessage;
 }
 
@@ -54,12 +56,15 @@ export function noticesOf(
   now: number,
 ): SendingNotice[] {
   return messages.flatMap((message): SendingNotice[] => {
-    const { id, state, reason, acceptedAt } = message;
+    const { id, state, reason, savedAt, acceptedAt } = message;
     if (canUndo(message, now)) return [{ kind: 'undo', message }];
     // A later attempt has the reason of the one before. The Outbox shows those.
     if (state === 'sending' && reason === null) return [{ kind: 'sending', message }];
     const isNew = (time: number | null | undefined, most: number) =>
       time != null && Math.abs(now - time) < most;
+    if (isForLater(message)) {
+      return isNew(savedAt, saidFor.later) ? [{ kind: 'later', message }] : [];
+    }
     if (!isUnsent(message) && isNew(acceptedAt, saidFor.sent)) return [{ kind: 'sent', message }];
     const hasFailed = isUnsent(message) && isNew(failedAt.get(id), saidFor.failed);
     return hasFailed ? [{ kind: 'failed', message }] : [];
@@ -162,6 +167,25 @@ export function createOutboxWindow(macmail: Bridge, mail: MailWindow) {
     mail.use.setState({ dialog: { kind: 'delete-unsent', message, answer } });
   }
 
+  /** Asks for another time. */
+  function chooseTime(message: OutboxMessage): void {
+    if (!mail.use.getState().dialog) mail.use.setState({ dialog: { kind: 'send-later', message } });
+  }
+
+  async function sendLater(id: number, at: number): Promise<void> {
+    try {
+      const isDone = await macmail.sendLater(id, at);
+      await refresh();
+      mail.say(
+        isDone
+          ? `The message goes ${laterWords(at, Date.now())}.`
+          : tooLateText('send-later', messageOf(id)),
+      );
+    } catch (failure) {
+      mail.tell(failure as CallFailure);
+    }
+  }
+
   function undoLast(): void {
     const last = get().messages.findLast((message) => canUndo(message, Date.now()));
     if (last) void act(last.id, 'edit');
@@ -204,6 +228,8 @@ export function createOutboxWindow(macmail: Bridge, mail: MailWindow) {
     selectNext,
     act,
     remove,
+    chooseTime,
+    sendLater,
     /** For the key and the command that delete. */
     removeSelected: () => {
       const message = messageOf(get().selected);

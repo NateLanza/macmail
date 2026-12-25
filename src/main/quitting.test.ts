@@ -204,3 +204,32 @@ test('the question about drafts names one in a sentence, and more in lines', () 
   });
   expect(describeUnsaved(Array(7).fill('x')).detail).toContain('\nand 2 more\n');
 });
+
+const forLater = (subject: string) => ({
+  ...message(subject),
+  state: 'waiting' as const,
+  plannedAt: 1,
+});
+
+test('messages for later hold nobody up, and have one line when others do', async () => {
+  steps.finishSending.mockResolvedValue([forLater('Tomorrow')]);
+  const alone = begin();
+  await pass(0);
+  expect(alone).toEqual({ mayQuit: true });
+  expect(steps.ask).not.toHaveBeenCalled();
+
+  const both = [forLater('Tomorrow'), message('Plans'), forLater('Next week')];
+  steps.finishSending.mockResolvedValue(both);
+  begin();
+  await pass(0);
+  expect(steps.ask).toHaveBeenCalledWith(both);
+  expect(describeWaiting(both, 'MacMail is opened again')).toEqual({
+    message: '1 message is not sent yet',
+    detail:
+      'Kim Example: Plans\n\nIt is sent when MacMail is opened again.\n\nFor later: “Tomorrow”, “Next week”',
+  });
+  expect(describeWaiting([forLater('Tomorrow')], 'you show your own accounts again')).toEqual({
+    message: '1 message is for later',
+    detail: 'For later: “Tomorrow”\n\nNothing is sent before you show your own accounts again.',
+  });
+});

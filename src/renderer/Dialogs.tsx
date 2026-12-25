@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useId, useState } from 'react';
 import { folderChoices } from './folders.ts';
 import { Icon } from './icons.tsx';
+import { LaterDialog } from './LaterDialog.tsx';
 import { focusList } from './MessageList.tsx';
 import type { Dialog, MailWindow } from './mailWindow.ts';
 import { HistoryDialog } from './OutboxPane.tsx';
@@ -66,6 +67,22 @@ export function Dialogs({ mail, outbox }: { mail: MailWindow; outbox: OutboxWind
   }
   if (dialog?.kind === 'sending-history') {
     return <HistoryDialog id={dialog.id} outbox={outbox} onClose={mail.closeDialog} />;
+  }
+  if (dialog?.kind === 'send-later') {
+    const { id, nextAt } = dialog.message;
+    return (
+      <LaterDialog
+        title="Choose Another Time"
+        time={nextAt ?? Date.now()}
+        yes="Change Time"
+        onChoose={(at) => {
+          mail.closeDialog();
+          void outbox.sendLater(id, at);
+        }}
+        onCancel={mail.closeDialog}
+        afterClosing={focusList}
+      />
+    );
   }
   if (dialog?.kind === 'move') return <MoveDialog mail={mail} dialog={dialog} />;
   return null;

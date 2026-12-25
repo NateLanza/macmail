@@ -1,4 +1,4 @@
-import type { OutboxMessage } from '../shared/outbox.ts';
+import { isForLater, type OutboxMessage } from '../shared/outbox.ts';
 import { namesOf, short, subjectOf } from '../shared/text.ts';
 
 /** In milliseconds. */
@@ -92,7 +92,9 @@ export class Quitting {
   async #decide(): Promise<boolean> {
     const { ask, holdWindows, askUnsaved, closeWindows } = this.#steps;
     const waiting = await this.finish();
-    if (waiting.length > 0 && !(await this.#agrees(() => ask(waiting)))) return false;
+    // For those that go later the user has chosen to wait, and they say so by themselves.
+    const isHeldUp = waiting.some((message) => !isForLater(message));
+    if (isHeldUp && !(await this.#agrees(() => ask(waiting)))) return false;
     const { saving, closing } = finishLimits;
     const unsaved = await holdWindows(this.#isHurried ? saving : closing);
     if (unsaved.length > 0 && !(await this.#agrees(() => askUnsaved(unsaved)))) return false;
@@ -152,12 +154,29 @@ export class Quitting {
 
 const mostNamed = 5;
 
-/** The words of a dialog about messages that are not sent. `when` says when they are. */
+/**
+ * The words of a dialog about messages that are not sent. `when` says when they are. Those that go
+ * later, as the user has chosen, are not counted and have one line for all of them.
+ */
 export function describeWaiting(
-  waiting: readonly OutboxMessage[],
+  unsent: readonly OutboxMessage[],
   when: string,
 ): { message: string; detail: string } {
+  const waiting = unsent.filter((message) => !isForLater(message));
+  const later = unsent.filter(isForLater);
   const count = waiting.length;
+  const subjects = later
+    .slice(0, mostNamed)
+    .map(({ subject }) => `“${short(subjectOf(subject), 40)}”`);
+  if (later.length > mostNamed) subjects.push(`and ${later.length - mostNamed} more`);
+  const forLater = `For later: ${subjects.join(', ')}`;
+  if (count === 0) {
+    return {
+      message:
+        later.length === 1 ? '1 message is for later' : `${later.length} messages are for later`,
+      detail: `${forLater}\n\nNothing is sent before ${when}.`,
+    };
+  }
   const lines = waiting
     .slice(0, mostNamed)
     .map(({ recipients, subject }) => `${namesOf(recipients)}: ${short(subjectOf(subject), 80)}`);
@@ -165,7 +184,7 @@ export function describeWaiting(
   const [are, they] = count === 1 ? ['message is', 'It is'] : ['messages are', 'They are'];
   return {
     message: `${count} ${are} not sent yet`,
-    detail: `${lines.join('\n')}\n\n${they} sent when ${when}.`,
+    detail: `${lines.join('\n')}\n\n${they} sent when ${when}.${later.length > 0 ? `\n\n${forLater}` : ''}`,
   };
 }
 

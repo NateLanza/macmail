@@ -3,9 +3,14 @@ import { eventChannels, pages } from '../shared/bridge.ts';
 import { CallError } from '../shared/callError.ts';
 import type { AnswerKind, Draft, StartedDraft } from '../shared/drafts.ts';
 import type { MailEvent } from '../shared/mail.ts';
-import type { PastingChoices } from '../shared/pasting.ts';
 import type { Settings } from '../shared/settings.ts';
-import type { Answer, WritingCalls, WritingCommand, WritingEvent } from '../shared/writing.ts';
+import type {
+  Answer,
+  Composing,
+  WritingCalls,
+  WritingCommand,
+  WritingEvent,
+} from '../shared/writing.ts';
 import { accentColor, answerCalls, writingArguments } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
 import { bringForward, makeWindow } from './pageWindow.ts';
@@ -21,6 +26,10 @@ interface Writer {
   draft: number;
   /** Until the text is saved, because the quote is in no draft before. */
   answer: Answer | null;
+  /** Until its text is saved, a new message has its signature only in the window. */
+  isNew: boolean;
+  /** The `mailto:` link that the message was begun with. What it says is in the window only, too. */
+  link: string | null;
   /** Whether the page has its draft, so that there can be something to save. */
   isReady: boolean;
   /**
@@ -41,9 +50,12 @@ interface Writer {
   isUnsaved: boolean;
 }
 
+/** What a window begins with is in its draft from then on. */
+const isSaved = { answer: null, isNew: false, link: null } as const;
+
 interface Options {
   engine: EngineClient;
-  settings(): Pick<Settings, 'undoSending' | 'pasting'>;
+  settings(): Pick<Settings, 'undoSending' | 'pasting'> & Composing;
 }
 
 /**
@@ -66,11 +78,13 @@ export class WritingWindows {
 
   /** Shows a draft. The window that it has comes forward. */
   open(draft: number): Promise<void> {
-    return this.#show(draft, null);
+    return this.#show(draft);
   }
 
-  async openNew(account: string): Promise<void> {
-    await this.open((await this.#engine.request('makeDraft', { account })).id);
+  /** What a `mailto:` link says is shown to the user, and nothing more is done with it. */
+  async openNew(account: string, link: string | null = null): Promise<void> {
+    const { id } = await this.#engine.request('makeDraft', { account });
+    await this.#show(id, { isNew: true, link });
   }
 
   async openAnswer(kind: AnswerKind, message: number): Promise<void> {
@@ -78,7 +92,7 @@ export class WritingWindows {
       kind,
       id: message,
     });
-    await this.#show(draft.id, quote && kind !== 'again' ? { kind, quote } : null);
+    await this.#show(draft.id, quote && kind !== 'again' ? { answer: { kind, quote } } : {});
   }
 
   /** For a message in the folder for drafts. */
@@ -163,8 +177,12 @@ export class WritingWindows {
     this.#tell(window, { type: 'command', command });
   }
 
-  pastingChanged(pasting: PastingChoices): void {
-    for (const window of this.#writers.keys()) this.#tell(window, { type: 'pasting', pasting });
+  settingsChanged(): void {
+    const { pasting, signatures, checksSpelling } = this.#settings();
+    for (const window of this.#writers.keys()) {
+      this.#tell(window, { type: 'pasting', pasting });
+      this.#tell(window, { type: 'composing', signatures, checksSpelling });
+    }
   }
 
   heard(event: MailEvent): void {
@@ -198,17 +216,14 @@ export class WritingWindows {
         ]);
         while (this.#held) await this.#held.promise;
         writer.isReady = true;
-        return {
-          draft,
-          answer: writer.answer,
-          accounts,
-          pasting: this.#settings().pasting,
-        };
+        const { answer, isNew, link } = writer;
+        const { pasting, signatures, checksSpelling } = this.#settings();
+        return { draft, answer, accounts, pasting, isNew, link, signatures, checksSpelling };
       },
       saveDraft: async (window, fields) => {
         const writer = writerOf(window);
         await this.#engine.request('saveDraft', { id: writer.draft, fields });
-        writer.answer = null;
+        Object.assign(writer, isSaved);
       },
       addDraftFile: (window, file) =>
         this.#engine.request('addDraftFile', { id: writerOf(window).draft, file }),
@@ -219,16 +234,35 @@ export class WritingWindows {
         const writer = writerOf(window);
         const draft: Draft = await this.#engine.request('addDraft', { fields, files });
         writer.draft = draft.id;
-        writer.answer = null;
+        Object.assign(writer, isSaved);
         return draft.files.map(({ id }) => id);
       },
       sendDraft: async (window) => {
         const writer = writerOf(window);
-        await this.#end(writer, () => this.#send(writer.draft));
+        const { draft: id } = writer;
+        const delay = this.#settings().undoSending * 1_000;
+        await this.#end(writer, () =>
+          this.#send(id, () => this.#engine.request('sendDraft', { id, delay })),
+        );
+      },
+      sendDraftLater: async (window, at) => {
+        const writer = writerOf(window);
+        const { draft: id } = writer;
+        await this.#end(writer, () =>
+          this.#send(id, () => this.#engine.request('sendDraftLater', { id, at })),
+        );
       },
       deleteDraft: async (window) => {
         const writer = writerOf(window);
         await this.#end(writer, () => this.#discard(writer.draft));
+      },
+      suggestPeople: (window, typed) => {
+        writerOf(window);
+        return this.#engine.request('suggestPeople', { typed });
+      },
+      forgetPerson: async (window, address) => {
+        writerOf(window);
+        await this.#engine.request('forgetPerson', { address });
       },
       paste: async ({ webContents }) => webContents.paste(),
       finishSaving: async (window, isSaved) => writerOf(window).asked.shift()?.(isSaved),
@@ -236,7 +270,10 @@ export class WritingWindows {
     });
   }
 
-  async #show(draft: number, answer: Answer | null): Promise<void> {
+  async #show(
+    draft: number,
+    beginning: Partial<Pick<Writer, 'answer' | 'isNew' | 'link'>> = {},
+  ): Promise<void> {
     this.#waiting.add(draft);
     while (this.#held) await this.#held.promise;
     this.#waiting.delete(draft);
@@ -262,7 +299,8 @@ export class WritingWindows {
     const writer: Writer = {
       window,
       draft,
-      answer,
+      ...isSaved,
+      ...beginning,
       isReady: false,
       ending: undefined,
       isClosing: false,
@@ -366,10 +404,9 @@ export class WritingWindows {
     for (const window of this.#writers.keys()) this.#tell(window, { type: 'accounts', accounts });
   }
 
-  async #send(id: number): Promise<void> {
-    const delay = this.#settings().undoSending * 1_000;
+  async #send(id: number, send: () => Promise<unknown>): Promise<void> {
     try {
-      await this.#engine.request('sendDraft', { id, delay });
+      await send();
     } catch (error) {
       if (!(error instanceof CallError) || error.code !== 'engine-stopped') throw error;
       // The answer is lost. A draft that is not there any more is in the outbox, and to say that

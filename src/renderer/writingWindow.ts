@@ -6,17 +6,26 @@ import { largestFile, mostBytes, sizeWhenSent } from '../shared/messageSize.ts';
 import type { OutgoingFile } from '../shared/outbox.ts';
 import { defaultPasting, type PastingChoices } from '../shared/pasting.ts';
 import { isPictureType } from '../shared/pictures.ts';
+import {
+  editedSignature,
+  noSignatures,
+  type Signatures,
+  signatureFor,
+} from '../shared/signatures.ts';
 import type {
+  Composing,
   WritingBridge,
   WritingCommandName,
   WritingEvent,
   WritingStart,
 } from '../shared/writing.ts';
 import { type Format, plainFormat } from './format.ts';
+import { readMailLink } from './mailLink.ts';
 import { oneAtATime } from './mailWindow.ts';
 import { newContentId } from './pictures.ts';
 import { ownWords, speaksOfFiles } from './quoting.ts';
 import { isUnfinished, readRecipients } from './recipients.ts';
+import { passedText } from './sendLater.ts';
 import { inside, number } from './words.ts';
 
 export const recipientKinds = ['to', 'cc', 'bcc'] as const;
@@ -26,7 +35,13 @@ export const kindNames = { to: 'To', cc: 'Cc', bcc: 'Bcc' } as const;
 
 /** The text of the message, wherever it is edited. */
 export interface MessageText {
-  load(start: WritingStart): void;
+  /** `signature` is the id of the one that the message begins with, or empty. */
+  load(start: WritingStart, signature: string): void;
+  setComposing(composing: Composing): void;
+  /** The id of the one that is there, `editedSignature`, or an empty text when there is none. */
+  signature(): string;
+  /** Puts another one there, or none. One that the user has edited stays as text. */
+  setSignature(id: string): void;
   /** `used` are the Content-IDs of the pictures in it. */
   read(): { html: string; text: string; used: ReadonlySet<string> };
   run(name: WritingCommandName, value?: string): void;
@@ -48,6 +63,8 @@ interface KeptFile {
   /** What the draft has it under. Undefined until it is saved. */
   id: number | undefined;
   file: OutgoingFile;
+  /** Came with a signature. It is saved together with a change of the user, and not before. */
+  isOfSignature?: true;
 }
 
 export interface Question {
@@ -59,6 +76,8 @@ export interface State {
   /** Undefined until the draft is there. */
   accounts: WritingStart['accounts'] | undefined;
   account: string;
+  /** The address that it is from. The account can have more than one. */
+  from: string;
   recipients: Readonly<Record<RecipientKind, readonly Address[]>>;
   /** What stands in each field and is no label yet. */
   typed: Readonly<Record<RecipientKind, string>>;
@@ -66,6 +85,10 @@ export interface State {
   /** Which field takes the keyboard when it is there. */
   first: RecipientKind | undefined;
   subject: string;
+  signatures: Signatures;
+  /** Which one is in the text, as `MessageText` says it. */
+  signature: string;
+  checksSpelling: boolean;
   files: readonly ListedFile[];
   format: Format;
   /** Why the draft is not saved. Empty when it is, or is about to be. */
@@ -77,6 +100,7 @@ export interface State {
   isClosing: boolean;
   question: Question | undefined;
   isLinkAsked: boolean;
+  isLaterAsked: boolean;
 }
 
 export type WritingWindow = ReturnType<typeof createWritingWindow>;
@@ -88,6 +112,8 @@ const tryAgainAfter = 3_000;
 const noAccount =
   'The account of this draft was removed. Until you choose another one in From, the text is only in this window.';
 
+const isSame = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 const noStart = 'The draft could not be opened.';
 /** The reason follows. */
 const staysOpen = 'This window was kept open, because its draft is not saved.';
@@ -97,11 +123,15 @@ export function createWritingWindow(macmail: WritingBridge) {
   const use = create<State>()(() => ({
     accounts: undefined,
     account: '',
+    from: '',
     recipients: { to: [], cc: [], bcc: [] },
     typed: { to: '', cc: '', bcc: '' },
     shown: { cc: false, bcc: false },
     first: undefined,
     subject: '',
+    signatures: noSignatures,
+    signature: '',
+    checksSpelling: true,
     files: [],
     format: plainFormat,
     unsaved: '',
@@ -110,6 +140,7 @@ export function createWritingWindow(macmail: WritingBridge) {
     isClosing: false,
     question: undefined,
     isLinkAsked: false,
+    isLaterAsked: false,
   }));
   const { getState: get, setState: set } = use;
 
@@ -119,6 +150,8 @@ export function createWritingWindow(macmail: WritingBridge) {
   let begun: DraftFields | undefined;
   /** The fields as they were last saved, or as the window began with them. */
   let saved = '';
+  /** The signature, the quote or the link that it began with is not in the draft yet. */
+  let isOnlyHere = false;
   const files = new Map<number, KeptFile>();
   /** The ids of files that are taken out here and still are in the draft. */
   const removed = new Set<number>();
@@ -147,18 +180,31 @@ export function createWritingWindow(macmail: WritingBridge) {
     }
     const { draft, accounts } = given;
     pasting = given.pasting;
+    const link = given.link === null ? undefined : readMailLink(given.link);
+    if (link) {
+      const { to, cc, bcc, subject, body } = link;
+      // As plain text, so nothing in it can become a part of the HTML.
+      draft.fields = { ...draft.fields, to, cc, bcc, subject, html: null, text: body };
+    }
     begun = draft.fields;
     const { account, to, cc, bcc, subject } = draft.fields;
     for (const { id, ...file } of draft.files) files.set(nextKey++, { id, file });
-    editor.load(given);
+    const { signatures, checksSpelling } = given;
+    isOnlyHere = given.isNew || given.answer !== null;
+    editor.load(given, isOnlyHere ? usualSignature(draft.fields.from.address, signatures) : '');
     set({
+      signatures,
+      checksSpelling,
+      signature: editor.signature(),
       accounts,
       account,
+      from: draft.fields.from.address,
       recipients: { to, cc, bcc },
       shown: { cc: cc.length > 0, bcc: bcc.length > 0 },
       subject,
       // Who it goes to is the first thing to write, except where that is known.
       first: to.length > 0 ? undefined : 'to',
+      problem: link?.problem ?? '',
     });
     if (to.length > 0) editor.focus();
     listFiles();
@@ -167,17 +213,16 @@ export function createWritingWindow(macmail: WritingBridge) {
 
   function readFields(): DraftFields {
     if (!begun || !text) throw new Error('There is no draft yet');
-    const { account, recipients, typed, subject, accounts } = get();
-    const own = accounts?.find(({ id }) => id === account);
+    const { account, from, recipients, typed, subject, accounts } = get();
+    const own = accounts?.find((one) => one.id === account && isSame(one.address, from));
     // What is only typed is a recipient too, though not one that a message can go to.
     const all = (kind: RecipientKind) => [...recipients[kind], ...readRecipients(typed[kind])];
     const { html, text: plain } = text.read();
-    // A message can also be written from another address of the account than its usual one.
-    const isUsual = account !== begun.account || own?.address === begun.from.address;
     return {
       ...begun,
       account,
-      from: own && isUsual ? { name: own.name, address: own.address } : begun.from,
+      // Another mail program can have begun it from an address that is not known here.
+      from: own ? { name: own.name, address: own.address } : begun.from,
       to: all('to'),
       cc: all('cc'),
       bcc: all('bcc'),
@@ -190,6 +235,7 @@ export function createWritingWindow(macmail: WritingBridge) {
   /** To be called after every change. */
   function changed(): void {
     if (!begun) return;
+    if (text && get().signatures.list.length > 0) set({ signature: text.signature() });
     timer ??= setTimeout(() => void save(), savePause);
   }
 
@@ -230,6 +276,11 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   async function saveChanges(): Promise<void> {
+    const isWaiting = [...files.values()].some((one) => one.id === undefined && !one.isOfSignature);
+    // A file is worth keeping, and then so is what the message began with.
+    if (isWaiting && isOnlyHere) saved = '';
+    // A window in which nothing was done leaves its draft as it is, so that it can be thrown away.
+    if (!isWaiting && removed.size === 0 && JSON.stringify(readFields()) === saved) return;
     for (const id of removed) {
       await macmail.removeDraftFile(id);
       removed.delete(id);
@@ -240,6 +291,7 @@ export function createWritingWindow(macmail: WritingBridge) {
     if (now === saved) return;
     await macmail.saveDraft(fields);
     saved = now;
+    isOnlyHere = false;
   }
 
   async function saveAnew(): Promise<void> {
@@ -282,6 +334,23 @@ export function createWritingWindow(macmail: WritingBridge) {
     changed();
   }
 
+  /** Somebody who was suggested, in place of what was typed. */
+  function addRecipient(kind: RecipientKind, one: Address): void {
+    set(({ typed, recipients }) => ({
+      typed: { ...typed, [kind]: '' },
+      recipients: { ...recipients, [kind]: [...recipients[kind], one] },
+    }));
+    changed();
+  }
+
+  /** Without those who get the message already. None when the mail cannot be asked now. */
+  async function suggestPeople(typed: string): Promise<Address[]> {
+    const people = await macmail.suggestPeople(typed).catch(() => []);
+    const { recipients } = get();
+    const chosen = recipientKinds.flatMap((kind) => recipients[kind]);
+    return people.filter(({ address }) => !chosen.some((one) => isSame(one.address, address)));
+  }
+
   function removeRecipient(kind: RecipientKind, at: number): void {
     set(({ recipients }) => ({
       recipients: { ...recipients, [kind]: recipients[kind].toSpliced(at, 1) },
@@ -293,6 +362,54 @@ export function createWritingWindow(macmail: WritingBridge) {
     const { shown, recipients, typed } = get();
     const isFilled = recipients[kind].length > 0 || typed[kind].trim() !== '';
     set({ shown: { ...shown, [kind]: !shown[kind] || isFilled }, first: kind });
+  }
+
+  /** Without an address it is the usual one of the account. */
+  function setAccount(account: string, address = usualOf(account)): void {
+    const before = usualSignature(get().from);
+    const after = usualSignature(address ?? '');
+    set({ account, from: address ?? '' });
+    if (text && before !== after && isUntouched(before)) text.setSignature(after);
+    changed();
+  }
+
+  /** What the settings say for this address, and for a new message or an answer. */
+  const usualSignature = (address: string, signatures = get().signatures) =>
+    signatureFor(signatures, address, isAnswer() ? 'answer' : 'new');
+
+  const isAnswer = () => !!begun && (begun.inReplyTo !== null || begun.references.length > 0);
+
+  /** Whether it is one of the settings still. The user can have taken it out as well. */
+  function isUntouched(before: string): boolean {
+    const now = text?.signature() ?? '';
+    return now !== editedSignature && (now !== '' || before === '');
+  }
+
+  function setSignature(id: string): void {
+    text?.setSignature(id);
+    changed();
+  }
+
+  function setComposing({ signatures, checksSpelling }: Composing): void {
+    text?.setComposing({ signatures, checksSpelling });
+    set({ signatures, checksSpelling, signature: text?.signature() ?? '' });
+  }
+
+  const usualOf = (account: string) => get().accounts?.find(({ id }) => id === account)?.address;
+
+  function accountsChanged(accounts: WritingStart['accounts']): void {
+    const { account, from, accounts: before } = get();
+    const isThere = (list: WritingStart['accounts'] = []) =>
+      list.some((one) => one.id === account && isSame(one.address, from));
+    const wasRemoved = isThere(before) && !isThere(accounts);
+    set({ accounts });
+    const usual = usualOf(account);
+    // When the whole account was removed, saving finds out and says so.
+    if (!wasRemoved || usual === undefined) return;
+    setAccount(account, usual);
+    set({
+      problem: `The address ${inside(from)} was removed. This message is from ${inside(usual)} now.`,
+    });
   }
 
   // Files
@@ -313,6 +430,11 @@ export function createWritingWindow(macmail: WritingBridge) {
     files.set(nextKey++, { id: undefined, file });
     listFiles();
     void save();
+  }
+
+  function addSignatureFile(file: OutgoingFile): void {
+    files.set(nextKey++, { id: undefined, file, isOfSignature: true });
+    listFiles();
   }
 
   function removeFile(key: number): void {
@@ -400,11 +522,12 @@ export function createWritingWindow(macmail: WritingBridge) {
     return '';
   }
 
-  async function send(): Promise<void> {
+  /** At once, or at the time that is given. */
+  async function send(at?: number): Promise<void> {
     if (!begun || isLocked() || get().question) return;
     set({ isBusy: true, problem: '' });
     try {
-      const problem = await trySending();
+      const problem = await trySending(at);
       if (problem) set({ problem });
     } catch (failure) {
       set({ problem: `The message was not sent. ${(failure as CallFailure).message}` });
@@ -413,7 +536,7 @@ export function createWritingWindow(macmail: WritingBridge) {
   }
 
   /** Resolves with why it was not sent. The window is closed when it was. */
-  async function trySending(): Promise<string> {
+  async function trySending(at: number | undefined): Promise<string> {
     await taken;
     for (const kind of recipientKinds) finishTyping(kind);
     const fields = readFields();
@@ -427,7 +550,10 @@ export function createWritingWindow(macmail: WritingBridge) {
     // has changed is only in this window until now.
     saved = '';
     if (!(await save())) return `The message was not sent. ${get().unsaved}`;
-    await macmail.sendDraft();
+    if (at === undefined) await macmail.sendDraft();
+    // The questions can take longer than the time that was left.
+    else if (at <= Date.now()) return passedText;
+    else await macmail.sendDraftLater(at);
     return '';
   }
 
@@ -467,6 +593,9 @@ export function createWritingWindow(macmail: WritingBridge) {
       case 'send':
         void send();
         break;
+      case 'send-later':
+        set({ isLaterAsked: true });
+        break;
       case 'delete-draft':
         void deleteDraft();
         break;
@@ -489,6 +618,7 @@ export function createWritingWindow(macmail: WritingBridge) {
   function heard(event: WritingEvent): void {
     if (event.type === 'command') carryOut(event.command.name, event.command.value);
     if (event.type === 'pasting') pasting = event.pasting;
+    if (event.type === 'composing' && begun) setComposing(event);
     if (event.type === 'gone') {
       draftIsGone();
       void save();
@@ -502,7 +632,7 @@ export function createWritingWindow(macmail: WritingBridge) {
       stays += 1;
       set({ isClosing: false });
     }
-    if (event.type === 'accounts' && begun) set({ accounts: event.accounts });
+    if (event.type === 'accounts' && begun) accountsChanged(event.accounts);
   }
 
   return {
@@ -512,19 +642,26 @@ export function createWritingWindow(macmail: WritingBridge) {
     changed,
     setTyped,
     finishTyping,
+    addRecipient,
     removeRecipient,
+    suggestPeople,
+    forgetPerson: (address: string) => macmail.forgetPerson(address).catch(() => {}),
     setSubject: (subject: string) => {
       set({ subject });
       changed();
     },
-    setAccount: (account: string) => {
-      set({ account });
-      changed();
-    },
+    setAccount,
+    setSignature,
     addFile,
+    addSignatureFile,
     removeFile,
     take,
     carryOut,
+    sendAt: (at: number) => {
+      set({ isLaterAsked: false });
+      void send(at);
+    },
+    closeLaterQuestion: () => set({ isLaterAsked: false }),
     focusText: () => text?.focus(),
     closeLinkQuestion: () => set({ isLinkAsked: false }),
     showFormat: (format: Format) => set({ format }),

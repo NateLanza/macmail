@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import type { NewAccount } from '../shared/settings.ts';
-import { defaultSettings, SettingsFile, type Vault } from './settingsFile.ts';
+import { defaultSettings, newAccount, SettingsFile, type Vault } from './settingsFile.ts';
 
 let directory: string;
 beforeEach(() => {
@@ -72,6 +72,54 @@ test('every change is there after a restart, and only the owner can read the fil
   expect(pasting).toEqual({ ...defaultSettings.pasting, bold: true, links: false });
   expect(statSync(path()).mode & 0o777).toBe(0o600);
   expect(open().problem).toBeUndefined();
+});
+
+test('a file of the version before is read without loss, and keeps what is new', async () => {
+  // As that version wrote it.
+  const settings = {
+    ...{ showsDemo: false, checkEvery: 60, undoSending: 5, allowsDeletingForever: true },
+    pasting: { ...defaultSettings.pasting, bold: true },
+  };
+  const encrypted = turn(Buffer.from(password)).toString('base64');
+  const accounts = [{ id: 'one', ...kim, password: encrypted }];
+  writeFileSync(path(), JSON.stringify({ version: 1, settings, accounts }));
+  const file = open();
+  expect(file.settings).toEqual(settings);
+  expect(file.accounts).toEqual([{ id: 'one', ...kim }]);
+  expect(await file.password('one')).toBe(password);
+  expect(file.signatures).toEqual({ list: [], chosen: {} });
+
+  const otherAddresses = [{ name: 'The desk', address: 'desk@example.com' }];
+  const { kind: _, address: __, ...details } = kim;
+  await file.changeAccount('one', { ...details, otherAddresses }, null);
+  const signatures = {
+    list: [{ id: 'a', name: 'Home', html: '<div>Kim</div>' }],
+    chosen: { 'desk@example.com': { new: 'a' } },
+  };
+  file.changeSignatures(signatures);
+  // Neither of these leaves the signatures out when it writes the file.
+  file.change({ newMessagesFrom: 'one', checksSpelling: false });
+  file.removeAccount(await file.addAccount({ ...kim, address: 'jo@example.com' }, 'x'));
+  const again = open();
+  expect(again.settings).toEqual({ ...settings, newMessagesFrom: 'one', checksSpelling: false });
+  expect(again.accounts).toEqual([{ id: 'one', ...kim, otherAddresses }]);
+  expect(again.signatures).toEqual(signatures);
+  expect(await again.password('one')).toBe(password);
+  expect(again.problem).toBeUndefined();
+  expect(kept()).toEqual([]);
+});
+
+test('no other address is saved that is not a single one', () => {
+  const isRight = (name: string, address: string) =>
+    newAccount.safeParse({ ...kim, otherAddresses: [{ name, address }] }).success;
+  expect(isRight('Desk', 'desk@example.com')).toBe(true);
+  for (const wrong of [
+    ...['', 'desk', 'desk@example.com, eve@example.com', 'Desk <desk@example.com>'],
+    ...['desk@example.com\r\nBcc: eve@example.com', 'desk@example.com>'],
+  ]) {
+    expect([wrong, isRight('Desk', wrong)]).toEqual([wrong, false]);
+  }
+  expect(isRight('Desk\r\nBcc: eve@example.com', 'desk@example.com')).toBe(false);
 });
 
 test('one wrong value gets its default, and the others stay', () => {

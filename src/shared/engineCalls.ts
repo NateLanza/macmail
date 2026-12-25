@@ -4,6 +4,7 @@ import type { CallErrorCode } from './callError.ts';
 import type { AnswerKind, Draft, DraftFields, DraftSummary, StartedDraft } from './drafts.ts';
 import type {
   Account,
+  Address,
   FolderRole,
   MailAction,
   MailEvent,
@@ -81,7 +82,7 @@ export interface EngineRequests {
   stopAccountCheck: { params: null; result: null };
   checkDisk: { params: { directory: string }; result: DiskCheck };
   accounts: { params: null; result: Account[] };
-  /** The same accounts, as recipients see them. */
+  /** All that the user can write from: each address of these accounts, the usual one first. */
   senders: { params: null; result: Sender[] };
   folders: { params: { account: string }; result: MailFolder[] };
   page: {
@@ -120,6 +121,11 @@ export interface EngineRequests {
   discardDraft: { params: { id: number }; result: null };
   /** Resolves with the id in the outbox. The message goes after `delay` milliseconds. */
   sendDraft: { params: { id: number; delay: number }; result: number };
+  /** The same at a time that the user chose. */
+  sendDraftLater: { params: { id: number; at: number }; result: number };
+  /** The likeliest people whom the user may mean, from the mail of these accounts only. */
+  suggestPeople: { params: { typed: string }; result: Address[] };
+  forgetPerson: { params: { address: string }; result: null };
   resetDemo: { params: null; result: null };
 
   /** What is not sent, what needs the user, and what was sent in the last 30 days. */
@@ -127,6 +133,7 @@ export interface EngineRequests {
   sendingHistory: { params: { id: number }; result: OutboxHistory | null };
   /** Resolves with the id of the draft that `edit` makes. */
   actOnSending: { params: { id: number; action: OutboxAction }; result: number | null };
+  sendLater: { params: { id: number; at: number }; result: null };
   /**
    * Starts nothing new and waits for what is being sent, up to the limit in milliseconds. Resolves
    * with what is still not sent.
@@ -163,4 +170,6 @@ export type EngineNotice =
   | { checked: AccountCheckLine }
   | { outbox: OutboxEvent }
   /** Once each time that the user has to know something about a message. */
-  | { alert: OutboxAlert; message: OutboxMessage };
+  | { alert: OutboxAlert; message: OutboxMessage }
+  /** Once for all messages that went later than the user had chosen. */
+  | { missed: OutboxMessage[] };

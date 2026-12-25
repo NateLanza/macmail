@@ -21,6 +21,16 @@ export function noticeText(
   return { title: titles[alert], body: `${people}: ${short(subjectOf(subject), 80)}` };
 }
 
+/** The one for all messages that went later than the user had chosen. */
+export function missedText(messages: readonly OutboxMessage[]): { title: string; body: string } {
+  const [first] = messages;
+  const body =
+    messages.length === 1 && first
+      ? short(subjectOf(first.subject), 80)
+      : `${messages.length} messages`;
+  return { title: 'Sent later than planned', body };
+}
+
 /**
  * The system's notifications about messages that did not arrive. Where the user does not allow
  * them nothing is shown, and the red Outbox says the same.
@@ -35,9 +45,17 @@ export class OutboxNotices {
   }
 
   show(alert: OutboxAlert, message: OutboxMessage): Notification {
-    const { id } = message;
+    return this.#show(message.id, noticeText(alert, message));
+  }
+
+  /** One for all of them. A click leads to the newest. */
+  showMissed(messages: readonly OutboxMessage[]): Notification {
+    return this.#show(Math.max(...messages.map(({ id }) => id)), missedText(messages));
+  }
+
+  #show(id: number, text: { title: string; body: string }): Notification {
     this.#shown.get(id)?.close();
-    const notice = new Notification(noticeText(alert, message));
+    const notice = new Notification(text);
     this.#shown.set(id, notice);
     notice.on('click', () => this.#onClick(id));
     notice.show();

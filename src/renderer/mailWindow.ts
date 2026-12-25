@@ -74,6 +74,8 @@ export type Dialog =
     }
   | { kind: 'move'; account: string; ids: readonly number[] }
   | { kind: 'delete-unsent'; message: OutboxMessage; answer(isYes: boolean): void }
+  /** For another time to send it at. */
+  | { kind: 'send-later'; message: OutboxMessage }
   /** By the id that the message has in the Outbox. */
   | { kind: 'sending-history'; id: number };
 
@@ -960,11 +962,11 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     }
   }
 
-  /** From the account that is shown. */
+  /** From the account that is shown. Where there is none, the settings say which. */
   function writeNew(): void {
     const { accounts, list } = get();
-    const account = accounts.find(({ id }) => id === list?.view.account) ?? accounts[0];
-    if (account) macmail.newMessage(account.id).catch(tell);
+    const account = accounts.find(({ id }) => id === list?.view.account);
+    macmail.newMessage(account?.id ?? null).catch(tell);
   }
 
   function openInbox(): void {

@@ -173,3 +173,20 @@ test('the history has attempts and later events in the order in which they happe
     { address: 'kim@example.com', text: 'address accepted', words: null },
   ]);
 });
+
+test('a message for later says when it goes, can get another time, and is not undone', () => {
+  const at = new Date(2026, 2, 12, 8, 0).getTime();
+  const later = message({ nextAt: at, plannedAt: at });
+  expect(stateText(later, now)).toMatch(/^Sending on Thursday at 0?8:00/);
+  expect(whatHappened(later, now)).toContain('only while the Mac is awake and MacMail is open');
+  expect(choicesFor(later).map(({ label }) => label)).toEqual([
+    'Send Now',
+    'Choose Another Time…',
+    'Edit',
+    'Delete…',
+  ]);
+  expect(canUndo(later, at - 1_000)).toBe(false);
+  // Once it was tried, it is as every other message.
+  const tried = { ...later, state: 'retrying' as const };
+  expect(choicesFor(tried).map(({ action }) => action)).not.toContain('send-later');
+});

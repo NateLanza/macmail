@@ -1,14 +1,17 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { accountKindLabels } from '../shared/accountCheck.ts';
+import type { Address } from '../shared/mail.ts';
 import {
   type AccountKind,
   accountKinds,
   type MailServer,
   type OwnAccount,
   type SignInProblem,
+  whyNotAddresses,
 } from '../shared/settings.ts';
 import { Switch } from './Fields.tsx';
 import { Icon } from './icons.tsx';
+import { OtherAddresses } from './OtherAddresses.tsx';
 import { passwordHelp, type Servers, serversOf, type ZohoRegion, zohoRegions } from './servers.ts';
 import type { AccountPage, SettingsStore } from './settingsWindow.ts';
 
@@ -35,6 +38,8 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
   const [password, setPassword] = useState('');
   const [name, setName] = useState(own?.name ?? '');
   const [senderName, setSenderName] = useState(own?.senderName ?? '');
+  const [others, setOthers] = useState<Address[]>(own?.otherAddresses ?? []);
+  const [wrongAddress, setWrongAddress] = useState('');
   const [problems, setProblems] = useState<SignInProblem[]>([]);
   const [isBusy, setIsBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -57,12 +62,20 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (isBusy) return;
+    const otherAddresses = others
+      .map((one) => ({ name: one.name.trim(), address: one.address.trim() }))
+      .filter((one) => one.name || one.address);
+    const wrong = whyNotAddresses(own?.address ?? address.trim(), otherAddresses);
+    setWrongAddress(wrong);
+    if (wrong) return;
     setIsBusy(true);
     setProblems([]);
     const trimmed = (server: MailServer) => ({ ...server, host: server.host.trim() });
     const details = {
       name: name.trim() || own?.address || address.trim(),
       senderName: senderName.trim(),
+      // It is left out where there never was one.
+      ...(otherAddresses.length > 0 || own?.otherAddresses ? { otherAddresses } : {}),
       incoming: trimmed(servers.incoming),
       outgoing: trimmed(servers.outgoing),
     };
@@ -198,6 +211,7 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
           />
         )}
       </Field>
+      <OtherAddresses addresses={others} onChange={setOthers} />
       <Field label="Name" note="For the sidebar, such as Work. Only you see it.">
         {(id) => (
           <input
@@ -224,6 +238,12 @@ export function AccountForm({ settings, own, page, isRefused }: AccountFormProps
         ))}
       </details>
       <div role="alert">
+        {wrongAddress && (
+          <p className="problem">
+            <Icon name="warning" />
+            {wrongAddress}
+          </p>
+        )}
         {problems.map(({ server, message }) => (
           <p key={server} className="problem">
             <Icon name="warning" />

@@ -1,11 +1,13 @@
 import type { DraftFields } from '../shared/drafts.ts';
-import type { WritingStart } from '../shared/writing.ts';
+import type { OutgoingFile } from '../shared/outbox.ts';
+import type { Composing, WritingStart } from '../shared/writing.ts';
 import { cleanHtml } from './cleanHtml.ts';
 import { inBlocks } from './editorHtml.ts';
-import { newContentId, Pictures } from './pictures.ts';
+import { askForFiles, newContentId, Pictures, sizeOfPicture } from './pictures.ts';
 import { textToHtml } from './plainText.ts';
 import { isQuote, Quotes } from './quotes.ts';
 import { introduction } from './quoting.ts';
+import { SignatureText, withoutRepeatedSignatures } from './signatureText.ts';
 import { linesOf, readStored } from './storedText.ts';
 import { TextEditor } from './textEditor.ts';
 import type { MessageText, WritingWindow } from './writingWindow.ts';
@@ -15,26 +17,39 @@ import { writeMessage } from './writtenHtml.ts';
 export function createMessageText(frame: HTMLIFrameElement, writing: WritingWindow): MessageText {
   const pictures = new Pictures();
   const quotes = new Quotes();
+  const signatures = new SignatureText(quotes, (data) =>
+    keepPicture(data, writing.addSignatureFile),
+  );
   const editor = new TextEditor(frame, {
     pasting: writing.pasting,
     onChanged: writing.changed,
     onFormat: writing.showFormat,
     onCommand: (name) => writing.carryOut(name),
     onFiles: (files) => writing.take(files, true),
-    keepPicture: (data) => {
-      const picture = readPictureData(data);
-      if (!picture) return undefined;
-      const file = { ...picture, contentId: newContentId() };
-      writing.addFile(file);
-      return pictures.add(file.contentId, file.content, file.type);
-    },
+    keepPicture: (data) => keepPicture(data, writing.addFile),
   });
 
-  function load({ draft: { fields, files }, answer }: WritingStart): void {
+  function keepPicture(data: string, add: (file: OutgoingFile) => void): string | undefined {
+    const picture = readPictureData(data);
+    if (!picture) return undefined;
+    const file = { ...picture, contentId: newContentId() };
+    add(file);
+    return pictures.add(file.contentId, file.content, file.type);
+  }
+
+  function load(start: WritingStart, signature: string): void {
+    const { fields, files } = start.draft;
+    setComposing(start);
     for (const { contentId, content, type } of files) {
       if (contentId !== null) pictures.add(contentId, content, type);
     }
-    const content = answer ? answerTo(answer) : inBlocks(readAll(fields));
+    const content = start.answer ? answerTo(start.answer) : inBlocks(readAll(fields));
+    signatures.mark(content);
+    if (signature) {
+      // A line for the cursor, and another one above the signature.
+      if (!content.textContent?.trim()) content.append(linesOf(''));
+      signatures.put(content, signature);
+    }
     // Somebody may want to write below the quote. When nobody does, the line is not sent.
     if (content.lastElementChild && isQuote(content.lastElementChild)) content.append(linesOf(''));
     editor.load(content);
@@ -46,30 +61,34 @@ export function createMessageText(frame: HTMLIFrameElement, writing: WritingWind
   /** An empty line for the cursor, another one, and then the quote with what stands above it. */
   function answerTo({ kind, quote }: NonNullable<WritingStart['answer']>): DocumentFragment {
     const { html, text } = quote;
-    const cleaned = cleanHtml(html ?? textToHtml(text), pictures.addresses, quotes.takenOut);
+    const whole = html === null ? textToHtml(text) : withoutRepeatedSignatures(html);
+    const cleaned = cleanHtml(whole, pictures.addresses, quotes.takenOut);
     const content = linesOf(['', '', ...introduction({ kind, quote })].join('\n'));
     content.append(quotes.show(cleaned.html));
     return content;
   }
 
+  function setComposing({ signatures: { list }, checksSpelling }: Composing): void {
+    signatures.know(list);
+    editor.root.spellcheck = checksSpelling;
+  }
+
   return {
     load,
+    setComposing,
+    signature: () => signatures.of(editor.root),
+    setSignature: (id) => editor.change((root) => signatures.put(root, id)),
     focus: () => editor.focus(),
     read() {
       const { html, text } = writeMessage(editor.root, quotes);
       return { ...pictures.write(html), text };
     },
     async insertPicture({ contentId, content, type, name }) {
-      try {
-        const bitmap = await createImageBitmap(new Blob([new Uint8Array(content)], { type }));
-        const { width, height } = bitmap;
-        bitmap.close();
-        const address = pictures.add(contentId, content, type);
-        editor.insertPictures([{ address, name, width, height }]);
-        return true;
-      } catch {
-        return false;
-      }
+      const size = await sizeOfPicture(new Blob([new Uint8Array(content)], { type }));
+      if (!size) return false;
+      const address = pictures.add(contentId, content, type);
+      editor.insertPictures([{ address, name, ...size }]);
+      return true;
     },
     run(name, value) {
       if (name === 'attach' || name === 'picture') {
@@ -86,21 +105,6 @@ export function createMessageText(frame: HTMLIFrameElement, writing: WritingWind
       writing.macmail.paste().catch(() => {});
     },
   };
-}
-
-function askForFiles(isForPicture: boolean, take: (files: File[]) => void): void {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.multiple = true;
-  if (isForPicture) input.accept = 'image/*';
-  input.hidden = true;
-  input.addEventListener('change', () => {
-    take([...(input.files ?? [])]);
-    input.remove();
-  });
-  input.addEventListener('cancel', () => input.remove());
-  document.body.append(input);
-  input.click();
 }
 
 function readPictureData(address: string) {

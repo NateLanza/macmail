@@ -18,8 +18,11 @@ const clockMargin = 60 * 60_000;
 /** When something could not be written to the outbox, such as on a full disk. */
 const writeAgainAfter = 10_000;
 
-/** Timers of a computer that sleeps stand still, so no single one is long. */
-const longestTimer = 60 * 60_000;
+/**
+ * Timers of a computer that sleeps stand still, and none hears of it when the clock is set. So no
+ * single one is long, and the clock is read again.
+ */
+const longestTimer = 60_000;
 
 interface Options {
   account: AccountSettings & { outgoing: OutgoingServer };
@@ -30,6 +33,8 @@ interface Options {
   onChanged(ids: readonly number[]): void;
   onLate(ids: readonly number[]): void;
   onUserNeeded(ids: readonly number[]): void;
+  /** They went later than the user had chosen. */
+  onMissed(ids: readonly number[]): void;
 }
 
 /**
@@ -115,10 +120,11 @@ export class AccountSender {
   #next(): void {
     this.#timer?.cancel();
     if (this.#stopping.signal.aborted) return;
-    const { store, account, clock, onLate, onUserNeeded } = this.#options;
+    const { store, account, clock, onLate, onUserNeeded, onMissed } = this.#options;
     const now = clock.now();
     let wait: number | undefined = writeAgainAfter;
     this.#try(() => {
+      store.markMissed(now);
       if (this.#refusal !== undefined) {
         this.#tell(store.holdForSignIn(account.id, this.#refusal, now));
       } else if (this.#hold && this.#hold.until > now) {
@@ -130,6 +136,7 @@ export class AccountSender {
       }
       onLate(store.takeLate(account.id, now));
       onUserNeeded(store.takeUntold(account.id));
+      onMissed(store.takeMissed());
       const time = store.nextTime(account.id, now);
       wait = time === undefined ? undefined : Math.min(time - now, longestTimer);
     });

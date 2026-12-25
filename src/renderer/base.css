@@ -193,3 +193,30 @@ dialog .error {
 .answers .dangerous {
   color: var(--danger);
 }
+
+/* Choosing a time for sending */
+
+.later-fields {
+  display: flex;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.later-fields label {
+  display: grid;
+  gap: 3px;
+  color: var(--soft);
+}
+
+.later-fields input {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: var(--text);
+}
+
+.later .soft {
+  color: var(--soft);
+}

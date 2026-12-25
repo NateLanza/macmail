@@ -29,6 +29,7 @@ import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
+import { MailLinks, mailLinkIn } from './mailLinks.ts';
 import { demoServersItem, menuTemplate, showDemoItems, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
@@ -68,10 +69,17 @@ const engine = new EngineClient(startEngine, tellWindows, {
     const notice = sending.alert(alert, message);
     if (TEST_HOOKS) testNotices.push(notice);
   },
+  onMissed: (messages) => {
+    const notice = sending.missed(messages);
+    if (TEST_HOOKS) testNotices.push(notice);
+  },
 });
 const writing = new WritingWindows({
   engine,
-  settings: () => (settings as SettingsFile).settings,
+  settings: () => {
+    const { settings: own, signatures } = settings as SettingsFile;
+    return { ...own, signatures, checksSpelling: own.checksSpelling ?? true };
+  },
 });
 const sending = new Sending({
   engine,
@@ -79,6 +87,7 @@ const sending = new Sending({
   openMainWindow,
   writing,
 });
+const mailLinks = new MailLinks((link) => void openNewMessage(link));
 /** Every notification that was shown, for the tests. */
 const testNotices: Notification[] = [];
 const messages = new MessagePages();
@@ -247,14 +256,27 @@ function sendCommand(name: string, isByShortcut: boolean): void {
   const isInFrame = window.webContents.focusedFrame?.parent != null;
   if ((edit === 'undo' || edit === 'redo') && isInFrame && writing.isWriting(window)) {
     void writing.sendCommand(window, { name: edit });
+  } else if (
+    (edit === 'undo' || edit === 'redo') &&
+    isInFrame &&
+    window === openPage(pages.settings)
+  ) {
+    tellSettings({ type: 'edit', edit });
   } else editText(window.webContents, edit);
 }
 
-/** Where no account is shown, it is from the first one. */
-async function openNewMessage(): Promise<void> {
+/** Where no account is given, the settings name one, and otherwise it is the first. */
+async function newMessage(id: string | null, link: string | null = null): Promise<void> {
+  if (id !== null) return writing.openNew(id, link);
+  const accounts = await engine.request('accounts', null);
+  const wanted = settings?.settings.newMessagesFrom;
+  const account = accounts.find((one) => one.id === wanted) ?? accounts[0];
+  if (account) await writing.openNew(account.id, link);
+}
+
+async function openNewMessage(link: string | null = null): Promise<void> {
   try {
-    const [account] = await engine.request('accounts', null);
-    if (account) await writing.openNew(account.id);
+    await newMessage(null, link);
   } catch {
     dialog.showErrorBox(product.name, 'Mail is not available right now. Try this again.');
   }
@@ -320,8 +342,8 @@ async function changeAccounts<T>(change: () => T | Promise<T>): Promise<T> {
 async function openApp(settings: SettingsFile): Promise<void> {
   // Previews are left over when the app did not end properly.
   await Promise.allSettled([app.whenReady(), previews.removeAll()]);
-  protectWindows(join(built, 'renderer'), messages);
-  answerMailCalls(engine, messages, previews, openSettings, writing, (state) => {
+  protectWindows(join(built, 'renderer'), messages, (link) => mailLinks.take(link));
+  answerMailCalls(engine, messages, previews, openSettings, writing, newMessage, (state) => {
     mailState = state;
     fitMenu();
   });
@@ -333,7 +355,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
     onAccounts: () => tellWindows({ type: 'everything-changed', sameIds: true }),
     onChanged: () => {
       tellSettings({ type: 'changed' });
-      writing.pastingChanged(settings.settings.pasting);
+      writing.settingsChanged();
     },
     showOtherAccounts,
   });
@@ -395,7 +417,13 @@ async function openApp(settings: SettingsFile): Promise<void> {
   app.on('activate', () => {
     if (!openPage(pages.main)) void openMainWindow();
   });
-  app.on('second-instance', openMainWindow);
+  app.on('second-instance', (_, argv) => {
+    const link = mailLinkIn(argv || []);
+    if (link === undefined) void openMainWindow();
+    else mailLinks.take(link);
+  });
+  mailLinks.take(mailLinkIn(process.argv));
+  mailLinks.begin();
 }
 
 /** Nothing that is being sent is broken off, and the user hears what would be lost or has to wait. */
@@ -442,6 +470,11 @@ if (!settings) {
   }
   finishBeforeQuitting();
   saveBeforeQuitting();
+  // On a Mac. The first one can come before the app is ready.
+  app.on('open-url', (event, link) => {
+    event.preventDefault();
+    mailLinks.take(link);
+  });
   void openApp(settings);
 } else {
   // The copy that is open already brings its window forward.

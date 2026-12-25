@@ -2,6 +2,7 @@
 import {
   type AttemptRecipient,
   hasBounced,
+  isForLater,
   isUnsent,
   type OutboxAction,
   type OutboxAttempt,
@@ -11,6 +12,7 @@ import {
   undelivered,
 } from '../shared/outbox.ts';
 import { inside, namesOf, short } from '../shared/text.ts';
+import { laterNote, laterWords } from './sendLater.ts';
 
 /** With a longer time than this a message waits for its day, and not for the user to undo it. */
 const longestUndo = 60_000;
@@ -47,10 +49,11 @@ export const secondsUntil = (time: number, now: number) =>
   Math.max(0, Math.ceil((time - now) / 1_000));
 
 /** Whether the user has just pressed Send and can still take it back. */
-export const canUndo = ({ state, nextAt }: OutboxMessage, now: number) =>
-  state === 'waiting' && nextAt !== null && nextAt - now <= longestUndo;
+export const canUndo = ({ state, nextAt, plannedAt }: OutboxMessage, now: number) =>
+  state === 'waiting' && plannedAt === undefined && nextAt !== null && nextAt - now <= longestUndo;
 
 function whenItGoes(message: OutboxMessage, now: number): string {
+  if (isForLater(message)) return laterWords(message.nextAt ?? now, now);
   if (!canUndo(message, now)) return `at ${shortTime(message.nextAt ?? now, now)}`;
   const seconds = secondsUntil(message.nextAt ?? now, now);
   return `in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`;
@@ -120,7 +123,7 @@ export function whatHappened(message: OutboxMessage, now: number): string {
   const others = notTaken(message);
   switch (message.state) {
     case 'waiting':
-      return `This message is sent ${whenItGoes(message, now)}. Until then you can take it back.`;
+      return `This message is sent ${whenItGoes(message, now)}. Until then you can take it back.${isForLater(message) ? ` ${laterNote}` : ''}`;
     case 'sending':
       return 'This message is being sent.';
     case 'retrying': {
@@ -168,7 +171,10 @@ export function recipientText(recipient: OutboxRecipient, message: OutboxMessage
 }
 
 export interface Choice {
-  action: Extract<OutboxAction, 'send-now' | 'edit' | 'delete' | 'send-again' | 'mark-as-sent'>;
+  action:
+    | Extract<OutboxAction, 'send-now' | 'edit' | 'delete' | 'send-again' | 'mark-as-sent'>
+    /** Asks for another time. */
+    | 'send-later';
   label: string;
   /** What can go wrong. */
   risk?: string;
@@ -182,7 +188,13 @@ export function choicesFor(message: OutboxMessage): Choice[] {
     case 'retrying':
     case 'needs-attention': {
       const label = taken(message).length > 0 ? 'Send to the Others Again' : 'Send Now';
-      return [{ action: 'send-now', label }, { action: 'edit', label: 'Edit' }, remove];
+      const time: Choice = { action: 'send-later', label: 'Choose Another Time…' };
+      return [
+        { action: 'send-now', label },
+        ...(isForLater(message) ? [time] : []),
+        { action: 'edit', label: 'Edit' },
+        remove,
+      ];
     }
     case 'unclear':
       // Until then the app finds out by itself, and that is better than a guess.
@@ -217,7 +229,10 @@ export function deletingText(message: OutboxMessage): string {
 }
 
 /** After the engine said that something came too late. */
-export function tooLateText(action: OutboxAction, message: OutboxMessage | undefined): string {
+export function tooLateText(
+  action: Choice['action'] | OutboxAction,
+  message: OutboxMessage | undefined,
+): string {
   const start =
     action === 'edit' ? 'It was too late to take the message back.' : 'It was too late.';
   if (!message) return `${start} The message is not in the Outbox any more.`;

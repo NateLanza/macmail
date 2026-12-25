@@ -281,7 +281,7 @@ test('nothing but the frame can load a message, and only while it is shown', asy
 test('a link opens outside once for each real click, and its true address shows', async () => {
   await launch();
   const html = `<p><a id="web" href="https://real.example/path?a=1">https://bank.example/</a></p>
-    <p><a id="mail" href="mailto:kim@example.com?subject=Hi">Write</a></p>
+    <p><a id="more" href="https://more.example/?subject=Hi">More</a></p>
     <p><a id="far" target="_self" href="https://real.example/self">Self</a></p>
     <p><a id="section" href="#web">Part</a></p>`;
   const frame = await show('Links', mail('Links', html));
@@ -293,12 +293,12 @@ test('a link opens outside once for each real click, and its true address shows'
 
   await bringForward();
   await frame.locator('#web').click();
-  await frame.locator('#mail').click();
+  await frame.locator('#more').click();
   await frame.locator('#far').click();
   await frame.locator('#section').click();
   const all = [
     'https://real.example/path?a=1',
-    'mailto:kim@example.com?subject=Hi',
+    'https://more.example/?subject=Hi',
     'https://real.example/self',
   ];
   await expect.poll(async () => (await noted()).opened).toEqual(all);
@@ -309,7 +309,7 @@ test('a link opens outside once for each real click, and its true address shows'
   // The Return key does the same. Playwright's key presses go past the event that Electron sends
   // for a real one, and Electron's own do not reach the frame, so it takes both.
   await window.waitForTimeout(1_100);
-  await frame.locator('#mail').press('Enter');
+  await frame.locator('#more').press('Enter');
   await window.waitForTimeout(100);
   expect((await noted()).opened).toHaveLength(4);
   await app.evaluate(({ BrowserWindow }) =>
@@ -318,7 +318,7 @@ test('a link opens outside once for each real click, and its true address shows'
       keyCode: 'Return',
     }),
   );
-  await frame.locator('#mail').press('Enter');
+  await frame.locator('#more').press('Enter');
   await expect.poll(async () => (await noted()).opened).toEqual([...all, all[0], all[1]]);
 
   // A script of the page is no click, and neither is one in a window that is not in front.

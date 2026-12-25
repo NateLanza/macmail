@@ -693,6 +693,7 @@ test('only the settings page can make its calls, and only with arguments that fi
     changeAccount: ['x', details, 'x'],
     removeAccount: ['x'],
     checkAccount: ['demo-gmail'],
+    changeSignatures: [{ list: [], chosen: {} }],
   };
   for (const page of ['index.html', 'self-test.html']) {
     await other.goto(`app://macmail/${page}`);
@@ -718,8 +719,20 @@ test('only the settings page can make its calls, and only with arguments that fi
       [{ pasting: { bold: 1 } }],
       [{ pasting: { sound: true } }],
       [{ accounts: [] }],
+      [{ checksSpelling: 1 }],
+      [{ newMessagesFrom: null }],
     ],
     resetPasting: [[1]],
+    signatures: [[1]],
+    changeSignatures: [
+      [],
+      [{ list: [] }],
+      [{ list: [{ id: 'a', name: '', html: '' }], chosen: {} }],
+      [{ list: [{ id: 'a', name: 'A', html: 'x'.repeat(150_001) }], chosen: {} }],
+      [{ list: [], chosen: { 'a@example.com': { other: 'a' } } }],
+    ],
+    opensMailLinks: [[1]],
+    takeMailLinks: [['https']],
     addAccount: [
       [account],
       [account, ''],

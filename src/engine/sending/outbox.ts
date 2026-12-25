@@ -14,6 +14,7 @@ import type { Clock } from '../clock.ts';
 import type { AccountSettings, FolderWork } from '../sync/accountSync.ts';
 import { type BounceReport, readBounceReport } from './bounceReport.ts';
 import { finishMessage } from './compose.ts';
+import { Correspondents } from './correspondents.ts';
 import { DraftStore, type Errand } from './draftStore.ts';
 import { Drafts, gone, saving } from './drafts.ts';
 import { openOutbox } from './schema.ts';
@@ -31,6 +32,8 @@ interface Events {
   'needs-answer': [OutboxMessage];
   /** Once for each report that says something new: a message did not reach somebody. */
   bounced: [OutboxMessage];
+  /** Once for all that went later than the user had chosen, because the app was not there. */
+  missed: [OutboxMessage[]];
 }
 
 const unsent: readonly OutboxState[] = ['waiting', 'sending', 'retrying'];
@@ -38,6 +41,7 @@ const unsent: readonly OutboxState[] = ['waiting', 'sending', 'retrying'];
 /** The messages to send, and what the user can do with them. */
 export class Outbox extends EventEmitter<Events> {
   readonly drafts: Drafts;
+  readonly correspondents: Correspondents;
   readonly #store: OutboxStore;
   readonly #draftStore: DraftStore;
   readonly #clock: Clock;
@@ -53,6 +57,7 @@ export class Outbox extends EventEmitter<Events> {
     this.#draftStore = new DraftStore(database);
     this.#store.recover(clock.now());
     this.drafts = new Drafts(this.#draftStore, clock);
+    this.correspondents = new Correspondents(database);
   }
 
   /**
@@ -72,9 +77,9 @@ export class Outbox extends EventEmitter<Events> {
 
   /**
    * The same for a draft, as it was last saved. At every moment there is either the draft or the
-   * message. If it rejects, the draft is as it was.
+   * message. If it rejects, the draft is as it was. With `isPlanned` the user has chosen the time.
    */
-  async sendDraft(draftId: number, goAt = this.#clock.now()): Promise<number> {
+  async sendDraft(draftId: number, goAt = this.#clock.now(), isPlanned = false): Promise<number> {
     for (;;) {
       const draft = this.#draftStore.read(draftId);
       if (!draft) throw gone();
@@ -84,7 +89,7 @@ export class Outbox extends EventEmitter<Events> {
       // The same as in `send`.
       this.#assertSending(account);
       const id = saving('message', () =>
-        this.#store.addDraft(draft, finished, this.#clock.now(), goAt),
+        this.#store.addDraft(draft, finished, this.#clock.now(), goAt, isPlanned),
       );
       // Something was saved meanwhile, and it belongs in the message.
       if (id === undefined) continue;
@@ -137,6 +142,11 @@ export class Outbox extends EventEmitter<Events> {
   /** Those who were refused are asked for again. */
   sendNow(id: number): void {
     this.#change(id, this.#store.sendNow(id, this.#clock.now()), true);
+  }
+
+  /** Another time for a message that waits. */
+  sendLater(id: number, goAt: number): void {
+    this.#change(id, this.#store.sendLater(id, goAt));
   }
 
   /** For an unclear message: it did not arrive. */
@@ -233,6 +243,9 @@ export class Outbox extends EventEmitter<Events> {
         for (const message of this.#read(ids)) {
           this.emit(message.state === 'unclear' ? 'needs-answer' : 'needs-attention', message);
         }
+      },
+      onMissed: (ids) => {
+        if (ids.length > 0) this.emit('missed', this.#read(ids));
       },
     });
     this.#senders.set(id, sender);

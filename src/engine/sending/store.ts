@@ -25,6 +25,9 @@ export const retryWait = (failures: number): number =>
 /** How long to try before the user is told. */
 const lateAfter = 15 * 60_000;
 
+/** A message that waits this long after its chosen time was missed. An awake Mac is quicker. */
+const missedAfter = 2 * 60_000;
+
 /** A missing copy means something only this long after it was known that the answer is missing. */
 export const unclearFor = 5 * 60_000;
 
@@ -78,7 +81,7 @@ export class OutboxStore {
 
   /** The message is on the disk when this returns, or nothing of it is. */
   add(message: OutgoingMessage, finished: FinishedMessage, now: number, goAt: number): number {
-    return transaction(this.#database, () => this.#insert(message, finished, now, goAt));
+    return transaction(this.#database, () => this.#insert(message, finished, now, goAt, false));
   }
 
   /**
@@ -90,11 +93,12 @@ export class OutboxStore {
     finished: FinishedMessage,
     now: number,
     goAt: number,
+    isPlanned: boolean,
   ): number | undefined {
     let id: number | undefined;
     transaction(this.#database, () => {
       const { fields, files } = draft;
-      const added = this.#insert({ ...fields, files }, finished, now, goAt);
+      const added = this.#insert({ ...fields, files }, finished, now, goAt, isPlanned);
       const turned = turnIntoMessage(this.#database, draft, added);
       if (turned) {
         this.#run('UPDATE messages SET original = ? WHERE id = ?', turned.original, added);
@@ -487,11 +491,49 @@ export class OutboxStore {
     });
   }
 
+  /**
+   * Gives a message that waits another time. It is one write, and only while nothing was tried, so
+   * the message is neither sent twice nor without a time.
+   */
+  sendLater(id: number, goAt: number): boolean {
+    return this.#change(id, ['waiting'], 'waiting', {
+      next_at: goAt,
+      planned_at: goAt,
+      is_missed: 0,
+    });
+  }
+
+  /** Marks what should have gone while the app was closed or the Mac slept, of all accounts. */
+  markMissed(now: number): void {
+    this.#run(
+      `UPDATE messages SET is_missed = 1
+      WHERE state = 'waiting' AND is_missed = 0 AND planned_at <= ?`,
+      now - missedAfter,
+    );
+  }
+
+  /**
+   * Those of them that have gone. Each is given once, and none while others are about to go, so
+   * that the user hears of all of them together.
+   */
+  takeMissed(): number[] {
+    return this.#ids(
+      `UPDATE messages SET is_missed = 0
+      WHERE is_missed = 1 AND accepted_at IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM messages WHERE is_missed = 1 AND state IN ('waiting', 'sending'))
+      RETURNING id`,
+    );
+  }
+
   /** Those who were refused are tried again too. */
   sendNow(id: number, now: number): boolean {
     return transaction(this.#database, () => {
       const isDone =
-        this.#change(id, ['waiting'], 'waiting', { next_at: now }) ||
+        this.#change(id, ['waiting'], 'waiting', {
+          next_at: now,
+          planned_at: null,
+          is_missed: 0,
+        }) ||
         this.#change(id, ['retrying'], 'retrying', { next_at: now }) ||
         this.#change(id, ['needs-attention'], 'retrying', {
           next_at: now,
@@ -608,13 +650,20 @@ export class OutboxStore {
   }
 
   /** To be called in a transaction. */
-  #insert(message: OutgoingMessage, finished: FinishedMessage, now: number, goAt: number): number {
+  #insert(
+    message: OutgoingMessage,
+    finished: FinishedMessage,
+    now: number,
+    goAt: number,
+    isPlanned: boolean,
+  ): number {
     const { files, ...draft } = message;
     const id = Number(
       this.#run(
         `INSERT INTO messages
-          (account, header_id, mark, sender_name, sender_address, subject, saved_at, state, next_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`,
+          (account, header_id, mark, sender_name, sender_address, subject, saved_at, state, next_at,
+            planned_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
         message.account,
         finished.messageId,
         finished.mark,
@@ -623,6 +672,7 @@ export class OutboxStore {
         finished.subject,
         now,
         goAt,
+        isPlanned ? goAt : null,
       ).lastInsertRowid,
     );
     this.#run('INSERT INTO accounts (id) VALUES (?) ON CONFLICT DO NOTHING', message.account);
@@ -851,6 +901,7 @@ const toMessage = (row: Row, recipients: OutboxRecipient[]): OutboxMessage => ({
   state: row.state as OutboxState,
   savedAt: Number(row.saved_at),
   nextAt: toNumber(row.next_at),
+  ...(row.planned_at !== null && { plannedAt: Number(row.planned_at) }),
   reason: toText(row.reason),
   isSignInRefused: row.is_sign_in_refused === 1,
   needsAnswer: row.needs_answer === 1,

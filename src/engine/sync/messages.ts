@@ -16,7 +16,7 @@ export const headerQuery: FetchQueryObject = {
   bodyStructure: true,
   internalDate: true,
   size: true,
-  headers: ['references'],
+  headers: ['references', 'list-id', 'list-unsubscribe', 'precedence'],
 };
 
 /** What is needed to find out whether the cache has a Gmail message already. */
@@ -48,6 +48,7 @@ export function toFolderMessage(message: FetchMessageObject): FolderMessage {
 
 export function toHeaders(message: FetchMessageObject): Headers {
   const { envelope = {}, bodyStructure } = message;
+  const lines = (message.headers?.toString('latin1') ?? '').replace(/\r?\n(?=[ \t])/g, '');
   return {
     size: message.size ?? 0,
     hasAttachments: bodyStructure ? hasAttachments(bodyStructure) : false,
@@ -60,7 +61,8 @@ export function toHeaders(message: FetchMessageObject): Headers {
     sentAt: time(envelope.date),
     messageId: envelope.messageId || null,
     inReplyTo: envelope.inReplyTo || null,
-    references: message.headers?.toString('latin1').match(/<[^<>\s]+>/g) ?? [],
+    references: /^references:.*$/im.exec(lines)?.[0].match(/<[^<>\s]+>/g) ?? [],
+    isBulk: /^(?:list-(?:id|unsubscribe):|precedence:\s*(?:bulk|list|junk)\b)/im.test(lines),
   };
 }
 

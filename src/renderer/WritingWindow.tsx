@@ -1,13 +1,17 @@
-import { type DragEvent, useEffect, useId, useRef, useState } from 'react';
+import { type DragEvent, useEffect, useId, useRef } from 'react';
 import { mostBytes, sizeWhenSent } from '../shared/messageSize.ts';
+import { editedSignature } from '../shared/signatures.ts';
 import { writingCommands } from '../shared/writing.ts';
 import { FormatBar, hintOf } from './FormatBar.tsx';
 import { Icon } from './icons.tsx';
-import { readLink } from './links.ts';
+import { LaterDialog } from './LaterDialog.tsx';
+import { LinkQuestion } from './LinkQuestion.tsx';
 import { createMessageText } from './messageText.ts';
 import { isMac } from './page.ts';
-import { Modal, Question } from './Question.tsx';
+import { Question } from './Question.tsx';
 import { Recipients } from './Recipients.tsx';
+import { SendMenu } from './SendMenu.tsx';
+import { laterChoices } from './sendLater.ts';
 import { isShortcut } from './shortcuts.ts';
 import { fileSize } from './words.ts';
 import { type ListedFile, recipientKinds, type WritingWindow as Writing } from './writingWindow.ts';
@@ -66,7 +70,7 @@ export function WritingWindow({ writing }: { writing: Writing }) {
       >
         <Actions writing={writing} />
         <Fields writing={writing} />
-        <FormatBar writing={writing} />
+        <Format writing={writing} />
         <Notices writing={writing} />
         <Text writing={writing} />
         <Files writing={writing} />
@@ -92,6 +96,7 @@ function Actions({ writing }: { writing: Writing }) {
         <Icon name="send" />
         {isBusy ? 'Sending…' : 'Send'}
       </button>
+      <SendMenu writing={writing} />
       <button
         type="button"
         title={hintOf('attach', 'Attach Files')}
@@ -111,27 +116,35 @@ function Actions({ writing }: { writing: Writing }) {
 function Fields({ writing }: { writing: Writing }) {
   const accounts = writing.use((state) => state.accounts) ?? [];
   const account = writing.use((state) => state.account);
+  const from = writing.use((state) => state.from);
   const shown = writing.use((state) => state.shown);
   const subject = writing.use((state) => state.subject);
+  const checksSpelling = writing.use((state) => state.checksSpelling);
   const id = useId();
   const isThere = accounts.some((one) => one.id === account);
+  const chosen = accounts.findIndex(
+    (one) => one.id === account && one.address.toLowerCase() === from.toLowerCase(),
+  );
   return (
     <div className="fields">
-      {(accounts.length > 1 || (accounts.length > 0 && !isThere)) && (
+      {(accounts.length > 1 || (accounts.length > 0 && chosen === -1)) && (
         <div className="field">
           <label htmlFor={`${id}-from`}>From:</label>
           <select
             id={`${id}-from`}
-            value={account}
-            onChange={({ target }) => writing.setAccount(target.value)}
+            value={chosen}
+            onChange={({ target }) => {
+              const one = accounts[Number(target.value)];
+              if (one) writing.setAccount(one.id, one.address);
+            }}
           >
-            {!isThere && (
-              <option value={account} disabled>
-                Choose an account
+            {chosen === -1 && (
+              <option value={-1} disabled>
+                {isThere ? from : 'Choose an account'}
               </option>
             )}
-            {accounts.map(({ id, name, address }) => (
-              <option key={id} value={id}>
+            {accounts.map(({ id, name, address }, index) => (
+              <option key={`${id} ${address}`} value={index}>
                 {name ? `${name} <${address}>` : address}
               </option>
             ))}
@@ -166,7 +179,7 @@ function Fields({ writing }: { writing: Writing }) {
           id={`${id}-subject`}
           type="text"
           autoComplete="off"
-          spellCheck
+          spellCheck={checksSpelling}
           value={subject}
           onChange={({ target }) => writing.setSubject(target.value)}
           onKeyDown={(event) => {
@@ -175,9 +188,45 @@ function Fields({ writing }: { writing: Writing }) {
             writing.focusText();
           }}
         />
+        <SignatureChoice writing={writing} />
       </div>
     </div>
   );
+}
+
+/** Which signature the message has. The menu is there when the user has made some. */
+function SignatureChoice({ writing }: { writing: Writing }) {
+  const { list } = writing.use((state) => state.signatures);
+  const signature = writing.use((state) => state.signature);
+  const id = useId();
+  if (list.length === 0) return null;
+  return (
+    <span className="signature-choice">
+      <label htmlFor={id}>Signature:</label>
+      <select
+        id={id}
+        value={signature}
+        onChange={({ target }) => writing.setSignature(target.value)}
+      >
+        <option value="">None</option>
+        {signature === editedSignature && (
+          <option value={editedSignature} disabled>
+            Edited
+          </option>
+        )}
+        {list.map((one) => (
+          <option key={one.id} value={one.id}>
+            {one.name}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+function Format({ writing }: { writing: Writing }) {
+  const format = writing.use((state) => state.format);
+  return <FormatBar format={format} carryOut={writing.carryOut} />;
 }
 
 function Notices({ writing }: { writing: Writing }) {
@@ -296,6 +345,7 @@ const questions = {
 function Questions({ writing }: { writing: Writing }) {
   const question = writing.use((state) => state.question);
   const isLinkAsked = writing.use((state) => state.isLinkAsked);
+  const isLaterAsked = writing.use((state) => state.isLaterAsked);
   if (question) {
     return (
       <Question
@@ -307,76 +357,25 @@ function Questions({ writing }: { writing: Writing }) {
       />
     );
   }
-  return isLinkAsked ? <LinkQuestion writing={writing} /> : null;
-}
-
-function LinkQuestion({ writing }: { writing: Writing }) {
-  const [link] = useState(() => writing.use.getState().format.link);
-  const [typed, setTyped] = useState(link.replace(/^mailto:/i, ''));
-  const [isWrong, setIsWrong] = useState(false);
-  const id = useId();
-  const finish = () => {
-    const address = readLink(typed);
-    if (address) writing.carryOut('link', address);
-    else setIsWrong(true);
-  };
+  if (isLaterAsked) {
+    return (
+      <LaterDialog
+        title="Send Later"
+        time={laterChoices(Date.now()).at(-1)?.at ?? Date.now()}
+        yes="Send Later"
+        onChoose={writing.sendAt}
+        onCancel={writing.closeLaterQuestion}
+        afterClosing={writing.focusText}
+      />
+    );
+  }
+  if (!isLinkAsked) return null;
   return (
-    <Modal
-      role="dialog"
-      className="question"
+    <LinkQuestion
+      link={writing.use.getState().format.link}
+      onAnswer={(address) => writing.carryOut('link', address)}
       onCancel={writing.closeLinkQuestion}
       afterClosing={writing.focusText}
-    >
-      {(titleId) => (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            finish();
-          }}
-        >
-          <h2 className="dialog-title" id={titleId}>
-            {link ? 'Change Link' : 'Add Link'}
-          </h2>
-          <input
-            data-first
-            type="text"
-            aria-label="Address"
-            aria-invalid={isWrong}
-            aria-describedby={isWrong ? id : undefined}
-            placeholder="https://example.com"
-            autoComplete="off"
-            spellCheck={false}
-            value={typed}
-            onFocus={({ target }) => target.select()}
-            onChange={({ target }) => {
-              setTyped(target.value);
-              setIsWrong(false);
-            }}
-          />
-          {isWrong && (
-            <p className="error" id={id} role="alert">
-              This is not the address of a website or a mail address.
-            </p>
-          )}
-          <div className="answers">
-            {link && (
-              <button
-                type="button"
-                className="other-answer"
-                onClick={() => writing.carryOut('link', '')}
-              >
-                Remove Link
-              </button>
-            )}
-            <button type="button" onClick={writing.closeLinkQuestion}>
-              Cancel
-            </button>
-            <button type="submit" className="main-answer">
-              {link ? 'Change' : 'Add'}
-            </button>
-          </div>
-        </form>
-      )}
-    </Modal>
+    />
   );
 }

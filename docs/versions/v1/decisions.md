@@ -174,3 +174,26 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: on a Mac the whole-app tests choose the menu item of a shortcut themselves, after the page has heard the keys, because macOS does not pass made-up keys on to the menu bar. A person tries the shortcuts on a Mac.
 - 2026-12-25, stage 2: the checks on GitHub may take longer, 45 minutes on Linux and 60 on a Mac, because stage 2 has five times as many whole-app tests and they run one after the other.
 - 2026-12-25, stage 2: throwing unchanged drafts away when the engine starts may fail without a word. Mail works without it, and the next start tries again.
+- 2026-12-25, stage 3: the time to send is kept twice: when the message goes next, and what the user chose. Only the second says that a message is for later, so an ordinary one that waits for its next try is not taken for it.
+- 2026-12-25, stage 3: another time for a message is one change in the database, and only of a message that still waits. It is never taken out and put in again, so there is no moment in which it could be lost or go twice.
+- 2026-12-25, stage 3: a chosen time is a moment. It is shown in the zone that the computer has now, so after a journey "8:00" can read "14:00", and the message goes when it was meant to.
+- 2026-12-25, stage 3: the engine looks at the clock at least once a minute while something waits, because a timer does not notice a clock that was set or a Mac that slept.
+- 2026-12-25, stage 3: a message counts as sent later than planned from 2 minutes on. The user is told once for all of them, when the last of them has gone.
+- 2026-12-25, stage 3: nobody is asked at quitting when only messages for later are left. When something else waits as well, one line of that question names them.
+- 2026-12-25, stage 3: "This Evening" is there before 17:00 only, because an hour later it would be nearly now. The days and times of the menu are those of the moment in which it was opened.
+- 2026-12-25, stage 3: the settings keep the signatures as cleaned HTML with their pictures inside, up to 150,000 characters for each and 50 of them, so that nothing has to be loaded when a message begins.
+- 2026-12-25, stage 3: a signature in a message has a mark in the text and in the draft. The user's change is found by comparing it with what was put in, so typing in it and undoing that leaves it a signature.
+- 2026-12-25, stage 3: a signature that the user has taken out stays out when From changes, and one that was chosen in the menu changes with From like the usual one.
+- 2026-12-25, stage 3: changing or removing a signature in the settings changes no message that is open or a draft.
+- 2026-12-25, stage 3: other addresses belong to an account and have its server and password. The engine refuses the same addresses as the form does, and the form asks with the rule that sending uses.
+- 2026-12-25, stage 3: a closed draft keeps an address that was removed until it is opened. Then it goes on with the account's own address, and the window says so.
+- 2026-12-25, stage 3: the engine keeps the people for completion in memory and in a small table that is written as mail comes. Reading them from the headers of 100,000 messages took up to 115 ms for each letter.
+- 2026-12-25, stage 3: those whom the user has written to are found in the outbox and in Sent. Mail in Drafts, Junk and Trash counts for nothing.
+- 2026-12-25, stage 3: a person who was removed from the suggestions comes back when the user writes to them again. The list of those removed is in `outbox.db`, because `cache.db` can be thrown away.
+- 2026-12-25, stage 3: who is a recipient of the message already is not suggested for it.
+- 2026-12-25, stage 3: of a `mailto:` link the window for writing reads the five fields itself. The main process only looks whether it is such a link and how long it is, so a hostile link is taken apart in a process that can do nothing.
+- 2026-12-25, stage 3: a `mailto:` link is read up to 100,000 characters, 100 recipients and 1,000 characters of subject. The window says when something was left out.
+- 2026-12-25, stage 3: ten links at most wait for the app to be ready or for windows to open. More of them would only be a page that opens windows.
+- 2026-12-25, stage 3: the page of the settings may show the editor's frame, because signatures are written there. That frame has the same policy as in the windows for writing, and no script runs in it.
+- 2026-12-25, stage 3: asking macOS for the mail links can end in a question of the system that is answered later. So the settings look again each time their window comes to the front.
+- 2026-12-25, stage 3: new settings are a page "Composing", beside "Writing", so that the other part of this stage can add to the pages that exist.

@@ -61,6 +61,7 @@ function Chosen({ message, outbox }: { message: OutboxMessage; outbox: OutboxWin
                 type="button"
                 onClick={() => {
                   if (action === 'delete') outbox.remove(message);
+                  else if (action === 'send-later') outbox.chooseTime(message);
                   else void outbox.act(message.id, action).then(() => focusLost());
                 }}
               >

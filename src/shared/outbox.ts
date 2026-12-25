@@ -78,6 +78,8 @@ export interface OutboxMessage {
   savedAt: number;
   /** When it goes or is tried again. Null when no time is set. */
   nextAt: number | null;
+  /** The time that the user chose with Send Later. Only there when they did. */
+  plannedAt?: number;
   /** Why it is not sent yet: the server's own words, or the app's if the server gave none. */
   reason: string | null;
   /** The account's sign-in was refused. The message goes when the sign-in is repeated. */
@@ -149,6 +151,10 @@ export type OutboxAction = (typeof outboxActions)[number];
 /** Not sent to everybody yet. Such a message stays in the outbox. */
 export const isUnsent = ({ state }: Pick<OutboxMessage, 'state'>) =>
   !['accepted', 'confirmed', 'given-up'].includes(state);
+
+/** The user wants it to go later, and that time has not come. */
+export const isForLater = ({ state, plannedAt }: OutboxMessage) =>
+  state === 'waiting' && plannedAt !== undefined;
 
 /** Without the user nothing more happens, or it did not arrive and the user may not know. */
 export const needsUser = (message: OutboxMessage) =>

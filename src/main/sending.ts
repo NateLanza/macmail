@@ -1,6 +1,7 @@
 import { type BrowserWindow, dialog, Menu, type Notification } from 'electron';
 import { z } from 'zod';
 import { eventChannels, type OutboxCalls, pages } from '../shared/bridge.ts';
+import { CallError } from '../shared/callError.ts';
 import {
   type DemoServerMode,
   type OutboxAlert,
@@ -9,7 +10,7 @@ import {
   outboxActions,
 } from '../shared/outbox.ts';
 import { product } from '../shared/product.ts';
-import { type Arguments, answerCalls } from './calls.ts';
+import { type Arguments, answerCalls, timeToSend } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
 import { showDemoServers } from './menu.ts';
 import { OutboxNotices } from './outboxNotices.ts';
@@ -32,6 +33,7 @@ export const outboxArguments: Arguments<OutboxCalls> = {
   outbox: z.tuple([]),
   sendingHistory: z.tuple([messageId]),
   actOnSending: z.tuple([messageId, z.enum(outboxActions)]),
+  sendLater: z.tuple([messageId, timeToSend]),
   skipFinishing: z.tuple([]),
 };
 
@@ -73,6 +75,15 @@ export class Sending {
         const draft = await engine.request('actOnSending', { id, action });
         if (draft !== null) await writing.open(draft);
       },
+      sendLater: async (_, id, at) => {
+        try {
+          await engine.request('sendLater', { id, at });
+          return true;
+        } catch (error) {
+          if (error instanceof CallError && error.code === 'too-late') return false;
+          throw error;
+        }
+      },
       skipFinishing: async () => this.#quitting.skip(),
     });
   }
@@ -87,6 +98,10 @@ export class Sending {
 
   alert(alert: OutboxAlert, message: OutboxMessage): Notification {
     return this.#notices.show(alert, message);
+  }
+
+  missed(messages: readonly OutboxMessage[]): Notification {
+    return this.#notices.showMissed(messages);
   }
 
   /** From now on an id can stand for another message. */

@@ -35,6 +35,8 @@ export interface Headers {
   messageId: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Whether it went to many, as a mailing list does. */
+  isBulk?: boolean;
 }
 
 export interface FolderMessage {
@@ -210,8 +212,8 @@ export class Cache {
     const addMessage = this.#database.prepare(`
       INSERT INTO messages (
         account, gmail_id, date, size, has_attachments, subject, sender, recipients, cc, bcc,
-        reply_to, sent_at, header_id, in_reply_to, reference_ids
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        reply_to, sent_at, header_id, in_reply_to, reference_ids, is_bulk
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     // The server's count had it already, and what the user sees of it is counted elsewhere.
     const countHidden = this.#database.prepare(`
       UPDATE folders SET total_shift = total_shift - 1, unread_shift = unread_shift - ?
@@ -253,6 +255,7 @@ export class Cache {
         headers.messageId,
         headers.inReplyTo,
         headers.references.join(' '),
+        Number(headers.isBulk ?? false),
       );
       addPlace.run(folderId, uid, text, isDeleted(text), lastInsertRowid);
     }

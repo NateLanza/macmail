@@ -1,3 +1,5 @@
+import { isPictureData, isPictureType } from '../shared/pictures.ts';
+
 /** An address in HTML cannot have these signs as they are. All others are for old mail programs. */
 const inAddress = (id: string) =>
   id.replace(/[\s%"'<>()\\&]/g, (sign) => `%${sign.charCodeAt(0).toString(16).padStart(2, '0')}`);
@@ -38,3 +40,44 @@ export class Pictures {
 
 /** A name for a new picture. Mail programs want it to look like an address. */
 export const newContentId = () => `${crypto.randomUUID()}@macmail`;
+
+/** Undefined for what is no picture that can be shown. */
+export async function sizeOfPicture(
+  picture: Blob,
+): Promise<{ width: number; height: number } | undefined> {
+  try {
+    const bitmap = await createImageBitmap(picture);
+    const { width, height } = bitmap;
+    bitmap.close();
+    return { width, height };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The picture in an address of its own, for a text that keeps its pictures inside. */
+export async function readPicture(file: File) {
+  const size = isPictureType(file.type) ? await sizeOfPicture(file) : undefined;
+  if (!size) return undefined;
+  const reader = new FileReader();
+  const address = await new Promise<string>((resolve) => {
+    reader.addEventListener('loadend', () => resolve(String(reader.result ?? '')));
+    reader.readAsDataURL(file);
+  });
+  return isPictureData(address) ? { address, ...size } : undefined;
+}
+
+export function askForFiles(isForPicture: boolean, take: (files: File[]) => void): void {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  if (isForPicture) input.accept = 'image/*';
+  input.hidden = true;
+  input.addEventListener('change', () => {
+    take([...(input.files ?? [])]);
+    input.remove();
+  });
+  input.addEventListener('cancel', () => input.remove());
+  document.body.append(input);
+  input.click();
+}
