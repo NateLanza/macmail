@@ -386,7 +386,8 @@ test('All Inboxes with 100,000 messages opens in under 200 ms, and no row stays 
     await list(window).evaluate((element, place) => {
       element.scrollTo(0, element.scrollHeight * place);
     }, place);
-    await window.waitForTimeout(500);
+    // Long enough to see many frames also where only 40 are drawn in a second, as on GitHub's Mac.
+    await window.waitForTimeout(1_000);
     await reportEmptyRows(window, `Jump to ${place}`);
   }
 });
