@@ -178,6 +178,7 @@ test('a message with several labels is in the list of flagged messages once', as
   await row(window, 'Many labels').click();
   await button('Flag').click();
   await button('Move To').click();
+  await expect(window.getByRole('dialog').getByRole('combobox')).toBeFocused();
   await window.keyboard.type('travel');
   await window.keyboard.press('Enter');
   await expect(notice('Moved 1 message to Travel')).toBeVisible();

@@ -222,6 +222,9 @@ test('in the smallest window only the title of the list is cut off', async () =>
     BrowserWindow.getAllWindows()[0]?.setContentSize(700, 420),
   );
   await expect.poll(() => window.evaluate('innerWidth')).toBe(700);
+  // The panes get their new widths a moment after the window.
+  const sidebar = window.getByRole('separator', { name: 'Width of the sidebar' });
+  await expect(sidebar).toHaveAttribute('aria-valuenow', '180');
   const seen = await window.evaluate<{
     isCut: boolean;
     title: number;

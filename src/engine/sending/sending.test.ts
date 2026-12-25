@@ -130,7 +130,8 @@ test('the server gets what was handed in, and learns of Bcc only in the envelope
   await reaches(id, 'confirmed');
   const [taken] = fake.smtp.taken;
   expect(taken?.to).toEqual(['kim@example.com', 'secret@example.com']);
-  expect(String(taken?.source)).not.toMatch(/secret|Nobody|bcc/i);
+  // The names that a message is given are random, so letters inside a line can be any.
+  expect(String(taken?.source)).not.toMatch(/secret|Nobody|^bcc/im);
   expect(history(id).message.recipients.map(({ kind }) => kind)).toEqual(['to', 'bcc']);
   const read = await PostalMime.parse(taken?.source ?? '');
   expect([read.text?.trim(), read.html?.trim()]).toEqual([mail.text, mail.html]);
