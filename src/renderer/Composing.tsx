@@ -1,6 +1,6 @@
 import { useEffect, useId } from 'react';
 import type { SettingsView } from '../shared/settings.ts';
-import { Switch } from './Fields.tsx';
+import { Switch, Time } from './Fields.tsx';
 import { type SettingsStore, sections } from './settingsWindow.ts';
 import { oneLine } from './words.ts';
 
@@ -42,6 +42,14 @@ export function Composing({ settings, view: { settings: values, accounts } }: Co
           This counts where no account is shown. Otherwise they come from the one that is shown.
         </p>
       </div>
+      <Time
+        label="Time to undo sending"
+        value={values.undoSending}
+        choices={[0, 5, 10, 20, 30, 60]}
+        onChange={(undoSending) => void settings.change({ undoSending })}
+      >
+        A message waits this long after you send it, and until then you can take it back.
+      </Time>
       <Switch
         label="Check spelling while typing"
         isOn={values.checksSpelling ?? true}

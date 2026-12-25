@@ -11,6 +11,7 @@ import {
 import { join } from 'node:path';
 import { validateStorage } from 'imapkit';
 import { startGmailFake } from '../fakes/gmail.ts';
+import { type PictureServer, startPictureFake } from '../fakes/pictures.ts';
 import type { FakeOptions, FakeServer, FakeState } from '../fakes/server.ts';
 import { PostOffice, type SmtpFault } from '../fakes/smtp.ts';
 import { startZohoFake } from '../fakes/zoho.ts';
@@ -62,6 +63,8 @@ export class Demo {
   /** The state of each server that is off. */
   readonly #off = new Map<string, FakeState>();
   readonly #post = new PostOffice();
+  /** Undefined while it is off. */
+  #pictures: PictureServer | undefined;
   #mode: DemoServerMode;
   #lastChange: Promise<void> = Promise.resolve();
 
@@ -89,14 +92,18 @@ export class Demo {
     mkdirSync(directory, { recursive: true });
 
     const servers = new Map<string, FakeServer>();
-    const engine = new MailEngine({ cachePath: join(directory, 'cache.db'), clock });
+    const engine = new MailEngine({
+      ...{ cachePath: join(directory, 'cache.db'), clock, allowsPicturesFromHere: true },
+    });
     const demo = new Demo(options, engine, servers);
     try {
+      await demo.#startPictures();
       for (const [index, account] of accounts.entries()) {
         const state = states[index];
         await demo.#startServer(account, state ? { state } : {});
         if (!areServersOn || demo.mode === 'offline') await demo.#stopServer(account.id);
       }
+      if (demo.mode === 'offline') await demo.#stopPictures();
       onEngine?.(engine);
       for (const { id, kind } of accounts) {
         const { host, port, user, password, smtp } = demo.#server(id);
@@ -126,6 +133,7 @@ export class Demo {
   async stop(): Promise<void> {
     await this.#lastChange;
     await this.engine.stop();
+    await this.#stopPictures();
     for (const { id } of accounts) {
       if (this.#servers.has(id) && !this.#off.has(id)) await this.#stopServer(id);
     }
@@ -145,6 +153,7 @@ export class Demo {
       const server = await this.switchServer(id, mode !== 'offline');
       server.smtp.failAlways(...faults[mode]);
     }
+    await (mode === 'offline' ? this.#stopPictures() : this.#startPictures());
     // Otherwise it would show only when the next try is due.
     this.engine.networkReturned();
   }
@@ -164,6 +173,24 @@ export class Demo {
     return this.#server(id);
   }
 
+  /** On the same port each time, because the demo's mail names it. */
+  async #startPictures(): Promise<void> {
+    if (this.#pictures) return;
+    const path = join(this.#options.directory, 'pictures.txt');
+    try {
+      this.#pictures = await startPictureFake(readPort(path));
+      saveWhole(path, String(this.#pictures.port));
+    } catch {
+      // Another program has the port now. Then the pictures of one message cannot be loaded.
+    }
+  }
+
+  async #stopPictures(): Promise<void> {
+    const server = this.#pictures;
+    this.#pictures = undefined;
+    await server?.stop();
+  }
+
   async #startServer(
     { id, startFake }: DemoAccount,
     options: Pick<FakeOptions, 'state' | 'port' | 'smtpPort'>,
@@ -175,6 +202,7 @@ export class Demo {
     const started = await startFake({
       now: () => clock.now(),
       post: this.#post,
+      ...(this.#pictures ? { pictures: this.#pictures.address } : {}),
       ...options,
       onChanged: () => {
         // Once for all changes of a command, and before its answer can reach a mail program. What
@@ -220,6 +248,16 @@ function readMode(path: string): DemoServerMode {
     // It was never changed.
   }
   return 'working';
+}
+
+/** Zero, which stands for any that is free, when there is none yet. */
+function readPort(path: string): number {
+  try {
+    const port = Number(readFileSync(path, 'utf8'));
+    return Number.isInteger(port) && port > 0 && port < 65_536 ? port : 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** Undefined when there is none, or when it cannot be used. */

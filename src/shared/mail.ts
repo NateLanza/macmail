@@ -114,6 +114,24 @@ export interface MessageDetails extends MessageSummary {
   downloaded: boolean;
 }
 
+/** A message that has come into the Inbox of an account. */
+export interface NewMessage {
+  id: number;
+  account: string;
+  from: Address[];
+  subject: string;
+}
+
+/** Messages that came in at a time and are unread, newest first. */
+export interface NewMail {
+  messages: NewMessage[];
+  /** They came while the app was closed or had no connection. */
+  isAfterGap: boolean;
+}
+
+/** What to go to for a notification: its message, or the newest that it is about. */
+export type NewMailTarget = Pick<NewMessage, 'id' | 'account'>;
+
 /** What a user can do with messages in the folder they are looking at. */
 export type MailAction =
   | {

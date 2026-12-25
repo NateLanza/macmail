@@ -2,7 +2,8 @@ import type { Bridge } from '../shared/bridge.ts';
 import type { CallFailure } from '../shared/callError.ts';
 import type { ConversationMessage, ListRow, Mailbox } from '../shared/lists.ts';
 import type { Account, MessageDetails, MessageSummary, ReadableMessage } from '../shared/mail.ts';
-import type { Layout } from './layout.ts';
+import type { MarksRead } from '../shared/settings.ts';
+import { createPictures, type MessagePictures } from './messagePictures.ts';
 
 export interface OpenMessage {
   id: number;
@@ -13,6 +14,8 @@ export interface OpenMessage {
   hasAllHeaders: boolean;
   isSource: boolean;
   source: string | undefined;
+  /** Undefined while it is not known that the message asks for any. */
+  pictures: MessagePictures | undefined;
 }
 
 /** The conversation in the pane, when it has more than one message. */
@@ -40,12 +43,22 @@ interface State {
   /** The message that is open, and in a conversation the one that commands for one message mean. */
   open: OpenMessage | undefined;
   thread: Thread | undefined;
-  layout: Layout;
+  isByConversation: boolean;
+  marksRead: MarksRead;
   isAvailable: boolean;
 }
 
 interface Options {
-  macmail: Pick<Bridge, 'conversation' | 'message' | 'readMessage' | 'source' | 'act'>;
+  macmail: Pick<
+    Bridge,
+    | 'conversation'
+    | 'message'
+    | 'readMessage'
+    | 'source'
+    | 'act'
+    | 'loadPictures'
+    | 'allowPicturesFrom'
+  >;
   store: {
     getState(): State;
     setState(change: Partial<Pick<State, 'open' | 'thread' | 'isAvailable'>>): void;
@@ -60,7 +73,7 @@ interface Options {
 /** How long to wait for the next arrow key before a message is downloaded. */
 const hurry = 150;
 /** How long a message is in sight until it counts as read. */
-const readAfter = 1_000;
+const readAfter = { 'at-once': 0, 'after-a-second': 1_000 } as const;
 /** How many unread messages of a conversation are unfolded at once, the newest. */
 const mostUnfolded = 10;
 
@@ -79,7 +92,7 @@ export function createReading(options: Options) {
 
   const blank = (id: number, summary: MessageSummary | undefined): OpenMessage => ({
     ...{ id, summary, details: undefined, body: undefined, failure: undefined },
-    ...{ hasAllHeaders: false, isSource: false, source: undefined },
+    ...{ hasAllHeaders: false, isSource: false, source: undefined, pictures: undefined },
   });
 
   const idsOf = (row: number) => get().list?.members.get(row) ?? [row];
@@ -124,7 +137,7 @@ export function createReading(options: Options) {
   async function readRow(): Promise<void> {
     const wanted = shown;
     if (!wanted) return;
-    if (get().layout.isByConversation) {
+    if (get().isByConversation) {
       const messages = await conversationOf(wanted.row);
       if (shown !== wanted) return;
       wanted.isBegun = true;
@@ -159,8 +172,8 @@ export function createReading(options: Options) {
   async function refresh(): Promise<void> {
     const wanted = shown;
     if (!wanted?.isBegun) return;
-    const { layout, thread, open } = get();
-    if (!layout.isByConversation) {
+    const { isByConversation, thread, open } = get();
+    if (!isByConversation) {
       if (!thread) return;
       set({
         thread: undefined,
@@ -245,7 +258,8 @@ export function createReading(options: Options) {
   /** To be called when the message can be seen. */
   function messageShown(id: number): void {
     forgetTimer(id);
-    if (settled.has(id)) return;
+    const { marksRead } = get();
+    if (settled.has(id) || marksRead === 'by-hand') return;
     const timer = setTimeout(() => {
       readTimers.delete(id);
       if (!openOne(id) || settled.has(id)) return;
@@ -253,7 +267,7 @@ export function createReading(options: Options) {
       const { list, thread } = get();
       const summary = thread?.messages.find((one) => one.id === id) ?? list?.rows.get(id);
       if (summary?.unread) markRead(id);
-    }, readAfter);
+    }, readAfter[marksRead]);
     readTimers.set(id, timer);
   }
 
@@ -289,6 +303,13 @@ export function createReading(options: Options) {
     set({ thread: { ...thread, hasFocus: !!focused }, ...(focused && { open: focused }) });
   }
 
+  const pictures = createPictures({
+    macmail,
+    read: (id) => openOne(id)?.pictures,
+    change: (id, pictures) => change(id, { pictures }),
+    tell,
+  });
+
   function toggleHeaders(id = get().open?.id): void {
     const open = id === undefined ? undefined : openOne(id);
     if (open) change(open.id, { hasAllHeaders: !open.hasAllHeaders });
@@ -312,8 +333,8 @@ export function createReading(options: Options) {
    * the user has not written.
    */
   async function answered(row: number): Promise<number> {
-    const { layout, open, thread, accounts } = get();
-    if (!layout.isByConversation) return row;
+    const { isByConversation, open, thread, accounts } = get();
+    if (!isByConversation) return row;
     const isShown = shown?.row === row;
     if (isShown && thread?.hasFocus && open) return open.id;
     const messages = isShown && thread ? thread.messages : await conversationOf(row);
@@ -336,6 +357,9 @@ export function createReading(options: Options) {
     toggleHeaders,
     toggleSource,
     answered,
+    picturesFound: pictures.found,
+    loadPictures: pictures.load,
+    loadPicturesAlways: pictures.loadAlways,
     /** The user has said whether these are read, so nothing is marked by itself. */
     settle: (ids: readonly number[]) => {
       for (const id of ids) settled.add(id);

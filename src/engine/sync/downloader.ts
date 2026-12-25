@@ -56,12 +56,18 @@ export class Downloader {
   /** Places where the server had no body to give, so that they are not asked for in a circle. */
   readonly #emptyPlaces = new Set<string>();
   #hasRemoved = true;
+  /** The new mail in the Inbox that nobody has asked for yet, by ids. */
+  #arrivals: number[] = [];
+  /** The newest message in the cache when the last two checks began, the later one first. */
+  #began: [number, number];
   /** A change was made on the server since it said what it has. */
   #isOutdated = false;
 
   constructor(options: Options) {
     this.#options = options;
     this.#cache = options.cache;
+    const last = this.#cache.lastMessageId();
+    this.#began = [last, last];
   }
 
   /** How many headers and bodies are still to be downloaded in the background. */
@@ -69,6 +75,11 @@ export class Downloader {
     let count = this.#missingBodies().length;
     for (const { recent, older } of this.#backlogs.values()) count += recent.length + older.length;
     return count;
+  }
+
+  /** What has come into the Inbox since this was last called. */
+  takeArrivals(): number[] {
+    return this.#arrivals.splice(0);
   }
 
   /** Brings the folder list up to date and returns the folders' states, by path. */
@@ -96,6 +107,7 @@ export class Downloader {
   async check(client: ImapFlow, lister: FolderLister): Promise<boolean> {
     const { account, changes, onChanged } = this.#options;
     this.#isOutdated = false;
+    this.#began = [this.#cache.lastMessageId(), this.#began[0]];
     const done = changes.done(account);
     const states = await this.listFolders(lister);
     const cached = this.#cache.folders(account);
@@ -238,6 +250,10 @@ export class Downloader {
       for (const batch of batches(arrivals)) {
         await this.#saveHeaders(client, folder.id, folder.path, now.uidValidity, batch);
         isChanged = true;
+        if (folder.role === 'inbox') {
+          const ids = [...this.#cache.messagesAt(folder.id, batch).values()].map(({ id }) => id);
+          this.#arrivals.push(...this.#cache.comeIn(ids, ...this.#began));
+        }
         await this.#break(client);
         // Without saving the state, so that the next check looks here again.
         if (this.#isOutdated) return isChanged;

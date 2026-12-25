@@ -1,4 +1,4 @@
-import { contentId, isPictureData } from '../shared/pictures.ts';
+import { contentId, isPictureData, pictureAddress } from '../shared/pictures.ts';
 
 export interface CleanedCss {
   css: string;
@@ -24,15 +24,20 @@ const loaders = new Set(['image-set(', '-webkit-image-set(', 'image(', 'src(', '
 
 /**
  * Takes out of a style everything that would be loaded from elsewhere, and puts the pictures of
- * the message in their places. It reads the style once from the beginning to the end. The frame's
- * policy would not load anything either, so a trick that gets past this shows nothing.
+ * the message in their places, by their content ids or their web addresses. `addresses` is given
+ * those of the pictures that can be loaded, as `pictureAddress` writes them. It reads the style
+ * once from the beginning to the end. The frame's policy would not load anything either, so a
+ * trick that gets past this shows nothing.
  */
 export function cleanCss(
   style: string,
   pictures: ReadonlyMap<string, string> = new Map(),
+  addresses = new Set<string>(),
 ): CleanedCss {
   let css = '';
   let remote = 0;
+  /** Inside what names a font, or in a rule before its bracket, no address is that of a picture. */
+  let isNoPicture: { until: string } | undefined;
   let at = 0;
   /** While something is left out: what has been read of it, and how deep in brackets it is. */
   let left: { isImport: boolean; text: string; depth: number } | undefined;
@@ -52,12 +57,16 @@ export function cleanCss(
       const [, double, single, plain = ''] = urlEnd.exec(style) ?? [];
       at = urlEnd.lastIndex;
       const address = decodeEscapes(double ?? single ?? plain.replace(/^["']/, '')).trim();
-      const picture = pictures.get(contentId(address) ?? '');
+      const web = isRemote(address) && !isNoPicture ? pictureAddress(address) : undefined;
+      const picture = pictures.get(contentId(address) ?? web ?? '');
       if (left) {
         left.text += ` ${address}`;
         continue;
       }
-      if (isRemote(address)) remote += 1;
+      if (isRemote(address) && !picture) {
+        remote += 1;
+        if (web !== undefined) addresses.add(web);
+      }
       // A name in quotes cannot end early: these addresses have no quote in them.
       const shown = picture ?? (isPictureData(address) ? encodeQuotes(address) : undefined);
       kept = shown ? `url("${shown}")` : 'none';
@@ -65,6 +74,9 @@ export function cleanCss(
       // The message is on white whatever the system's setting is, so its dark colors must not come.
       kept = 'no-color-scheme';
     }
+
+    if (name.startsWith('@')) isNoPicture = { until: name === '@font-face' ? '}' : '{;' };
+    else if (isNoPicture?.until.includes(part)) isNoPicture = undefined;
 
     if (left) {
       left.text += decodeEscapes(part);

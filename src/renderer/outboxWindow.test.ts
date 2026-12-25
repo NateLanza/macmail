@@ -46,6 +46,9 @@ beforeEach(async () => {
   const macmail = {
     accounts: async () => [],
     drafts: async () => [],
+    readingSettings: async () => ({ marksRead: 'after-a-second', isByConversation: true }),
+    onReadingSettings: () => () => {},
+    onNewMailChosen: () => () => {},
     setMenuState: async () => {},
     outbox: async () => view,
     actOnSending: act,

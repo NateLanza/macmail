@@ -21,10 +21,10 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 | Part | Folder | Does |
 |---|---|---|
 | Main process | `src/main/` | windows, menus, notifications, the Keychain, saving attachments, opening links, and what a window is allowed to reach |
-| Engine | `src/engine/` | the databases and every mail connection, and the demo with its fake servers. A crash in a window cannot take a message with it |
+| Engine | `src/engine/` | the databases, every mail connection, the pictures of messages from the internet, and the demo with its fake servers. A crash in a window cannot take a message with it |
 | Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
 
-`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, `smtp.ts` takes the mail that is sent, and `bounceReports.ts` writes what comes back when somebody does not exist, which is anybody at `bounce.example`. `gmailThreads.ts` and `searchText.ts` add thread ids and the search in encoded text.
+`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, `smtp.ts` takes the mail that is sent, and `bounceReports.ts` writes what comes back when somebody does not exist, which is anybody at `bounce.example`. `pictures.ts` is the web server with the pictures of one message. `gmailThreads.ts` and `searchText.ts` add thread ids and the search in encoded text.
 
 The engine has two databases. `src/engine/cache/` is for `cache.db`, which can be downloaded again, and `src/engine/sync/` keeps it like the server. `src/engine/sending/` is for `outbox.db`, which holds the drafts, the messages to send and the history of those that were sent, and which the app never deletes:
 
@@ -43,7 +43,19 @@ The engine has two databases. `src/engine/cache/` is for `cache.db`, which can b
 
 `src/engine/sync/sentFolder.ts` finds copies in Sent and files our own, and `draftsFolder.ts` beside it does what drafts need in Drafts and Trash. `src/engine/draftStarter.ts` makes drafts from messages of the mail folders, and `src/engine/errands.ts` marks those that were answered. `src/engine/people.ts` finds the people who are offered while a recipient is typed.
 
-A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy, once. The menu commands are listed in `src/shared/commands.ts`.
+A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy, once. More about reading a message:
+
+| File | Does |
+|---|---|
+| `src/shared/pictures.ts` | what counts as a picture and as the address of one |
+| `src/engine/remotePictures.ts` | the only place that asks web servers for something: the pictures of a message, and what is refused |
+| `src/engine/messagePictures.ts` | whether that is allowed without asking |
+| `src/renderer/messagePictures.ts` | what the window knows about the pictures of an open message |
+| `src/renderer/measuring.ts`, `measuring.html` | how high a message is, and how wide for the paper |
+| `src/renderer/printing.ts`, `src/main/printing.ts` | which message is printed with which head, and the hidden window for it |
+| `src/shared/messageStyle.ts` | what every message begins with, wherever it is laid out |
+
+New mail is found by `src/engine/sync/downloader.ts` and told by `src/engine/newMail.ts`. In `src/main/`, `newMailText.ts` says what a notification says, `newMailNotices.ts` shows it, and `unreadCount.ts` keeps the number in the Dock. The menu commands are listed in `src/shared/commands.ts`.
 
 Lists, conversations and folders have these parts:
 
@@ -74,7 +86,7 @@ What becomes of a message after the user has pressed Send:
 | `src/renderer/outboxWords.ts` | what is said about each state, and which buttons it has |
 | `OutboxList.tsx`, `OutboxPane.tsx`, `SendingNotices.tsx` beside it | the list, the message with its history, and the notices with "Undo" |
 
-The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `OtherAddresses.tsx`, `AccountCheck.tsx`, `Composing.tsx`, `Signatures.tsx`, `SignatureEditor.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
+The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `OtherAddresses.tsx`, `AccountCheck.tsx`, `Reading.tsx`, `Composing.tsx`, `Signatures.tsx`, `SignatureEditor.tsx`, `Pasting.tsx` and `Notifications.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
 Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. It also saves, holds and closes them all before the app quits or shows other accounts. The text is edited with Squire, in a frame where no script runs, by the page around it:
 

@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { contentId, isPictureData } from '../shared/pictures.ts';
+import { contentId, isPictureData, pictureAddress } from '../shared/pictures.ts';
 import { cleanCss, isRemote, namesRemote } from './cleanCss.ts';
 
 export interface CleanedHtml {
@@ -7,6 +7,8 @@ export interface CleanedHtml {
   html: string;
   /** How many pictures, style sheets and fonts of other computers were taken out. */
   remotePictures: number;
+  /** Those of them that are pictures and can be loaded, each once. */
+  addresses: string[];
 }
 
 /** The attributes of an element as they were, or the `text` of a style sheet. */
@@ -25,6 +27,9 @@ const unwanted = (
  *
  * This is the first of two walls. The frame that shows the result has to hold without it.
  *
+ * `pictures` has what is shown, as `data:` addresses: the pictures of the message by their content
+ * ids, and those that were loaded from the internet by the address that `addresses` gave for them.
+ *
  * For a quote, `takenOut` is filled with what was taken out, so that it can be sent as it was. The
  * attribute then says where in it an element has its own.
  */
@@ -34,13 +39,14 @@ export function cleanHtml(
   takenOut?: Map<string, TakenOut>,
 ): CleanedHtml {
   let remotePictures = 0;
+  const addresses = new Set<string>();
   const wholeStyles = new WeakMap<Node, string>();
   const purify = DOMPurify(window);
 
   const style = (text: string) => {
-    const { css, remote } = cleanCss(text, pictures);
-    remotePictures += remote;
-    return { css, remote };
+    const cleaned = cleanCss(text, pictures, addresses);
+    remotePictures += cleaned.remote;
+    return cleaned;
   };
 
   purify.addHook('uponSanitizeElement', (node, { tagName }) => {
@@ -61,12 +67,15 @@ export function cleanHtml(
     for (const name of ['src', 'background']) {
       const address = element.getAttribute(name);
       if (address === null) continue;
+      const web = isRemote(address) ? pictureAddress(address) : undefined;
       const shown =
-        pictures.get(contentId(address) ?? '') ?? (isPictureData(address) ? address : undefined);
+        pictures.get(contentId(address) ?? web ?? '') ??
+        (isPictureData(address) ? address : undefined);
       if (shown) element.setAttribute(name, shown);
       else element.removeAttribute(name);
       if (!shown && isRemote(address)) {
         isMarked = true;
+        if (web !== undefined) addresses.add(web);
         taken[name] = address;
       }
     }
@@ -109,6 +118,7 @@ export function cleanHtml(
       FORBID_ATTR: ['action', 'cite', 'download', 'ping', 'poster', 'target'],
     }),
     remotePictures,
+    addresses: [...addresses],
   };
 }
 

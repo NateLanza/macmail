@@ -32,7 +32,7 @@ export function Dialogs({ mail, outbox }: { mail: MailWindow; outbox: OutboxWind
       <Question
         key="deleting-forever-off"
         title="Deleting forever is turned off"
-        text="Nothing was deleted. You can allow it in Settings, under Writing."
+        text="Nothing was deleted. You can allow it in Settings, under Reading."
         yes="Open Settings…"
         answer={dialog.answer}
         afterClosing={focusList}

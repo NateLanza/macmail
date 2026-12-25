@@ -110,6 +110,10 @@ form .problem {
   max-width: 440px;
 }
 
+.chosen-accounts {
+  padding-inline-start: 20px;
+}
+
 h1 + .setting {
   margin-top: 0;
 }
@@ -479,4 +483,34 @@ legend {
 
 .signature-form .problem {
   margin: 8px 20px;
+}
+
+/* The senders whose pictures are always loaded */
+
+.senders {
+  max-width: 440px;
+  margin-top: 14px;
+}
+
+.senders h2 {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.senders h2:focus {
+  outline: none;
+}
+
+.senders ul {
+  list-style: none;
+}
+
+.senders li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }

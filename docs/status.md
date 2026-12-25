@@ -12,7 +12,11 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 - one row for each conversation, with all its messages and the answers from Sent beside it. "Organize by Conversation" in the View menu turns that off;
 - a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at;
 - buttons above the list, and items in the View menu, that show only what is unread, flagged or has attachments;
-- a message with its pictures, links, attachments, headers and source;
+- a message with its pictures, links, attachments, headers and source. In a conversation each message is as high as it is, and only the whole pane scrolls;
+- pictures from the internet, when the user allows it: for one message, always for a sender, or always. In this version they can only come from this computer, as those of the demo's message "New prints this month" do. A demo from before gets that message with "Reset Demo Mail";
+- a larger or smaller text for messages, with Command-Plus, Command-Minus and Command-0, which is kept;
+- "Print…" in the File menu for the open message, with its subject, people, date and the names of its files;
+- a notification for new mail in an Inbox, which leads to the message, and the number of unread messages in the Dock. What came while the app was closed or offline is one notification;
 - archive, delete, junk, flag, read and move, from the toolbar, the menus, by shortcut and by dragging. A change that the server refuses is taken back and says why;
 - search in the mail that is downloaded, in every folder or in the open one, and then on the servers for what is not here;
 - folders are made, renamed and deleted from the menu of the sidebar and the Mailbox menu. Deleting one keeps its messages: in All Mail on Gmail, and in Trash elsewhere;
@@ -39,7 +43,9 @@ The settings are a window of their own, "Settings…" in the app's menu on a Mac
 - accounts: add one (Gmail, Zoho or another), change it, remove it, and choose between the demo and the own accounts. An account is saved only when the sign-in to both of its servers works, and this version can only reach servers on the same computer;
 - "Check This Account…" sends one test message from an account to itself, does everything with it that the app can do, saves and changes a draft, deletes both, and gives a report without anything private in it;
 - signatures, the account that new messages come from when none is shown, whether spelling is checked while typing, and whether MacMail opens mail links;
-- how often to check for mail, the time to undo sending, whether messages of own accounts can be deleted forever, and what pasted text keeps, with a sample.
+- how often to check for mail, the time to undo sending, and what pasted text keeps, with a sample;
+- for reading: conversations, when a message counts as read, pictures from the internet and the senders whose pictures are always loaded, and whether messages of own accounts can be deleted forever;
+- which accounts have notifications of new mail, and whether the Dock shows the number of unread messages.
 
 A password is encrypted with a key in the Keychain, and is refused where that is not possible.
 
@@ -63,10 +69,10 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 
 | Stage | What it brings | State |
 |---|---|---|
-| Setup | the repository, its checks, and an app that tests itself | in review |
+| Setup | the repository, its checks, and an app that tests itself | done |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
 | 2 | write and send, clean pasting, adding an account, a check of real accounts | built and tested on Linux; not yet looked at on a Mac |
-| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | in work. All up to and including mail links is built and tested on Linux. Pictures from the internet, printing, notifications of new mail and the settings for reading are missing |
+| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | built and tested on Linux; not yet looked at on a Mac |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
 
@@ -77,14 +83,18 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 ## Known gaps
 
 - Mail from Gmail that was downloaded before there were conversations is joined by its headers, and not as Gmail does it, until it is downloaded again.
-- A message that a conversation has open has a fixed height and scrolls inside, because its frame cannot tell the page how high it is.
+- A message that is higher than 100,000 pixels scrolls inside a conversation. So does one with parts that are placed by the height of the window.
 - A message that arrives in the moment between the last look into a folder and its deletion, some thousandths of a second, is deleted with it by a server that is not Gmail.
 - On a server without the command for moving, the messages of a deleted folder are copied to Trash and then removed. When the connection breaks between the two, they are in both places.
 - The messages of a deleted folder are downloaded again in Trash.
 - When a folder is renamed while the list of a folder inside it is open, the window goes to the Inbox of the account.
 - The search on the server takes the messages with the highest numbers in each folder as the newest. In a folder that was filled in another order, older ones can be among the 200.
 - The app has Electron's icon.
-- Remote pictures in mail are never loaded. They are counted and marked, and loading them when the user allows it comes with stage 3.
+- Pictures that a message names only in `srcset` or `image-set` are never loaded, nor are style sheets and fonts.
+- When pictures arrive, a message that is open alone begins at its top again.
+- Notifications of new mail and the number in the Dock have only been tried on Linux, and the system's window for printing not at all, because no test can answer it. A person has to try all three on a Mac, and Command-Plus.
+- When a message was not delivered, there is a notification from the Outbox and one for the server's report, which is new mail too.
+- When the server gives a folder new numbers, what came into it in the same moment has no notification.
 - Links inside a message to another place in the same message do nothing.
 - The main window and the settings have only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.

@@ -18,16 +18,17 @@ import type {
   MailEvent,
   MailFolder,
   MessageDetails,
-  MessagePage,
+  NewMailTarget,
   ReadableMessage,
-  SearchQuery,
-  SearchResults,
 } from './mail.ts';
 import type { OutboxAction, OutboxEvent, OutboxHistory, OutboxView } from './outbox.ts';
+import type { PictureAnswer } from './pictures.ts';
+import type { PrintedMessage } from './print.ts';
 import type { CheckId, CheckResult } from './selfTest.ts';
 import type {
   AccountDetails,
   NewAccount,
+  ReadingSettings,
   SettingsChange,
   SettingsEvent,
   SettingsView,
@@ -43,13 +44,8 @@ import type { WritingCalls, WritingEvents } from './writing.ts';
 export interface MailCalls {
   accounts(): Promise<Account[]>;
   folders(account: string): Promise<MailFolder[]>;
-  /** Newest first, at most 1,000 rows. */
-  page(account: string, folder: string, offset: number, limit: number): Promise<MessagePage>;
-  /** The ids of a whole folder, in the order of `page`. */
-  messageIds(account: string, folder: string): Promise<number[]>;
   /** Null when the message is gone. */
   message(id: number): Promise<MessageDetails | null>;
-  search(query: SearchQuery): Promise<SearchResults>;
   /** For at most 10,000 messages. Resolves with an id for `undo`. */
   act(account: string, folder: string, ids: number[], action: MailAction): Promise<string>;
   /** False when it cannot be undone any more. */
@@ -95,6 +91,15 @@ export interface MailCalls {
    * load. It holds until this window has shown a number of others.
    */
   showMessage(kind: MessageKind, html: string): Promise<string>;
+  /**
+   * Loads these pictures of a message from the internet. Unless the user has asked for them now,
+   * only where the settings allow it.
+   */
+  loadPictures(id: number, addresses: string[], isAsked: boolean): Promise<PictureAnswer>;
+  /** From now on the pictures of this sender are loaded without asking. */
+  allowPicturesFrom(address: string): Promise<void>;
+  /** Resolves when the system's window for printing is closed. */
+  printMessage(message: PrintedMessage): Promise<void>;
 
   /** Asks where to save it. False when the user cancelled. */
   saveAttachment(id: number, index: number): Promise<boolean>;
@@ -125,6 +130,9 @@ export interface MailCalls {
   accentColor(): Promise<string>;
   /** Opens the settings, at the password of an account when it is one of the user's own. */
   openSettings(account: string | null): Promise<void>;
+  readingSettings(): Promise<ReadingSettings>;
+  /** For the menu item, which changes the same setting as the settings window. */
+  organize(isByConversation: boolean): Promise<void>;
 }
 
 /** `text` follows the light or dark setting of the system. `html` is always on white. */
@@ -137,6 +145,9 @@ export interface MailEvents {
   onCommand(listener: (command: ChosenCommand) => void): () => void;
   /** The true address of the link under the pointer in a message, or an empty text. */
   onLinkTarget(listener: (address: string) => void): () => void;
+  onReadingSettings(listener: (settings: ReadingSettings) => void): () => void;
+  /** The user has clicked on a notification of new mail. */
+  onNewMailChosen(listener: (target: NewMailTarget) => void): () => void;
 }
 
 /** What the main window can ask about messages that are sent. */
@@ -221,14 +232,13 @@ export const pages = {
 
 /** What is inside the frame of a writing window, in which its text is edited. */
 export const writingFrame = 'writing-text.html';
+/** What is inside the frame of the main window in which messages are measured. */
+export const measuringFrame = 'measuring.html';
 
 export const mailCallNames = [
   'accounts',
   'folders',
-  'page',
-  'messageIds',
   'message',
-  'search',
   'act',
   'undo',
   'createFolder',
@@ -248,6 +258,9 @@ export const mailCallNames = [
   'readMessage',
   'source',
   'showMessage',
+  'loadPictures',
+  'allowPicturesFrom',
+  'printMessage',
   'saveAttachment',
   'saveAllAttachments',
   'previewAttachment',
@@ -261,6 +274,8 @@ export const mailCallNames = [
   'editText',
   'accentColor',
   'openSettings',
+  'readingSettings',
+  'organize',
 ] as const satisfies readonly (keyof MailCalls)[];
 
 export const outboxCallNames = [
@@ -318,6 +333,8 @@ export const eventChannels = {
   onMailEvent: 'event:mail',
   onCommand: 'event:command',
   onLinkTarget: 'event:link-target',
+  onReadingSettings: 'event:reading-settings',
+  onNewMailChosen: 'event:new-mail-chosen',
   onOutboxEvent: 'event:outbox',
   onSettingsEvent: 'event:settings',
   onCheckLine: 'event:check-line',

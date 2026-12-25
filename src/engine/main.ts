@@ -39,6 +39,12 @@ function listen(engine: MailEngine): void {
   engine.outbox.drafts.on('changed', (event) => {
     if (!event.draft || isUsers(event.draft)) tell({ type: 'draft', ...event });
   });
+  engine.on('new-mail', ({ messages, isAfterGap }) => {
+    const newMail = { messages: messages.filter(isUsers), isAfterGap };
+    if (newMail.messages.length > 0) {
+      process.parentPort.postMessage({ newMail } satisfies EngineNotice);
+    }
+  });
   listenToOutbox(engine);
 }
 
@@ -78,6 +84,8 @@ let check: AccountCheck | undefined;
 function apply(engine: MailEngine, isDemo: boolean): void {
   engine.checkEvery = settings.checkEvery * 1_000;
   engine.allowsDeletingForever = isDemo || settings.allowsDeletingForever;
+  engine.pictures.loadsAll = settings.loadsPictures === true;
+  engine.pictures.senders = settings.picturesFrom ?? [];
 }
 
 async function start(isNew = false): Promise<Demo | OwnAccounts> {
@@ -181,11 +189,7 @@ const handlers: Handlers = {
     });
   },
   folders: async ({ account }) => (await engine()).folders(account),
-  page: async ({ account, folder, offset, limit }) =>
-    (await engine()).page(account, folder, offset, limit),
-  messageIds: async ({ account, folder }) => (await engine()).messageIds(account, folder),
   message: async ({ id }) => (await engine()).message(id) ?? null,
-  search: async (query) => (await engine()).search(query),
   act: async ({ account, folder, ids, action }) =>
     (await engine()).act(account, folder, ids, action),
   undo: async ({ id }) => (await engine()).undo(id),
@@ -195,6 +199,7 @@ const handlers: Handlers = {
   placesToFile: async ({ mailbox, ids }) => (await engine()).placesToFile(mailbox, ids),
   conversation: async ({ mailbox, ids }) => (await engine()).conversation(mailbox, ids),
   countFlagged: async () => (await engine()).countFlagged(),
+  countUnread: async () => (await engine()).countUnread(),
   searchServers: async (query) => (await engine()).searchServers(query),
   stopServerSearch: async () => {
     (await engine()).stopServerSearch();
@@ -217,6 +222,8 @@ const handlers: Handlers = {
   },
   readMessage: async ({ id }) => readMessage(id, await (await engine()).body(id)),
   source: async ({ id }) => readSource(await (await engine()).body(id)),
+  loadPictures: async ({ id, addresses, isAsked }) =>
+    (await engine()).pictures.load(id, addresses, isAsked),
   attachments: async ({ id, index }) => readAttachments(await (await engine()).body(id), index),
   drafts: async () => (await drafts()).list().filter(isUsers),
   makeDraft: async ({ account }) => (await drafts()).make(account),

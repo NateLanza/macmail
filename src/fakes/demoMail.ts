@@ -1,5 +1,11 @@
 /** Invented mail for demo mode. Every person, company and address in it is made up. */
-import { gmailConversations, gmailUser, zohoConversations, zohoUser } from './demoConversations.ts';
+import {
+  gmailConversations,
+  gmailUser,
+  picturesFrom,
+  zohoConversations,
+  zohoUser,
+} from './demoConversations.ts';
 import { type Person, writeMessage } from './mime.ts';
 import type { FakeMessage } from './server.ts';
 
@@ -79,7 +85,7 @@ function build(
   });
 }
 
-export function gmailDemoMail(now: number): FakeMessage[] {
+export function gmailDemoMail(now: number, pictures?: string): FakeMessage[] {
   const folders: Folders = {
     inbox: ['INBOX'],
     // The Gmail fake puts everything outside Trash and Spam in All Mail.
@@ -91,7 +97,8 @@ export function gmailDemoMail(now: number): FakeMessage[] {
     templates: ['[Gmail]/Drafts'],
     snoozed: [],
   };
-  return build(now, gmailUser, folders, gmailConversations);
+  const more = pictures === undefined ? [] : [picturesFrom(pictures)];
+  return build(now, gmailUser, folders, [...gmailConversations, ...more]);
 }
 
 export function zohoDemoMail(now: number, hasArchive: boolean): FakeMessage[] {

@@ -46,10 +46,31 @@ const timeText = (seconds: number) => {
   return seconds === 60 ? '1 minute' : `${seconds / 60} minutes`;
 };
 
-export function Time({ label, value, choices, children, onChange }: TimeProps) {
-  const id = useId();
+export function Time({ value, choices, onChange, ...others }: TimeProps) {
   // Another value can be in the file, and is shown as it is.
   const all = [...new Set([...choices, value])].sort((a, b) => a - b);
+  return (
+    <Choice
+      {...others}
+      value={String(value)}
+      choices={all.map((one) => [String(one), timeText(one)])}
+      onChange={(chosen) => onChange(Number(chosen))}
+    />
+  );
+}
+
+interface ChoiceProps<T extends string> {
+  label: string;
+  value: T;
+  /** Each with what it is called. */
+  choices: readonly (readonly [value: T, text: string])[];
+  children: ReactNode;
+  onChange(value: T): void;
+}
+
+export function Choice<T extends string>(props: ChoiceProps<T>) {
+  const { label, value, choices, children, onChange } = props;
+  const id = useId();
   return (
     <div className="setting">
       <label htmlFor={id}>{label}</label>
@@ -57,11 +78,14 @@ export function Time({ label, value, choices, children, onChange }: TimeProps) {
         id={id}
         aria-describedby={`${id}-note`}
         value={value}
-        onChange={({ target }) => onChange(Number(target.value))}
+        onChange={({ target }) => {
+          const chosen = choices.find(([one]) => one === target.value);
+          if (chosen) onChange(chosen[0]);
+        }}
       >
-        {all.map((one) => (
+        {choices.map(([one, text]) => (
           <option key={one} value={one}>
-            {timeText(one)}
+            {text}
           </option>
         ))}
       </select>

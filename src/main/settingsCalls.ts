@@ -4,8 +4,14 @@ import { app, type BrowserWindow, clipboard, dialog } from 'electron';
 import { type AccountCheckReport, formatAccountReport } from '../shared/accountCheck.ts';
 import { pages, type SettingsCalls } from '../shared/bridge.ts';
 import { CallError } from '../shared/callError.ts';
-import type { EngineSetup } from '../shared/engineCalls.ts';
-import type { ListedAccount, SettingsView } from '../shared/settings.ts';
+import type { EngineSettings, EngineSetup } from '../shared/engineCalls.ts';
+import {
+  type ListedAccount,
+  mostPictureSenders,
+  type Settings,
+  type SettingsChange,
+  type SettingsView,
+} from '../shared/settings.ts';
 import { accentColor, answerCalls, settingsArguments } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
 import { alreadyThere, defaultSettings, type SettingsFile } from './settingsFile.ts';
@@ -37,15 +43,23 @@ export async function engineSetup(
     : await Promise.all(
         file.accounts.map(async (one) => ({ ...one, password: await file.password(one.id) })),
       );
-  const { checkEvery, allowsDeletingForever } = file.settings;
   return {
     directory: join(userData, showsDemo ? 'demo' : 'mail'),
     accounts,
-    settings: { checkEvery, allowsDeletingForever },
+    settings: engineSettings(file.settings),
   };
 }
 
-export function answerSettingsCalls(options: Options): void {
+const engineSettings = (settings: Settings): EngineSettings => {
+  const { checkEvery, allowsDeletingForever, loadsPictures = false, picturesFrom = [] } = settings;
+  return { checkEvery, allowsDeletingForever, loadsPictures, picturesFrom };
+};
+
+/** Answers the settings window. Gives back what the main window does with the same settings. */
+export function answerSettingsCalls(options: Options): {
+  change(change: SettingsChange): Promise<void>;
+  allowPicturesFrom(address: string): Promise<void>;
+} {
   const { engine, file, onAccounts, onChanged, showOtherAccounts } = options;
   let report: AccountCheckReport | undefined;
 
@@ -80,22 +94,31 @@ export function answerSettingsCalls(options: Options): void {
     return { settings, accounts, ownCount: own.length };
   };
 
+  const change = async (change: SettingsChange) => {
+    const { showsDemo = file.settings.showsDemo } = change;
+    if (showsDemo !== file.settings.showsDemo) {
+      await showOtherAccounts(() => file.change(change));
+    } else {
+      file.change(change);
+      // The same as in `giveToEngine`.
+      await engine.request('changeSettings', engineSettings(file.settings)).catch(() => {});
+    }
+    onChanged();
+  };
+
+  const allowPicturesFrom = async (address: string) => {
+    const others = file.settings.picturesFrom ?? [];
+    const sender = address.toLowerCase();
+    if (others.includes(sender)) return;
+    if (others.length >= mostPictureSenders) {
+      throw new CallError('failed', 'There are too many senders already. Remove some in Settings.');
+    }
+    await change({ picturesFrom: [...others, sender] });
+  };
+
   answerCalls<SettingsCalls>(pages.settings, settingsArguments, {
     settings: view,
-    changeSettings: async (_, change) => {
-      const { showsDemo = file.settings.showsDemo } = change;
-      if (showsDemo !== file.settings.showsDemo) {
-        await showOtherAccounts(() => file.change(change));
-      } else {
-        file.change(change);
-        const { checkEvery, allowsDeletingForever } = file.settings;
-        // The same as in `giveToEngine`.
-        await engine
-          .request('changeSettings', { checkEvery, allowsDeletingForever })
-          .catch(() => {});
-      }
-      onChanged();
-    },
+    changeSettings: (_, wanted) => change(wanted),
     resetPasting: async () => {
       file.change({ pasting: defaultSettings.pasting });
       onChanged();
@@ -166,6 +189,7 @@ export function answerSettingsCalls(options: Options): void {
     saveClipboard: (window) => saveClipboard(window),
     accent: async () => accentColor(),
   });
+  return { change, allowPicturesFrom };
 }
 
 /** For test samples of what other programs put on the clipboard. */

@@ -17,7 +17,33 @@ export interface Settings {
   newMessagesFrom?: string;
   /** Whether spelling is checked while the user types. It is, unless they turned it off. */
   checksSpelling?: boolean;
+  /** Whether pictures from the internet are loaded without asking. They are not, usually. */
+  loadsPictures?: boolean;
+  /** The senders whose pictures are loaded without asking, by their addresses in small letters. */
+  picturesFrom?: string[];
+  /** When a message that is open counts as read. After a second, unless they chose otherwise. */
+  marksRead?: MarksRead;
+  /** Whether the messages of a conversation are one row. They are, unless the user turned it off. */
+  isByConversation?: boolean;
+  /** The accounts whose new mail has notifications: all, unless they chose otherwise, or by ids. */
+  notifiesAbout?: 'all' | 'none' | string[];
+  /** Whether the Dock shows how many messages are unread. It does, unless they turned it off. */
+  showsUnreadCount?: boolean;
 }
+
+/** `by-hand` is only when the user says so. */
+export const marksReadChoices = ['at-once', 'after-a-second', 'by-hand'] as const;
+export type MarksRead = (typeof marksReadChoices)[number];
+
+/** What the main window has to know of the settings. */
+export type ReadingSettings = Required<Pick<Settings, 'marksRead' | 'isByConversation'>>;
+
+export const readingSettings = (settings: Settings): ReadingSettings => ({
+  marksRead: settings.marksRead ?? 'after-a-second',
+  isByConversation: settings.isByConversation ?? true,
+});
+
+export const mostPictureSenders = 1_000;
 
 /** In seconds. */
 export const settingLimits = {

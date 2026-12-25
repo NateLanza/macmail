@@ -698,19 +698,70 @@ progress {
 }
 
 .remote {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
   padding: 5px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--soft);
 }
 
+.remote-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
 .remote button {
-  margin-inline-start: 8px;
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
 }
 
 .message {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.message-frame,
+.measuring-frame {
+  border: none;
+  zoom: var(--zoom);
+}
+
+.message-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The message is laid out in it as in the other frame, so that its height can be measured. */
+.measuring-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100px;
+  visibility: hidden;
+}
+
+.paper,
+.scroll-bar-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100px;
+  overflow: scroll;
+  visibility: hidden;
+}
+
+.paper {
+  overflow: hidden;
+  --zoom: 1;
 }
 
 .headers,

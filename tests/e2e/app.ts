@@ -12,6 +12,7 @@ import { otherClient } from '../../src/engine/testing.ts';
 import type { EngineClient } from '../../src/main/engineClient.ts';
 import type { Bridge, SettingsBridge } from '../../src/shared/bridge.ts';
 import type { DemoServer, EngineMethod, EngineRequests } from '../../src/shared/engineCalls.ts';
+import type { ListRow } from '../../src/shared/lists.ts';
 import type { NewAccount } from '../../src/shared/settings.ts';
 
 export const root = join(import.meta.dirname, '..', '..');
@@ -26,6 +27,11 @@ declare global {
   var testEngine: Pick<EngineClient, 'request'>;
   /** Every notification of the system that was shown. */
   var testNotices: Notification[];
+  var testMailNotices: Notification[];
+  /** Every message that was printed, as a PDF in base64. */
+  var testPrints: string[];
+  /** The number at the icon in the Dock. */
+  var testBadge: number;
 }
 
 export function launchApp(userData: string, ...args: string[]): Promise<ElectronApplication> {
@@ -178,13 +184,19 @@ export const chooseFromMenu = (app: ElectronApplication, label: string) =>
     };
   }, label);
 
-/** The subjects of a folder as a window sees them, newest first. */
-export const subjects = (window: Page, account: DemoAccount, folder: string) =>
+/** The messages of a folder as a window sees them, a row for each, newest first. */
+export const messagesIn = (window: Page, account: string, folder: string): Promise<ListRow[]> =>
   window.evaluate(
-    async ([id, path]) =>
-      (await macmail.page(id, path, 0, 1_000)).messages.map(({ subject }) => subject),
+    async ([account, folder]) => {
+      const query = { account, folder, text: null, isEverywhere: false, isByConversation: false };
+      const ids = await macmail.list({ ...query, filters: [], found: [], kept: [] });
+      return macmail.rows(ids.map((id) => [id].flat()));
+    },
     [account, folder] as const,
   );
+
+export const subjects = async (window: Page, account: DemoAccount, folder: string) =>
+  (await messagesIn(window, account, folder)).map(({ subject }) => subject);
 
 export async function upToDate(window: Page): Promise<void> {
   await expect
@@ -201,13 +213,8 @@ export async function idOf(window: Page, account: DemoAccount, subject: string):
   let id: number | undefined;
   await expect
     .poll(async () => {
-      id = await window.evaluate(
-        async ([account, subject]) =>
-          (await macmail.page(account, 'INBOX', 0, 1_000)).messages.find(
-            (one) => one.subject === subject,
-          )?.id,
-        [account, subject] as const,
-      );
+      const all = await messagesIn(window, account, 'INBOX');
+      id = all.find((one) => one.subject === subject)?.id;
       return id;
     })
     .toBeDefined();

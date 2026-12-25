@@ -35,6 +35,7 @@
 
 .folded {
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: center;
   min-height: 34px;
@@ -75,14 +76,34 @@
   font-size: 11px;
 }
 
-/* A frame cannot say how high its message is. One alone fills the room, and more are scrolled. */
 .opened-message {
   position: relative;
   display: flex;
-  flex: 1 0 320px;
+  flex: none;
   flex-direction: column;
-  min-height: 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* Until its message is there, it says so in the middle. */
+.opened-message:has(> .empty) {
+  min-height: 200px;
+}
+
+/* As high as all in it. Alone in the pane, the head leaves room for the message instead. */
+.opened-message .message-head {
+  max-height: none;
+}
+
+/* As high as the message is. Only the whole conversation scrolls. */
+.opened-message .message:not(.is-hidden) {
+  flex: none;
+  height: var(--height, 120px);
+}
+
+.opened-message .headers,
+.opened-message .source {
+  flex: none;
+  max-height: 60vh;
 }
 
 .folded:focus-visible,

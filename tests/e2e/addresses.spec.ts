@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
-import { addOwnAccount, chooseMenuItem, openSettings, root } from './app.ts';
+import { addOwnAccount, chooseMenuItem, messagesIn, openSettings, root } from './app.ts';
 import { OwnServer } from './mailServer.ts';
 import { address, field, launchDemo, send, text, writer } from './writing.ts';
 
@@ -122,10 +122,7 @@ test('another address is in From, in the message and in the envelope, and gets t
   let id = 0;
   await expect
     .poll(async () => {
-      const { messages } = await window.evaluate(
-        (account) => macmail.page(account, 'INBOX', 0, 1_000),
-        account,
-      );
+      const messages = await messagesIn(window, account, 'INBOX');
       id = messages.find((one) => one.subject === 'For the desk')?.id ?? 0;
       return id;
     })

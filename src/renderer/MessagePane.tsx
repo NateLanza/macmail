@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallFailure } from '../shared/callError.ts';
 import type { Address, AttachmentInfo, MessageDetails, MessageSummary } from '../shared/mail.ts';
 import { Conversation } from './Conversation.tsx';
@@ -6,7 +6,9 @@ import { Icon } from './icons.tsx';
 import { messagesOf } from './listRows.ts';
 import { focusList } from './MessageList.tsx';
 import { type MailWindow, menuState, type OpenMessage } from './mailWindow.ts';
-import { frameMessage } from './messageFrame.ts';
+import { followHeight } from './measuring.ts';
+import { cleanMessage, frameMessage } from './messageFrame.ts';
+import type { MessagePictures } from './messagePictures.ts';
 import { BounceMark } from './OutboxPane.tsx';
 import type { OutboxWindow } from './outboxWindow.ts';
 import { fileSize, fullDate, messages, nameOf, number, oneLine, subjectOf } from './words.ts';
@@ -20,12 +22,13 @@ export function MessagePane({ mail, outbox }: { mail: MailWindow; outbox: Outbox
   const count = mail.use(({ list }) => (list ? messagesOf(list, [...list.selected]).length : 0));
   const summary = mail.use(({ list }) => (open && list?.rows.get(open.id)) ?? open?.summary);
   const [link, setLink] = useState('');
+  const zoom = mail.use((state) => state.layout.zoom);
   const isDraft = mail.use(
     (state) => open !== undefined && menuState(state, [open.id]).enabled.includes('edit-draft'),
   );
   useEffect(() => mail.macmail.onLinkTarget(setLink), [mail]);
   return (
-    <main className="pane" aria-label="Message">
+    <main className="pane" aria-label="Message" style={{ '--zoom': zoom / 100 } as CSSProperties}>
       {thread && <Conversation key={thread.key} mail={mail} outbox={outbox} thread={thread} />}
       {!thread && open && (
         <OpenedMessage {...{ mail, outbox, open, summary, isDraft }} key={open.id} />
@@ -52,29 +55,38 @@ interface OpenedProps {
 export function OpenedMessage(props: OpenedProps) {
   const { mail, outbox, open, summary, isDraft, headButtons } = props;
   const place = useRef<HTMLDivElement>(null);
-  const [remotePictures, setRemotePictures] = useState(0);
   const { id, body } = open;
+  const pictures = open.pictures?.loaded ?? noPictures;
+  const message = useMemo(() => body && cleanMessage(body, pictures), [body, pictures]);
+  const isInConversation = headButtons !== undefined;
 
   useEffect(() => {
     let isWanted = true;
-    const frame = place.current;
-    if (body) {
-      frameMessage(mail.macmail, body).then(
-        ({ element, remotePictures }) => {
+    let shown: HTMLIFrameElement | undefined;
+    if (message) {
+      frameMessage(mail.macmail, message).then(
+        (element) => {
           if (!isWanted) return;
-          frame?.replaceChildren(element);
-          setRemotePictures(remotePictures);
-          mail.messageShown(body.id);
+          shown = element;
+          place.current?.append(element);
+          mail.picturesFound(id, message.addresses);
+          mail.messageShown(id);
         },
         (failure: CallFailure) => isWanted && mail.tell(failure),
       );
     }
     return () => {
       isWanted = false;
-      frame?.replaceChildren();
-      setRemotePictures(0);
+      shown?.remove();
     };
-  }, [mail, body]);
+  }, [mail, id, message]);
+
+  // In a conversation the whole pane scrolls, and each message is as high as it is.
+  useEffect(() => {
+    const frame = place.current;
+    if (!message || !frame || !isInConversation) return undefined;
+    return followHeight(frame, message, (height) => setHeight(frame, height));
+  }, [message, isInConversation]);
 
   const head = open.details ?? summary;
   return (
@@ -89,12 +101,8 @@ export function OpenedMessage(props: OpenedProps) {
         </p>
       )}
       {summary?.sending && <BounceMark message={summary.sending} outbox={outbox} />}
-      {remotePictures > 0 && !open.isSource && (
-        <p className="remote">
-          {remotePictures === 1
-            ? '1 remote picture was not loaded.'
-            : `${number(remotePictures)} remote pictures were not loaded.`}
-        </p>
+      {message && message.remotePictures > 0 && !open.isSource && (
+        <RemotePictures {...{ mail, id }} count={message.remotePictures} pictures={open.pictures} />
       )}
       {open.hasAllHeaders && body && (
         <TextBox className="headers" label="All headers" text={body.headers} />
@@ -103,6 +111,56 @@ export function OpenedMessage(props: OpenedProps) {
       <div className={open.isSource || !body ? 'message is-hidden' : 'message'} ref={place} />
       {!body && !open.isSource && <Waiting mail={mail} id={id} failure={open.failure} />}
     </>
+  );
+}
+
+const noPictures: ReadonlyMap<string, string> = new Map();
+
+/**
+ * What the user is reading stays where it is when the message that begins above it gets another
+ * height. Where it is in the message can only be guessed from how far that is scrolled.
+ */
+function setHeight(frame: HTMLElement, height: number): void {
+  const thread = frame.closest('.thread');
+  const before = frame.getBoundingClientRect();
+  const above = thread ? thread.getBoundingClientRect().top - before.top : 0;
+  frame.style.setProperty('--height', `${height}px`);
+  if (!thread || above <= 0 || above >= before.height) return;
+  thread.scrollTop += above * (height / before.height - 1);
+}
+
+interface RemotePicturesProps {
+  mail: MailWindow;
+  id: number;
+  /** With style sheets and fonts, which are never loaded. */
+  count: number;
+  pictures: MessagePictures | undefined;
+}
+
+function RemotePictures({ mail, id, count, pictures }: RemotePicturesProps) {
+  const { state = 'blocked', sender = null, problem = '' } = pictures ?? {};
+  if (state === 'done' && !problem) return null;
+  const isLoading = state === 'loading';
+  const blocked =
+    count === 1
+      ? '1 remote picture was not loaded.'
+      : `${number(count)} remote pictures were not loaded.`;
+  return (
+    <div className="remote">
+      <p role="status">{isLoading ? 'Loading pictures…' : problem || blocked}</p>
+      {pictures && !isLoading && (
+        <span className="remote-buttons">
+          <button type="button" onClick={() => mail.loadPictures(id)}>
+            {problem ? 'Try Again' : 'Load Pictures'}
+          </button>
+          {sender && !problem && (
+            <button type="button" onClick={() => mail.loadPicturesAlways(id)}>
+              Always for <bdi>{sender}</bdi>
+            </button>
+          )}
+        </span>
+      )}
+    </div>
   );
 }
 

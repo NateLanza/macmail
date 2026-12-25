@@ -15,8 +15,11 @@ import type {
   MailAction,
   MailEvent,
   MailFolder,
+  NewMailTarget,
   SearchQuery,
 } from '../shared/mail.ts';
+import type { PictureAnswer } from '../shared/pictures.ts';
+import type { ReadingSettings } from '../shared/settings.ts';
 
 /** Helpers for the tests of what the main window does. */
 
@@ -57,6 +60,15 @@ export function fakeMail() {
   const senders = new Map<number, string>();
   const undos: (() => void)[] = [];
   let tell: (event: MailEvent) => void = () => {};
+  const settings = {
+    now: { marksRead: 'after-a-second', isByConversation: true } as ReadingSettings,
+  };
+  let tellSettings: (settings: ReadingSettings) => void = () => {};
+  let chooseNewMail: (target: NewMailTarget) => void = () => {};
+  const changeSettings = (change: Partial<ReadingSettings>) => {
+    settings.now = { ...settings.now, ...change };
+    tellSettings(settings.now);
+  };
 
   const row = (id: number) => ({
     id,
@@ -196,10 +208,6 @@ export function fakeMail() {
     accounts: vi.fn(async () => accounts),
     folders: vi.fn(async (id: string) => foldersOf(id)),
     messageIds: vi.fn(async (id: string, folder: string) => places.get(`${id} ${folder}`) ?? []),
-    page: vi.fn(async (id: string, folder: string, offset: number, limit: number) => {
-      const ids = places.get(`${id} ${folder}`) ?? [];
-      return { total: ids.length, messages: ids.slice(offset, offset + limit).map(row) };
-    }),
     message: vi.fn(async (id: number) => ({ ...row(id), cc: [], bcc: [] })),
     readMessage: vi.fn(async (id: number) => ({ id, text: `Text ${id}`, attachments: [] })),
     source: vi.fn(async (id: number) => `Source ${id}`),
@@ -223,13 +231,34 @@ export function fakeMail() {
     editMessage: vi.fn(async () => {}),
     editDraft: vi.fn(async () => {}),
     openMessageMenu: vi.fn(async (): Promise<string | null> => null),
+    loadPictures: vi.fn(
+      async (_id: number, _addresses: string[], _isAsked: boolean): Promise<PictureAnswer> => ({
+        pictures: null,
+        sender: null,
+      }),
+    ),
+    allowPicturesFrom: vi.fn(async () => {}),
+    printMessage: vi.fn(async () => {}),
+    readingSettings: vi.fn(async () => settings.now),
+    // The main process tells every window, also the one that has asked for it.
+    organize: vi.fn(async (isByConversation: boolean) => changeSettings({ isByConversation })),
     onMailEvent: (listener: typeof tell) => {
       tell = listener;
+      return () => {};
+    },
+    onReadingSettings: (listener: typeof tellSettings) => {
+      tellSettings = listener;
+      return () => {};
+    },
+    onNewMailChosen: (listener: typeof chooseNewMail) => {
+      chooseNewMail = listener;
       return () => {};
     },
   };
   return {
     calls,
+    changeSettings,
+    chooseNewMail: (target: NewMailTarget) => chooseNewMail(target),
     places,
     conversations,
     unread,

@@ -242,6 +242,37 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
   expect(await contacted(log)).toEqual([]);
 });
 
+test('so does the frame in which a message is measured, which the window can reach into', async () => {
+  const log = join(userData, 'network.json');
+  await launch(`--log-net-log=${log}`);
+  await show('Open', rawMail('Open'));
+  const before = await noted();
+  for (const { name, html } of hostile) {
+    const state = await window.evaluate(`(async () => {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-same-origin');
+      frame.src = 'measuring.html';
+      const isLoaded = new Promise((resolve) => frame.addEventListener('load', resolve));
+      document.querySelector('.message').append(frame);
+      await isLoaded;
+      const inside = frame.contentDocument;
+      inside.documentElement.innerHTML = ${JSON.stringify(html)};
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const isMarked = [window, frame.contentWindow, inside.documentElement, document.documentElement]
+        .some((one) => 'hacked' in one || one.hasAttribute?.('hacked'));
+      const address = frame.contentWindow.location.href;
+      frame.remove();
+      return { isMarked, address };
+    })()`);
+    expect(state, name).toEqual({ isMarked: false, address: 'app://macmail/measuring.html' });
+    expect(app.windows(), name).toHaveLength(1);
+    expect(window.url(), name).toBe('app://macmail/index.html');
+  }
+  // Nobody clicks in it, so nothing has gone to the browser.
+  expect(await noted()).toEqual(before);
+  expect(await contacted(log)).toEqual([]);
+});
+
 test('nothing but the frame can load a message, and only while it is shown', async () => {
   await launch();
   await show('Open', rawMail('Open'));

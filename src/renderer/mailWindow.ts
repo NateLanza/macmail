@@ -21,8 +21,10 @@ import type {
   MailAction,
   MailEvent,
   MailFolder,
+  NewMailTarget,
 } from '../shared/mail.ts';
 import type { OutboxMessage } from '../shared/outbox.ts';
+import type { ReadingSettings } from '../shared/settings.ts';
 import {
   createFolderActions,
   type FolderDialog,
@@ -31,8 +33,16 @@ import {
   isFolderCommand,
 } from './folderActions.ts';
 import { combinedFolder, folderName } from './folders.ts';
-import { type Layout, readLayout, saveLayout } from './layout.ts';
+import {
+  type Layout,
+  readLayout,
+  saveLayout,
+  type ZoomCommand,
+  zoomCommands,
+  zoomsFrom,
+} from './layout.ts';
 import { followRows, type ListRows, messagesOf, noRows, rowFinder, toRows } from './listRows.ts';
+import { messageToPrint, printOpenMessage } from './printing.ts';
 import { createReading, type OpenMessage, type Thread } from './reading.ts';
 import * as selections from './selection.ts';
 import { accountName, whatFailed, whatWasDone } from './words.ts';
@@ -112,7 +122,7 @@ interface Done {
   text: string;
 }
 
-export interface State {
+export interface State extends ReadingSettings {
   accounts: readonly Account[];
   /** False until the accounts have been read. */
   hasNoAccounts: boolean;
@@ -266,6 +276,8 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
   enabled.push('search', 'sidebar', 'check', 'inbox', 'outbox');
   if (accounts.length > 0) enabled.push('new');
   if (canUndoSend) enabled.push('undo-send');
+  if (!isOutboxShown) enabled.push(...zoomCommands(layout.zoom));
+  if (messageToPrint(state)) enabled.push('print');
   const other: CommandName[] = [];
   if (!layout.isSidebarShown) other.push('sidebar');
   if (list && !isOutboxShown) {
@@ -278,7 +290,7 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
         (name) => !enabled.includes(name),
       ),
     );
-    if (layout.isByConversation) other.push('organize');
+    if (state.isByConversation) other.push('organize');
     for (const [name, filter] of Object.entries(filterCommands)) {
       if (list.view.filters.includes(filter)) other.push(name as keyof typeof filterCommands);
     }
@@ -354,6 +366,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     dragged: undefined,
     pointed: undefined,
     layout: readLayout(storage),
+    ...{ isByConversation: true, marksRead: 'after-a-second' as const },
     isOutboxShown: false,
     canUndoSend: false,
   }));
@@ -372,6 +385,9 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   let undoable: Done[] = [];
   /** How often the user asked for a check. */
   let checks = 0;
+  /** Changes of the settings from here that are not saved yet. */
+  let unsaved = 0;
+
   // Problems
 
   function addProblem(key: string, count: number, text: Problem['text']): void {
@@ -404,6 +420,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   const loadAll = oneAtATime(async () => {
     told.clear();
     try {
+      // Otherwise the first list would be the wrong one for a moment.
+      await hasSettings;
       const read = await macmail.accounts();
       const folders = await Promise.all(
         read.map(async ({ id }) => [id, await macmail.folders(id)] as const),
@@ -551,7 +569,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   async function readOrder(view: View): Promise<ListRows> {
     const { search, filters } = view;
     const text = search?.text ?? null;
-    const { isByConversation } = get().layout;
+    const { isByConversation } = get();
     const read = async () => {
       const lists = { filters: [...filters], kept: [...view.kept], found: [...view.found] };
       const query: ListQuery = { ...mailboxOf(view), text, isByConversation, ...lists };
@@ -976,8 +994,15 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       case 'outbox':
         return showOutbox();
       case 'organize':
-        setLayout({ isByConversation: !get().layout.isByConversation });
-        return current?.refresh();
+        return organize(!get().isByConversation);
+      case 'bigger':
+      case 'smaller':
+      case 'normal-size':
+        return zoomTo(name);
+      case 'print': {
+        const wanted = messageToPrint(get());
+        return wanted && printOpenMessage(macmail, wanted, tell);
+      }
       default:
         if (isFilterCommand(name)) return filterBy(filterCommands[name]);
         if (isFolderCommand(name)) return folderActions.carryOut(name, folderTarget());
@@ -1214,6 +1239,51 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     file: fileAt,
   });
 
+  function zoomTo(name: ZoomCommand): void {
+    const zoom = zoomsFrom(get().layout.zoom)[name];
+    if (zoom !== undefined) setLayout({ zoom });
+  }
+
+  async function follow({ isByConversation, marksRead }: ReadingSettings): Promise<void> {
+    const isOther = isByConversation !== get().isByConversation;
+    set({ isByConversation, marksRead });
+    if (isOther) await current?.refresh();
+  }
+
+  const hasSettings = macmail.readingSettings().then(follow, () => {});
+
+  /** Shows it at once, and goes back to what is saved when it cannot be saved. */
+  async function organize(isByConversation: boolean): Promise<void> {
+    unsaved += 1;
+    const isShown = follow({ isByConversation, marksRead: get().marksRead });
+    try {
+      await macmail.organize(isByConversation);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+    unsaved -= 1;
+    if (unsaved === 0) await macmail.readingSettings().then(follow, () => {});
+    await isShown;
+  }
+
+  /** Shows a message that a notification was about, in the Inboxes. */
+  async function showNewMail({ id, account }: NewMailTarget): Promise<void> {
+    await loadAll();
+    showOutbox(false);
+    const inbox = get().folders[account]?.find(({ role }) => role === 'inbox');
+    const isInSight =
+      current?.search === undefined &&
+      current?.filters.length === 0 &&
+      ((current.account === allAccounts && current.folder === 'inbox') ||
+        (current.account === account && current.folder === inbox?.path));
+    if (!isInSight) openFolder(allAccounts, 'inbox');
+    const view = current;
+    await view?.refresh();
+    const row = rowFinder(get().list ?? noRows)(id);
+    // It can have been filed since, by another device too.
+    if (view === current && row !== undefined) select(selections.only(row), true);
+  }
+
   function setLayout(change: Partial<Layout>): void {
     const layout = { ...get().layout, ...change };
     set({ layout });
@@ -1271,6 +1341,9 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     reading.selectionChanged();
   }
 
+  // Not only when the window is drawn: a click can be what has opened it.
+  macmail.onNewMailChosen((target) => void showNewMail(target));
+
   /** Returns a function that stops listening. */
   function start(): () => void {
     let told = '';
@@ -1281,7 +1354,13 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       told = text;
       macmail.setMenuState(state).catch(() => {});
     };
-    const stops = [macmail.onMailEvent(heard), use.subscribe(tellMenu)];
+    const stops = [
+      macmail.onMailEvent(heard),
+      macmail.onReadingSettings((settings) => {
+        if (unsaved === 0) void follow(settings);
+      }),
+      use.subscribe(tellMenu),
+    ];
     tellMenu();
     void loadAll();
     void loadDrafts();
@@ -1310,6 +1389,9 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     unfold: reading.unfold,
     fold: reading.fold,
     focusMessage: reading.focus,
+    picturesFound: reading.picturesFound,
+    loadPictures: (id: number) => void reading.loadPictures(id),
+    loadPicturesAlways: (id: number) => void reading.loadPicturesAlways(id),
     tell,
     carryOut,
     carryOutFor,

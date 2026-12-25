@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { build, type InlineConfig, type Plugin } from 'vite';
 import manifest from '../package.json' with { type: 'json' };
-import { pages, writingFrame } from '../src/shared/bridge.ts';
+import { measuringFrame, pages, writingFrame } from '../src/shared/bridge.ts';
 import { wronglyBundled } from './licenses.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -123,7 +123,7 @@ const windowPages: InlineConfig = {
     target: 'chrome150',
     modulePreload: false,
     rolldownOptions: {
-      input: [...Object.values(pages), writingFrame].map((page) =>
+      input: [...Object.values(pages), writingFrame, measuringFrame].map((page) =>
         join(root, 'src/renderer', page),
       ),
       // One flat folder: the window's address handler serves plain file names only.

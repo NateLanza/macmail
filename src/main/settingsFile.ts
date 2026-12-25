@@ -19,7 +19,9 @@ import {
   type AccountDetails,
   accountKinds,
   encryptions,
+  marksReadChoices,
   mostOtherAddresses,
+  mostPictureSenders,
   type NewAccount,
   type OwnAccount,
   type Settings,
@@ -59,6 +61,12 @@ export const settingSchemas = {
   allowsDeletingForever: z.boolean(),
   newMessagesFrom: z.string().max(200),
   checksSpelling: z.boolean(),
+  loadsPictures: z.boolean(),
+  picturesFrom: z.array(z.string().max(320).refine(isAddress)).max(mostPictureSenders),
+  marksRead: z.enum(marksReadChoices),
+  isByConversation: z.boolean(),
+  notifiesAbout: z.union([z.enum(['all', 'none']), z.array(z.string().max(200)).max(1_000)]),
+  showsUnreadCount: z.boolean(),
 };
 
 const server = z.strictObject({
@@ -147,6 +155,13 @@ const keptSettings: z.ZodType<Settings> = z.object({
   }),
   newMessagesFrom: settingSchemas.newMessagesFrom.catch('').exactOptional(),
   checksSpelling: settingSchemas.checksSpelling.catch(true).exactOptional(),
+  // Where one of these cannot be read, nobody is told that a message was read.
+  loadsPictures: settingSchemas.loadsPictures.catch(false).exactOptional(),
+  picturesFrom: settingSchemas.picturesFrom.catch([]).exactOptional(),
+  marksRead: settingSchemas.marksRead.catch('after-a-second').exactOptional(),
+  isByConversation: settingSchemas.isByConversation.catch(true).exactOptional(),
+  notifiesAbout: settingSchemas.notifiesAbout.catch('all').exactOptional(),
+  showsUnreadCount: settingSchemas.showsUnreadCount.catch(true).exactOptional(),
 });
 
 const version = 1;

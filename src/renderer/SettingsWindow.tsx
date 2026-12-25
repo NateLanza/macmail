@@ -2,9 +2,11 @@ import { type KeyboardEvent, useId } from 'react';
 import type { Settings } from '../shared/settings.ts';
 import { Accounts } from './Accounts.tsx';
 import { Composing } from './Composing.tsx';
-import { Switch, Time } from './Fields.tsx';
+import { Time } from './Fields.tsx';
 import { Icon } from './icons.tsx';
+import { Notifications } from './Notifications.tsx';
 import { Pasting } from './Pasting.tsx';
+import { Reading } from './Reading.tsx';
 import { Signatures } from './Signatures.tsx';
 import { type Section, type SettingsStore, sections } from './settingsWindow.ts';
 
@@ -68,12 +70,13 @@ export function SettingsWindow({ settings }: { settings: SettingsStore }) {
         {view && section === 'checking' && (
           <CheckingMail settings={settings} values={view.settings} />
         )}
-        {view && section === 'writing' && <Writing settings={settings} values={view.settings} />}
+        {view && section === 'reading' && <Reading settings={settings} values={view.settings} />}
         {view && section === 'composing' && <Composing settings={settings} view={view} />}
         {view && section === 'signatures' && <Signatures settings={settings} view={view} />}
         {view && section === 'pasting' && (
           <Pasting settings={settings} choices={view.settings.pasting} />
         )}
+        {view && section === 'notifications' && <Notifications settings={settings} view={view} />}
       </div>
     </div>
   );
@@ -97,30 +100,6 @@ function CheckingMail({ settings, values }: SectionProps) {
         Most servers announce new mail in the Inbox at once. MacMail looks at everything else this
         often.
       </Time>
-    </section>
-  );
-}
-
-function Writing({ settings, values }: SectionProps) {
-  return (
-    <section className="scrolls">
-      <h1>{sections.writing}</h1>
-      <Time
-        label="Time to undo sending"
-        value={values.undoSending}
-        choices={[0, 5, 10, 20, 30, 60]}
-        onChange={(undoSending) => void settings.change({ undoSending })}
-      >
-        A message waits this long after you send it, and until then you can take it back.
-      </Time>
-      <Switch
-        label="Allow deleting forever"
-        isOn={values.allowsDeletingForever}
-        onChange={(allowsDeletingForever) => void settings.change({ allowsDeletingForever })}
-      >
-        Messages in Trash and Junk can then be deleted forever, on the server too. This is about
-        your own accounts. In the demo it is always allowed.
-      </Switch>
     </section>
   );
 }

@@ -14,7 +14,7 @@ import { OwnAccounts } from '../../src/engine/ownAccounts.ts';
 import { outgoingMail, rawMail } from '../../src/engine/testing.ts';
 import { type SettingsBridge, settingsCallNames } from '../../src/shared/bridge.ts';
 import { defaultPasting } from '../../src/shared/pasting.ts';
-import { chooseMenuItem, launchApp, root, setServer, upToDate } from './app.ts';
+import { chooseMenuItem, launchApp, messagesIn, root, setServer, upToDate } from './app.ts';
 import { OwnServer } from './mailServer.ts';
 
 /** Has signs that look different in every form in which it could be written down. */
@@ -163,7 +163,7 @@ test('the password of an account is nowhere but encrypted, and works after a res
   await expect(ownGroup().getByRole('treeitem', { name: /^Inbox/ })).toBeVisible();
   const rows = window.getByRole('listbox', { name: 'Messages' }).getByRole('option');
   await rows.first().click();
-  await expect(window.locator('iframe').first()).toBeVisible();
+  await expect(window.locator('.message-frame').first()).toBeVisible();
   await button('Change…').click();
   await expect(settings.getByLabel('Password')).toHaveValue('');
   await settings.getByLabel('Name', { exact: true }).fill('Work');
@@ -328,7 +328,7 @@ test('a refused sign-in leads from the sidebar to the password, and a new one wo
   await expect(field).toBeFocused();
   await expect(settings.getByText('The server refused the password.')).toBeVisible();
   // It leads there also when the window is open and shows something else.
-  await goTo('Writing');
+  await goTo('Reading');
   await mark.click();
   await expect(field).toBeFocused();
 
@@ -443,13 +443,15 @@ test('deleting forever is refused for own accounts until it is allowed', async (
   const count = await rows.count();
   // Asked past the window, the engine says no by itself.
   const id = saved().accounts[0].id as string;
-  const code = await window.evaluate(async (id) => {
-    const [first = 0] = await macmail.messageIds(id, 'Trash');
-    return macmail.act(id, 'Trash', [first], { type: 'delete-forever' }).then(
-      () => 'done',
-      (failure) => failure.code,
-    );
-  }, id);
+  const [first] = await messagesIn(window, id, 'Trash');
+  const code = await window.evaluate(
+    ([account, id]) =>
+      macmail.act(account, 'Trash', [id], { type: 'delete-forever' }).then(
+        () => 'done',
+        (failure) => failure.code,
+      ),
+    [id, first?.id ?? 0] as const,
+  );
   expect(code).toBe('deleting-forever-off');
 
   const deleteFirst = async () => {
@@ -459,12 +461,12 @@ test('deleting forever is refused for own accounts until it is allowed', async (
   };
   await deleteFirst();
   const answer = window.getByRole('alertdialog', { name: 'Deleting forever is turned off' });
-  await expect(answer).toContainText('in Settings, under Writing');
+  await expect(answer).toContainText('in Settings, under Reading');
   await expect(rows).toHaveCount(count);
   const opened = app.waitForEvent('window');
   await answer.getByRole('button', { name: 'Open Settings…' }).click();
   settings = await opened;
-  await goTo('Writing');
+  await goTo('Reading');
   await settings.getByRole('switch', { name: 'Allow deleting forever' }).check();
   await expect.poll(() => savedSettings()?.allowsDeletingForever).toBe(true);
   await deleteFirst();
@@ -483,7 +485,7 @@ test('emptying Trash is offered only while deleting forever is allowed', async (
   await ownGroup().getByRole('treeitem', { name: 'Trash' }).click();
   await expect(window.getByRole('heading', { level: 1, name: 'Trash' })).toBeVisible();
   await expect.poll(isOffered).toEqual([false, false]);
-  await goTo('Writing');
+  await goTo('Reading');
   const allowing = settings.getByRole('switch', { name: 'Allow deleting forever' });
   await allowing.check();
   await expect.poll(isOffered).toEqual([true, true]);
@@ -495,9 +497,10 @@ test('the settings are saved at once and are there after a restart', async () =>
   await openSettings('Checking Mail');
   await expect(settings.getByLabel('Check for mail every')).toHaveValue('30');
   await settings.getByLabel('Check for mail every').selectOption('2 minutes');
-  await goTo('Writing');
+  await goTo('Composing');
   await expect(settings.getByLabel('Time to undo sending')).toHaveValue('10');
   await settings.getByLabel('Time to undo sending').selectOption('Off');
+  await goTo('Reading');
   await settings.getByRole('switch', { name: 'Allow deleting forever' }).check();
   await goTo('Pasting');
   await settings.getByRole('switch', { name: 'Bold' }).check();
@@ -511,9 +514,10 @@ test('the settings are saved at once and are there after a restart', async () =>
   await launch();
   await openSettings('Pasting');
   await expect(settings.getByRole('switch', { name: 'Bold' })).toBeChecked();
-  await goTo('Writing');
+  await goTo('Composing');
   await expect(settings.getByLabel('Time to undo sending')).toHaveValue('0');
-  await expect(settings.getByRole('switch')).toBeChecked();
+  await goTo('Reading');
+  await expect(settings.getByRole('switch', { name: 'Allow deleting forever' })).toBeChecked();
   await goTo('Checking Mail');
   await expect(settings.getByLabel('Check for mail every')).toHaveValue('120');
 
@@ -741,6 +745,12 @@ test('only the settings page can make its calls, and only with arguments that fi
       [{ accounts: [] }],
       [{ checksSpelling: 1 }],
       [{ newMessagesFrom: null }],
+      [{ loadsPictures: 'always' }],
+      [{ picturesFrom: ['Pat <pat@prints.example>'] }],
+      [{ marksRead: 'never' }],
+      [{ isByConversation: 0 }],
+      [{ notifiesAbout: 'some' }],
+      [{ showsUnreadCount: null }],
     ],
     resetPasting: [[1]],
     signatures: [[1]],
@@ -792,10 +802,15 @@ test('the window works by keyboard', async () => {
   await settings.getByRole('tab', { name: 'Accounts' }).focus();
   await settings.keyboard.press('ArrowDown');
   await settings.keyboard.press('ArrowDown');
-  await expect(settings.getByRole('tab', { name: 'Writing' })).toBeFocused();
-  await expect(settings.getByLabel('Time to undo sending')).toBeVisible();
+  await expect(settings.getByRole('tab', { name: 'Reading' })).toBeFocused();
+  await expect(settings.getByLabel('Mark a message as read')).toBeVisible();
   await settings.keyboard.press('Tab');
-  await expect(settings.getByLabel('Time to undo sending')).toBeFocused();
+  await settings.keyboard.press(' ');
+  await expect.poll(() => savedSettings()?.isByConversation).toBe(false);
+  await settings.keyboard.press('Tab');
+  await expect(settings.getByLabel('Mark a message as read')).toBeFocused();
+  // Past the choice about pictures, and nobody is in the list below it.
+  await settings.keyboard.press('Tab');
   await settings.keyboard.press('Tab');
   await settings.keyboard.press(' ');
   await expect.poll(() => savedSettings()?.allowsDeletingForever).toBe(true);
@@ -841,7 +856,9 @@ test('pictures of each section', async () => {
   await picture('check-done');
   for (const [tab, name] of [
     ['Checking Mail', 'checking'],
-    ['Writing', 'writing'],
+    ['Reading', 'reading'],
+    ['Composing', 'composing'],
+    ['Notifications', 'notifications'],
     ['Pasting', 'pasting'],
   ] as const) {
     await goTo(tab);

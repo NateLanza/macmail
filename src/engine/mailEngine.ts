@@ -21,6 +21,7 @@ import type {
   MessageDetails,
   MessagePage,
   MessageSummary,
+  NewMail,
   SearchQuery,
   SearchResults,
   StatusEvent,
@@ -39,7 +40,10 @@ import { Errands } from './errands.ts';
 import { Folders } from './folders.ts';
 import { forgetMail } from './forgetMail.ts';
 import { Indexer } from './indexer.ts';
+import { MessagePictures } from './messagePictures.ts';
+import { NewMailTeller } from './newMail.ts';
 import { People } from './people.ts';
+import { RemotePictures } from './remotePictures.ts';
 import { Outbox } from './sending/outbox.ts';
 import { ServerSearches } from './serverSearches.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
@@ -63,12 +67,15 @@ interface Options {
    * pass in real time, because the mail library counts them. Only tests set it.
    */
   silenceLimit?: number;
+  /** For the demo and tests: pictures can come from a server on this computer. */
+  allowsPicturesFromHere?: boolean;
 }
 
 interface Events {
   changed: [ChangedEvent];
   status: [StatusEvent];
   'change-failed': [ChangeFailedEvent];
+  'new-mail': [NewMail];
 }
 
 /**
@@ -81,6 +88,7 @@ export class MailEngine extends EventEmitter<Events> {
   /** Makes, renames and deletes them. `folders()` reads them. */
   readonly folderWork: Folders;
   readonly people: People;
+  readonly pictures: MessagePictures;
   /** While it is false, `act` refuses to delete anything forever. */
   allowsDeletingForever = true;
   readonly #database: DatabaseSync;
@@ -91,6 +99,7 @@ export class MailEngine extends EventEmitter<Events> {
   readonly #searches: ServerSearches;
   readonly #errands: Errands;
   readonly #starter: DraftStarter;
+  readonly #newMail: NewMailTeller;
   readonly #clock: Clock;
   #checkEvery: number;
   readonly #silenceLimit: number | undefined;
@@ -145,6 +154,22 @@ export class MailEngine extends EventEmitter<Events> {
       status: (id) => this.status(id),
       onChanged: (id, paths) => this.#announce(id, paths),
     });
+    this.#newMail = new NewMailTeller({
+      database: this.#database,
+      isAwaited: () => [...this.#accounts.values()].some((account) => account.isCatchingUp),
+      tell: (mail) => this.emit('new-mail', mail),
+    });
+    this.pictures = new MessagePictures({
+      pictures: new RemotePictures({
+        clock,
+        allowsThisComputer: options.allowsPicturesFromHere === true,
+      }),
+      message: (id) => readDetails(this.#database, id),
+      isInJunk: (id, paths) => {
+        const junk = this.#changes.roles(this.#cache.accountOf(id) ?? '').get('junk');
+        return junk !== undefined && paths.includes(junk);
+      },
+    });
     this.outbox.on('changed', ({ message }) => {
       this.#errands.run();
       if (!message) return;
@@ -186,12 +211,14 @@ export class MailEngine extends EventEmitter<Events> {
       onChanged: (folders) => this.#tellChanged(account.id, folders),
       onStatus: (status) => {
         this.emit('status', { account: account.id, status });
+        this.#newMail.accountChanged();
         if (status.state !== 'up-to-date') return;
         this.#errands.run();
         // What the user did in the app itself is on the server only now.
         if (this.#draftsChanged.delete(account.id)) this.outbox.drafts.lookAgain(account.id);
       },
       onChangeFailed: (event) => this.emit('change-failed', event),
+      onArrived: (arrivals) => this.#newMail.arrived(arrivals),
     });
     this.#accounts.set(account.id, sync);
     this.outbox.startAccount(account, (role, work) => sync.inFolder(role, work));
@@ -322,6 +349,13 @@ export class MailEngine extends EventEmitter<Events> {
     this.#searches.stop();
   }
 
+  /** The unread messages in the Inboxes of all accounts that run. */
+  countUnread(): number {
+    return [...this.#accounts.keys()]
+      .flatMap((id) => this.folders(id).filter(({ role }) => role === 'inbox'))
+      .reduce((sum, { unread }) => sum + unread, 0);
+  }
+
   /** Undefined when the message is no longer in the cache. */
   message(id: number): MessageDetails | undefined {
     const details = readDetails(this.#database, id);
@@ -352,7 +386,7 @@ export class MailEngine extends EventEmitter<Events> {
     if (action.type === 'delete-forever' && !this.allowsDeletingForever) {
       throw new CallError(
         'deleting-forever-off',
-        'Deleting forever is turned off. You can turn it on in Settings, under Writing.',
+        'Deleting forever is turned off. You can turn it on in Settings, under Reading.',
       );
     }
     return this.#act(account, folder, ids, action);

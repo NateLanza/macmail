@@ -201,6 +201,35 @@ export class Cache {
     );
   }
 
+  /** Ids only grow, so every message that is saved later has a greater one. */
+  lastMessageId(): number {
+    return Number(this.#database.prepare('SELECT MAX(id) AS id FROM messages').get()?.id ?? 0);
+  }
+
+  /**
+   * Of the messages that a check has seen in the Inbox for the first time, those that have come in.
+   * The others were moved there: they were in the cache before `start` of the check, or, for a
+   * server that gives its messages no name, are the copy of another one. Gmail can show a message
+   * in All Mail a check earlier than in the Inbox, so there it counts from `earlier` on.
+   */
+  comeIn(ids: readonly number[], start: number, earlier: number): number[] {
+    const find = this.#database.prepare(`
+      SELECT 1 FROM messages
+      WHERE id = ?1 AND (id > ?2 OR (gmail_id IS NOT NULL AND is_changed = 0 AND id > ?3))
+        AND NOT EXISTS (
+          SELECT 1 FROM messages AS other
+          WHERE other.account = messages.account AND other.date = messages.date
+            AND other.id <> messages.id AND other.gmail_id IS NULL
+            AND other.header_id = messages.header_id
+            -- What the user writes to this address of their own is new.
+            AND NOT EXISTS (
+              SELECT 1 FROM placements JOIN folders ON folders.id = folder_id
+              WHERE message_id = other.id AND role = 'sent'
+            )
+        )`);
+    return ids.filter((id) => find.get(id, start, earlier));
+  }
+
   /** Whether a search here finds all that the server could find in the folder. */
   isWhole(folder: CachedFolder): boolean {
     const row = this.#database

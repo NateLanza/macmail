@@ -8,6 +8,7 @@ import {
   type WebFrameMain,
 } from 'electron';
 import { z } from 'zod';
+import { isAddress } from '../shared/address.ts';
 import {
   type CallAnswer,
   callPrefix,
@@ -28,11 +29,13 @@ import {
 } from '../shared/commands.ts';
 import type { AnswerKind, DraftFields } from '../shared/drafts.ts';
 import { type FolderContents, type ListQuery, listFilters, type Mailbox } from '../shared/lists.ts';
-import type { MailAction, SearchQuery } from '../shared/mail.ts';
+import type { MailAction } from '../shared/mail.ts';
 import { largestFile } from '../shared/messageSize.ts';
 import type { OutgoingFile } from '../shared/outbox.ts';
 import { defaultPasting, type PastingChoices } from '../shared/pasting.ts';
+import { leastScale, type PrintedMessage } from '../shared/print.ts';
 import { checkIds } from '../shared/selfTest.ts';
+import type { ReadingSettings } from '../shared/settings.ts';
 import type { WritingCalls } from '../shared/writing.ts';
 import { type Previews, saveAll, saveAs } from './attachments.ts';
 import type { EngineClient } from './engineClient.ts';
@@ -46,8 +49,6 @@ const account = z.string().min(1).max(200);
 const path = z.string().min(1).max(1_000);
 const messageId = z.int().positive();
 const draftId = z.int().positive();
-const offset = z.int().nonnegative();
-const limit = z.int().min(1).max(1_000);
 const index = z.int().nonnegative();
 
 const action: z.ZodType<MailAction> = z.union([
@@ -66,14 +67,6 @@ const action: z.ZodType<MailAction> = z.union([
   }),
   z.strictObject({ type: z.literal('move'), to: path }),
 ]);
-
-const query: z.ZodType<SearchQuery> = z.strictObject({
-  text: z.string().max(10_000),
-  account: account.exactOptional(),
-  folder: path.exactOptional(),
-  offset,
-  limit,
-});
 
 /** An account can have more messages than this, but no window shows so many. */
 const messageIds = z.array(messageId).max(1_000_000);
@@ -107,16 +100,26 @@ const menuState: z.ZodType<MenuState> = z.strictObject({
   other: z.array(z.enum(commandNames)).max(100),
 });
 
+// A message with its pictures inside, far larger than any provider lets through.
+const cleanedHtml = z.string().max(200_000_000);
+
+const printedMessage: z.ZodType<PrintedMessage> = z.strictObject({
+  kind: z.enum(['html', 'text']),
+  html: cleanedHtml,
+  scale: z.number().min(leastScale).max(1),
+  subject: z.string().max(10_000),
+  lines: z
+    .array(z.strictObject({ label: z.string().max(100), text: z.string().max(1_000_000) }))
+    .max(10),
+});
+
 const answerKind: z.ZodType<AnswerKind> = z.enum(answers);
 
 /** What each call takes. Anything else is refused before it goes on. */
 export const mailArguments: Arguments<MailCalls> = {
   accounts: z.tuple([]),
   folders: z.tuple([account]),
-  page: z.tuple([account, path, offset, limit]),
-  messageIds: z.tuple([account, path]),
   message: z.tuple([messageId]),
-  search: z.tuple([query]),
   act: z.tuple([account, path, z.array(messageId).max(10_000), action]),
   undo: z.tuple([z.string().max(100)]),
   createFolder: z.tuple([account, path]),
@@ -135,8 +138,10 @@ export const mailArguments: Arguments<MailCalls> = {
   networkReturned: z.tuple([]),
   readMessage: z.tuple([messageId]),
   source: z.tuple([messageId]),
-  // A message with its pictures inside, far larger than any provider lets through.
-  showMessage: z.tuple([z.enum(['html', 'text']), z.string().max(200_000_000)]),
+  showMessage: z.tuple([z.enum(['html', 'text']), cleanedHtml]),
+  loadPictures: z.tuple([messageId, z.array(z.string().max(100_000)).max(100_000), z.boolean()]),
+  allowPicturesFrom: z.tuple([z.string().max(320).refine(isAddress)]),
+  printMessage: z.tuple([printedMessage]),
   saveAttachment: z.tuple([messageId, index]),
   saveAllAttachments: z.tuple([messageId]),
   previewAttachment: z.tuple([messageId, index]),
@@ -150,6 +155,8 @@ export const mailArguments: Arguments<MailCalls> = {
   editText: z.tuple([z.enum(textEdits)]),
   accentColor: z.tuple([]),
   openSettings: z.tuple([account.nullable()]),
+  readingSettings: z.tuple([]),
+  organize: z.tuple([z.boolean()]),
 };
 
 export const selfTestArguments: Arguments<SelfTestCalls> = {
@@ -176,6 +183,12 @@ export const settingsArguments: Arguments<SettingsCalls> = {
       pasting: pastingChange.exactOptional(),
       newMessagesFrom: settingSchemas.newMessagesFrom.exactOptional(),
       checksSpelling: settingSchemas.checksSpelling.exactOptional(),
+      loadsPictures: settingSchemas.loadsPictures.exactOptional(),
+      picturesFrom: settingSchemas.picturesFrom.exactOptional(),
+      marksRead: settingSchemas.marksRead.exactOptional(),
+      isByConversation: settingSchemas.isByConversation.exactOptional(),
+      notifiesAbout: settingSchemas.notifiesAbout.exactOptional(),
+      showsUnreadCount: settingSchemas.showsUnreadCount.exactOptional(),
     }),
   ]),
   resetPasting: z.tuple([]),
@@ -257,6 +270,10 @@ interface MailCallOptions {
   newMessage(account: string | null): Promise<void>;
   showState(state: MenuState): void;
   allowsDeletingForever(): boolean;
+  readingSettings(): ReadingSettings;
+  organize(isByConversation: boolean): Promise<void>;
+  allowPicturesFrom(address: string): Promise<void>;
+  print(message: PrintedMessage): Promise<void>;
 }
 
 export function answerMailCalls(options: MailCallOptions): void {
@@ -269,11 +286,7 @@ export function answerMailCalls(options: MailCallOptions): void {
   answerCalls<MailCalls>(pages.main, mailArguments, {
     accounts: () => engine.request('accounts', null),
     folders: (_, account) => engine.request('folders', { account }),
-    page: (_, account, folder, offset, limit) =>
-      engine.request('page', { account, folder, offset, limit }),
-    messageIds: (_, account, folder) => engine.request('messageIds', { account, folder }),
     message: (_, id) => engine.request('message', { id }),
-    search: (_, query) => engine.request('search', query),
     act: (_, account, folder, ids, action) =>
       engine.request('act', { account, folder, ids, action }),
     undo: (_, id) => engine.request('undo', { id }),
@@ -313,6 +326,10 @@ export function answerMailCalls(options: MailCallOptions): void {
       webContents.send(eventChannels.onLinkTarget, '');
       return messages.show(webContents.id, kind, html);
     },
+    loadPictures: (_, id, addresses, isAsked) =>
+      engine.request('loadPictures', { id, addresses, isAsked }),
+    allowPicturesFrom: (_, address) => options.allowPicturesFrom(address),
+    printMessage: (_, message) => options.print(message),
     saveAttachment: async (window, id, index) => saveAs(window, await one(id, index)),
     saveAllAttachments: (window, id) =>
       saveAll(window, () => engine.request('attachments', { id, index: null })),
@@ -328,6 +345,8 @@ export function answerMailCalls(options: MailCallOptions): void {
     editText: async ({ webContents }, edit) => editText(webContents, edit),
     accentColor: async () => accentColor(),
     openSettings: async (_, account) => options.openSettings(account),
+    readingSettings: async () => options.readingSettings(),
+    organize: (_, isByConversation) => options.organize(isByConversation),
   });
 }
 

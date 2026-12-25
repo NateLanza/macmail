@@ -61,6 +61,8 @@ if (location.pathname === `/${pages.main}`) {
     onMailEvent: listen(eventChannels.onMailEvent),
     onCommand: listen(eventChannels.onCommand),
     onLinkTarget: listenToLinks,
+    onReadingSettings: listen(eventChannels.onReadingSettings),
+    onNewMailChosen: listen(eventChannels.onNewMailChosen),
     ...(callers(outboxCallNames) as OutboxCalls),
     onOutboxEvent: listen(eventChannels.onOutboxEvent),
   } satisfies Bridge);

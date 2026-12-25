@@ -24,6 +24,9 @@ const demoItems = {
   separator: 'after-reset-demo',
 } as const;
 
+/** The item with the other shortcut of a command, which is never seen. */
+const hiddenId = (name: string) => `${name}-hidden`;
+
 const demoModes = Object.keys(demoServerModes) as DemoServerMode[];
 const idOfMode = (mode: DemoServerMode) => `${demoItems.servers}-${mode}`;
 
@@ -73,6 +76,15 @@ export function menuTemplate(
       },
     };
   };
+  const items = (command: MenuCommand): MenuItemConstructorOptions[] => {
+    const { name, hiddenShortcut } = command;
+    if (!hiddenShortcut) return [item(command)];
+    const hidden = {
+      ...{ id: hiddenId(name), accelerator: hiddenShortcut },
+      ...{ visible: false, acceleratorWorksWhenHidden: true },
+    };
+    return [item(command), { ...item(command), ...hidden }];
+  };
   const standard = (role: NonNullable<MenuCommand['role']>): MenuItemConstructorOptions => {
     const command = commands.find((one) => one.role === role);
     return command ? item(command) : { role };
@@ -107,27 +119,18 @@ export function menuTemplate(
         standard('selectAll'),
       ],
     ],
-    [
-      'View',
-      [
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        separator,
-        { role: 'togglefullscreen' },
-      ],
-    ],
+    ['View', [{ role: 'togglefullscreen' }]],
   ]);
   const own = Map.groupBy(
     commands.filter(({ role }) => !role),
     ({ menu }) => menu,
   );
   for (const [menu, ofMenu] of own) {
-    const items = ofMenu.map(item);
+    const some = ofMenu.flatMap(items);
     const others = menus.get(menu);
     // In the Edit menu of a Mac, searching comes last.
-    if (menu === 'Edit' && others) menus.set(menu, [...others, separator, ...items]);
-    else menus.set(menu, others ? [...items, separator, ...others] : items);
+    if (menu === 'Edit' && others) menus.set(menu, [...others, separator, ...some]);
+    else menus.set(menu, others ? [...some, separator, ...others] : some);
   }
   return [
     ...(isMac ? [appMenu(settingsItem)] : []),
@@ -174,6 +177,8 @@ export function showMenuState(menu: Menu | null, state: MenuState): void {
   for (const command of menuCommands) {
     const item = menu?.getMenuItemById(command.name);
     if (!item) continue;
+    const hidden = menu?.getMenuItemById(hiddenId(command.name));
+    if (hidden) hidden.enabled = state.enabled.includes(command.name);
     // The self-test's window has text too, and there a list of mail has no say.
     item.enabled = isTextEdit(command.name) || state.enabled.includes(command.name);
     item.label = labelOf(command, state);

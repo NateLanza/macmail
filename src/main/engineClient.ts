@@ -8,7 +8,7 @@ import type {
   EngineRequests,
   EngineSetup,
 } from '../shared/engineCalls.ts';
-import type { MailEvent } from '../shared/mail.ts';
+import type { MailEvent, NewMail } from '../shared/mail.ts';
 import type { OutboxAlert, OutboxEvent, OutboxMessage } from '../shared/outbox.ts';
 
 /** The part of Electron's `UtilityProcess` this client uses, so that tests can stand in for it. */
@@ -27,6 +27,7 @@ interface Options {
   onOutbox?: (event: OutboxEvent) => void;
   onAlert?: (alert: OutboxAlert, message: OutboxMessage) => void;
   onMissed?: (messages: OutboxMessage[]) => void;
+  onNewMail?: (mail: NewMail) => void;
 }
 
 interface Pending {
@@ -168,6 +169,7 @@ export class EngineClient {
       else if ('outbox' in message) this.#options.onOutbox?.(message.outbox);
       else if ('alert' in message) this.#options.onAlert?.(message.alert, message.message);
       else if ('missed' in message) this.#options.onMissed?.(message.missed);
+      else if ('newMail' in message) this.#options.onNewMail?.(message.newMail);
       else this.#settle(message);
     });
     engine.on('exit', (code) => {

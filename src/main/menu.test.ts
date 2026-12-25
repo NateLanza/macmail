@@ -193,3 +193,19 @@ test('the menu of a folder names emptying only for Trash and Junk, and where it 
   expect(labels(inTrash)).toEqual([...others, 'Empty Trash… true']);
   expect(labels(withoutDeleting(inTrash))).toEqual(others);
 });
+
+test('a command with a second shortcut has an item for it that nobody sees', () => {
+  const { actions, items } = setUp('darwin', [
+    {
+      ...{ name: 'bigger', menu: 'View', label: 'Make Text Bigger' },
+      ...{ shortcut: 'CmdOrCtrl+Plus', hiddenShortcut: 'CmdOrCtrl+=' },
+    },
+  ]);
+  const both = items.filter(({ accelerator }) => /Plus|=/.test(String(accelerator)));
+  expect(both.map(({ accelerator, visible = true }) => [accelerator, visible])).toEqual([
+    ['CmdOrCtrl+Plus', true],
+    ['CmdOrCtrl+=', false],
+  ]);
+  both[1]?.click?.({} as MenuItem, undefined, { triggeredByAccelerator: true });
+  expect(actions.sendCommand).toHaveBeenCalledWith('bigger', true);
+});

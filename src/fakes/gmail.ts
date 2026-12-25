@@ -79,7 +79,8 @@ export interface GmailOptions extends FakeOptions {
  * X-GM-LABELS are not modelled: only copying, moving and deleting change them.
  */
 export async function startGmailFake(options: GmailOptions): Promise<FakeServer> {
-  const state = options.state ?? buildState(options.mail ?? gmailDemoMail(options.now()));
+  const mail = options.mail ?? gmailDemoMail(options.now(), options.pictures);
+  const state = options.state ?? buildState(mail);
   const plugins = [
     'UNSELECT',
     'NAMESPACE',

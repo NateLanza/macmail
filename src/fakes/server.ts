@@ -31,6 +31,8 @@ export interface FakeOptions {
   smtpEncryption?: FakeSmtpOptions['encryption'];
   /** The mail to start with. The invented demo mail when left out. */
   mail?: readonly FakeMessage[];
+  /** The address of the web server with the pictures of one message, which is left out without it. */
+  pictures?: string;
   /** From an earlier `snapshot()`. It replaces `mail`. */
   state?: FakeState;
   /** False leaves out IDLE, so that new mail is found only by checking. */

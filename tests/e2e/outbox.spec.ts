@@ -14,6 +14,7 @@ import {
   engine,
   killEngine,
   launchApp,
+  messagesIn,
   openFolder,
   openSettings,
   root,
@@ -765,10 +766,8 @@ test.describe('with an account of the user', () => {
     // An open draft is copied after half a minute.
     await skip(minute);
     await expect
-      .poll(() => window.evaluate((id) => macmail.page(id, 'Drafts', 0, 1), account), {
-        timeout: 20_000,
-      })
-      .toMatchObject({ messages: [{ subject: 'Half written' }] });
+      .poll(async () => (await messagesIn(window, account, 'Drafts'))[0], { timeout: 20_000 })
+      .toMatchObject({ subject: 'Half written' });
     await remove();
     await expect.poll(() => window.evaluate(() => macmail.accounts())).toEqual([]);
   });

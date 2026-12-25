@@ -5,6 +5,7 @@ import type { AccountKind } from '../../shared/settings.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
+import type { Arrivals } from '../newMail.ts';
 import type { OutgoingServer } from '../sending/smtp.ts';
 import { DownloadBudget } from './budget.ts';
 import { Changer } from './changer.ts';
@@ -37,6 +38,8 @@ interface Options {
   onChanged(paths: string[]): void;
   onStatus(status: AccountStatus): void;
   onChangeFailed(event: ChangeFailedEvent): void;
+  /** Mail came in. It is called before the account says that it is up to date. */
+  onArrived(arrivals: Arrivals): void;
 }
 
 interface BodyRequest {
@@ -99,6 +102,8 @@ export class AccountSync {
   #nextCheck: Timer | undefined;
   /** Background downloads finished since there last were none left. */
   #done = 0;
+  /** No check has ended since there was no connection. */
+  #isAfterGap = true;
   #isStopped = false;
   #isAwake = false;
   #wakeUp: (() => void) | undefined;
@@ -149,6 +154,11 @@ export class AccountSync {
   set checkEvery(milliseconds: number) {
     this.#checkEvery = milliseconds;
     if (this.#nextCheck && !this.#isStopped) this.#setNextCheck();
+  }
+
+  /** Whether it is about to say what has come in while there was no connection. */
+  get isCatchingUp(): boolean {
+    return this.#isAfterGap && ['connecting', 'checking'].includes(this.status.state);
   }
 
   get status(): AccountStatus {
@@ -276,6 +286,7 @@ export class AccountSync {
     this.#lister = lister;
     this.#isCheckWanted = true;
     this.#areChangesHeld = false;
+    this.#isAfterGap = true;
     while (client.usable && !this.#isStopped) {
       this.#isAwake = false;
       await this.#answerRequests(client);
@@ -306,6 +317,9 @@ export class AccountSync {
       this.#isCheckWanted = true;
       return;
     }
+    const ids = this.#downloader.takeArrivals();
+    if (ids.length > 0) this.#options.onArrived({ ids, isAfterGap: this.#isAfterGap });
+    this.#isAfterGap = false;
     this.#showProgress();
     this.#endChecks(requests);
     this.#setNextCheck();

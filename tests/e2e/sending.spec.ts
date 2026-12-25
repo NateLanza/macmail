@@ -17,6 +17,7 @@ import {
   engine,
   idOf,
   launchApp,
+  messagesIn,
   openSettings,
   root,
 } from './app.ts';
@@ -340,10 +341,7 @@ test.describe('with accounts of the user', () => {
       ['Side Business', unnamed, withoutName],
     ] as const) {
       const account = await accountOf(name);
-      const id = await window.evaluate(
-        async (account) => (await macmail.page(account, 'INBOX', 0, 1)).messages[0]?.id ?? 0,
-        account,
-      );
+      const id = (await messagesIn(window, account, 'INBOX'))[0]?.id ?? 0;
       const reply = await writer(app, () =>
         window.evaluate((id) => macmail.answerMessage('reply', id), id),
       );

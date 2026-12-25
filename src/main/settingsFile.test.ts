@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import type { NewAccount } from '../shared/settings.ts';
+import { type NewAccount, readingSettings, type SettingsChange } from '../shared/settings.ts';
 import { defaultSettings, newAccount, SettingsFile, type Vault } from './settingsFile.ts';
 
 let directory: string;
@@ -107,6 +107,31 @@ test('a file of the version before is read without loss, and keeps what is new',
   expect(await again.password('one')).toBe(password);
   expect(again.problem).toBeUndefined();
   expect(kept()).toEqual([]);
+});
+
+test('what a file of the version before does not say is as it was there', () => {
+  // `file.settings` above shows that nothing is added to it.
+  expect(readingSettings(defaultSettings)).toEqual({
+    marksRead: 'after-a-second',
+    isByConversation: true,
+  });
+  const file = open();
+  const changes: SettingsChange = {
+    ...{ loadsPictures: true, picturesFrom: ['pat@prints.example'], marksRead: 'by-hand' },
+    ...{ isByConversation: false, notifiesAbout: ['one'], showsUnreadCount: false },
+  };
+  file.change(changes);
+  expect(open().settings).toMatchObject(changes);
+  // Wrong values must not tell a sender anything.
+  const settings = {
+    ...{ ...defaultSettings, loadsPictures: 'yes', picturesFrom: ['*'] },
+    ...{ marksRead: 1, notifiesAbout: 'some' },
+  };
+  writeFileSync(path(), JSON.stringify({ version: 1, settings, accounts: [] }));
+  expect(open().settings).toMatchObject({
+    ...{ loadsPictures: false, picturesFrom: [], marksRead: 'after-a-second' },
+    notifiesAbout: 'all',
+  });
 });
 
 test('no other address is saved that is not a single one', () => {

@@ -8,7 +8,7 @@ import {
   session,
   type WebContents,
 } from 'electron';
-import { eventChannels, pages, writingFrame } from '../shared/bridge.ts';
+import { eventChannels, measuringFrame, pages, writingFrame } from '../shared/bridge.ts';
 import { openLinksOutside } from './links.ts';
 import { type MessagePages, messageOrigin } from './messagePages.ts';
 
@@ -32,9 +32,9 @@ const policyFor = (frames: string) =>
     "frame-ancestors 'none'",
   ].join('; ');
 
-// The frame that shows a message. Its own policy is in messagePages.ts.
-const contentSecurityPolicy = policyFor(messageOrigin);
+const contentSecurityPolicy = policyFor("'none'");
 
+const measuringFrameAddress = `${windowOrigin}/${measuringFrame}`;
 const writingFrameAddress = `${windowOrigin}/${writingFrame}`;
 /** The pages that have a text to write. In the settings that is a signature. */
 const withText: readonly string[] = [pages.writing, pages.settings];
@@ -52,16 +52,25 @@ const policies: Record<string, string> = {
       `${policyFor(writingFrameAddress)}; style-src-attr 'unsafe-inline'`,
     ]),
   ),
-  [writingFrame]: [
+  [writingFrame]: closedFrame('data: blob:'),
+  // The frame that shows a message has its own policy in messagePages.ts. The other one shows
+  // nothing: the page lays the same message out in it to see how high that is.
+  [pages.main]: policyFor(`${messageOrigin} ${measuringFrameAddress}`),
+  [measuringFrame]: closedFrame('data:'),
+};
+
+/** For a frame that the page around it can reach into, and in which nothing runs. */
+function closedFrame(pictures: string): string {
+  return [
     "default-src 'none'",
     "style-src 'self' 'unsafe-inline'",
-    'img-src data: blob:',
+    `img-src ${pictures}`,
     "base-uri 'none'",
     "form-action 'none'",
     `frame-ancestors ${windowOrigin}`,
     'sandbox allow-same-origin',
-  ].join('; '),
-};
+  ].join('; ');
+}
 
 /** Must run before the app is ready. */
 export function registerWindowScheme(): void {
@@ -100,7 +109,11 @@ function protectSession(target: Session, windowFiles: string, messages: MessageP
     return url.host === 'message' ? messages.answer(request.url) : serve(url, windowFiles);
   });
   target.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isWindowAddress(details.url) && !isMessageFrame(details, messages) });
+    const isPrint =
+      details.resourceType === 'mainFrame' &&
+      messages.isPrintedIn(details.webContentsId, details.url);
+    const isRight = isWindowAddress(details.url) || isMessageFrame(details, messages) || isPrint;
+    callback({ cancel: !isRight });
   });
   target.on('will-download', (event) => event.preventDefault());
   // macOS brings its own spelling checker. Elsewhere Electron downloads a dictionary from a Google
@@ -140,7 +153,9 @@ function protectContents(
     const isText =
       event.url === writingFrameAddress &&
       withText.some((name) => page === `${windowOrigin}/${name}`);
-    if (!isByWindow || !(isText || messages.isShownIn(contents.id, event.url))) {
+    const isMeasuring =
+      event.url === measuringFrameAddress && page === `${windowOrigin}/${pages.main}`;
+    if (!isByWindow || !(isText || isMeasuring || messages.isShownIn(contents.id, event.url))) {
       event.preventDefault();
     }
   });

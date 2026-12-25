@@ -20,10 +20,10 @@ import {
   menuCommands,
   textEdits,
 } from '../shared/commands.ts';
-import type { MailEvent } from '../shared/mail.ts';
+import type { MailEvent, NewMailTarget } from '../shared/mail.ts';
 import { product } from '../shared/product.ts';
 import { type CheckId, type CheckResult, checkIds, formatReport } from '../shared/selfTest.ts';
-import type { SettingsEvent } from '../shared/settings.ts';
+import { readingSettings, type SettingsEvent } from '../shared/settings.ts';
 import { inside, short } from '../shared/text.ts';
 import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
@@ -38,12 +38,15 @@ import {
   withoutDeleting,
 } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
+import { NewMailNotices } from './newMailNotices.ts';
 import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
+import { printMessage, printOnPaper } from './printing.ts';
 import { closeChromiumNetwork, protectWindows, registerWindowScheme } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
 import { Sending } from './sending.ts';
 import { answerSettingsCalls, engineSetup } from './settingsCalls.ts';
 import { SettingsFile } from './settingsFile.ts';
+import { UnreadCount } from './unreadCount.ts';
 import { vault } from './vault.ts';
 import { showWritingItems, withWritingItems } from './writingMenu.ts';
 import { WritingWindows } from './writingWindows.ts';
@@ -79,6 +82,10 @@ const engine = new EngineClient(startEngine, tellWindows, {
     const notice = sending.missed(messages);
     if (TEST_HOOKS) testNotices.push(notice);
   },
+  onNewMail: (mail) => {
+    const notices = newMailNotices.show(mail, settings?.settings.notifiesAbout);
+    if (TEST_HOOKS) testMailNotices.push(...notices);
+  },
 });
 const writing = new WritingWindows({
   engine,
@@ -93,9 +100,22 @@ const sending = new Sending({
   openMainWindow,
   writing,
 });
+const newMailNotices = new NewMailNotices(({ id, account }) => void showNewMail({ id, account }));
+const unreadCount = new UnreadCount({
+  count: () => engine.request('countUnread', null),
+  isShown: () => settings?.settings.showsUnreadCount !== false,
+  // On a Mac this is the number at the icon in the Dock.
+  show: (count) => {
+    app.setBadgeCount(count);
+    if (TEST_HOOKS) Object.assign(globalThis, { testBadge: count });
+  },
+});
 const mailLinks = new MailLinks((link) => void openNewMessage(link));
-/** Every notification that was shown, for the tests. */
+/** Every notification that was shown, for the tests: about sending, and about new mail. */
 const testNotices: Notification[] = [];
+const testMailNotices: Notification[] = [];
+/** Every message that was printed, as a PDF, for the tests. */
+const testPrints: string[] = [];
 const messages = new MessagePages();
 const previews = new Previews(join(userData, 'previews'));
 const results = new Map<CheckId, CheckResult>();
@@ -122,7 +142,11 @@ function startEngine() {
 }
 
 function tellWindows(event: MailEvent): void {
-  if (event.type === 'everything-changed' && !event.sameIds) sending.forgetIds();
+  if (event.type === 'everything-changed' && !event.sameIds) {
+    sending.forgetIds();
+    newMailNotices.clear();
+  }
+  if (event.type === 'changed' || event.type === 'everything-changed') unreadCount.refresh();
   for (const { webContents } of BrowserWindow.getAllWindows()) {
     if (!webContents.isDestroyed()) webContents.send(eventChannels.onMailEvent, event);
   }
@@ -247,6 +271,11 @@ async function openSettings(account: string | null = null): Promise<void> {
   whenLoaded(webContents, () => tellSettings({ type: 'ask-password', account }));
 }
 
+async function showNewMail(target: NewMailTarget): Promise<void> {
+  const { webContents } = await openMainWindow();
+  whenLoaded(webContents, () => webContents.send(eventChannels.onNewMailChosen, target));
+}
+
 const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
 
 function sendCommand(name: string, isByShortcut: boolean): void {
@@ -358,6 +387,22 @@ async function openApp(settings: SettingsFile): Promise<void> {
     mailState = state;
     fitMenu();
   };
+  const { change, allowPicturesFrom } = answerSettingsCalls({
+    engine,
+    file: settings,
+    onAccounts: () => tellWindows({ type: 'everything-changed', sameIds: true }),
+    onChanged: () => {
+      tellSettings({ type: 'changed' });
+      openPage(pages.main)?.webContents.send(
+        eventChannels.onReadingSettings,
+        readingSettings(settings.settings),
+      );
+      writing.settingsChanged();
+      unreadCount.refresh();
+      fitMenu();
+    },
+    showOtherAccounts,
+  });
   answerMailCalls({
     engine,
     messages,
@@ -367,20 +412,19 @@ async function openApp(settings: SettingsFile): Promise<void> {
     newMessage,
     showState,
     allowsDeletingForever,
+    readingSettings: () => readingSettings(settings.settings),
+    organize: (isByConversation) => change({ isByConversation }),
+    allowPicturesFrom,
+    print: (message) =>
+      printMessage(message, messages, async (contents) => {
+        if (!TEST_HOOKS) return printOnPaper(contents);
+        // The same page, without the system's window, which no test can answer.
+        const pdf = await contents.printToPDF({});
+        testPrints.push(pdf.toString('base64'));
+      }),
   });
   writing.answerCalls();
   sending.answerCalls();
-  answerSettingsCalls({
-    engine,
-    file: settings,
-    onAccounts: () => tellWindows({ type: 'everything-changed', sameIds: true }),
-    onChanged: () => {
-      tellSettings({ type: 'changed' });
-      writing.settingsChanged();
-      fitMenu();
-    },
-    showOtherAccounts,
-  });
   answerCalls<SelfTestCalls>(pages.selfTest, selfTestArguments, {
     version: async () => BUILD_VERSION,
     runCheck: (_, id) => check(id, { notificationMs: 45_000, otherMs: 60_000 }),
@@ -412,6 +456,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
   }
   showDemoItems(Menu.getApplicationMenu(), settings.settings.showsDemo);
   engine.start();
+  unreadCount.refresh();
   for (const event of ['resume', 'unlock-screen'] as const) {
     powerMonitor.on(event as 'resume', () => {
       // When it fails, the engine is about to start anew and connects by itself.
@@ -488,6 +533,8 @@ if (!settings) {
         engine.request('setDemoServer', { account, isRunning }),
       testEngine: engine,
       testNotices,
+      testMailNotices,
+      testPrints,
     });
   }
   finishBeforeQuitting();

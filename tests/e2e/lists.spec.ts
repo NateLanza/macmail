@@ -239,7 +239,7 @@ test('the pane shows the whole conversation, and one message of it can be filed 
   await expect(folded.first()).toContainText('Robin Example');
   await expect(folded.last()).toContainText('Sent');
   await expect(opened).toHaveCount(2);
-  const text = (index: number) => opened.nth(index).frameLocator('iframe').locator('body');
+  const text = (index: number) => opened.nth(index).frameLocator('.message-frame').locator('body');
   await expect(text(1)).toContainText('Text of Boat 5.');
   await expect
     .poll(async () => {

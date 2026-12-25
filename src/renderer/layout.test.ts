@@ -25,7 +25,7 @@ test('the smallest window has room for all three', () => {
 
 test('the layout is remembered, and a damaged one does no harm', () => {
   const layout = {
-    ...{ sidebar: 250, list: 400, isSidebarShown: false, isByConversation: false },
+    ...{ sidebar: 250, list: 400, isSidebarShown: false, zoom: 150 },
     openFolders: ['a\nWork'],
   };
   let saved = '';

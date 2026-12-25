@@ -76,7 +76,7 @@ try {
   const forTests = [
     ...['setDemoServer', 'demo-servers-off', 'servers-off', 'testHooks'],
     ...['testSend', 'testFaults', 'testTaken', 'testSkip', 'SkippingClock'],
-    ...['testEngine', 'testNotices'],
+    ...['testEngine', 'testNotices', 'testMailNotices', 'testPrints', 'testBadge'],
   ];
   for (const name of forTests) {
     if (code.includes(name)) throw new Error(`The app has code for tests in it: ${name}`);

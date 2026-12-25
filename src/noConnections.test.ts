@@ -3,10 +3,10 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
 /**
- * MacMail opens connections in two places only, one for reading mail and one for sending it, both
- * behind the safety gate. This test reads the text of the sources, because no log shows what Node
- * code connects to. It finds the usual ways of writing it, not every possible one, and it does not
- * look inside packages.
+ * MacMail opens connections in three places only: one for reading mail, one for sending it, and one
+ * for the pictures of a message, all behind the safety gate. This test reads the text of the
+ * sources, because no log shows what Node code connects to. It finds the usual ways of writing it,
+ * not every possible one, and it does not look inside packages.
  */
 const ways: { way: string; pattern: RegExp }[] = [
   {
@@ -44,8 +44,13 @@ const allowed: Record<string, string[]> = {
   'engine/sync/connection.ts': ['a mail connection'],
   // The same for the server that the user's mail is sent through.
   'engine/sending/smtp.ts': ['a connection that sends mail'],
+  // The web servers that hold the pictures of a message, when the user allows it. Each address, also
+  // after a redirect, passes the safety gate and leads to no private network.
+  'engine/remotePictures.ts': ['a Node network module'],
   // Another mail program in tests, on the fake server.
   'engine/testing.ts': ['a mail connection'],
+  // The web server of the demo. It waits for connections and makes none.
+  'fakes/pictures.ts': ['a Node network module'],
   // Uses the type of a socket. The fake servers wait for connections and make none.
   'fakes/server.ts': ['a Node network module'],
 };

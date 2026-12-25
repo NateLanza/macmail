@@ -640,3 +640,72 @@ test('while the Outbox is shown, nothing happens to what is selected behind it',
   mail.setSearchText('Subject');
   expect(state().isOutboxShown).toBe(false);
 });
+
+test('when a message counts as read is a setting', async () => {
+  fake.changeSettings({ marksRead: 'at-once' });
+  mail.select(only(5));
+  await settle();
+  mail.messageShown(5);
+  await settle();
+  expect(fake.calls.act.mock.calls).toEqual([['a', 'INBOX', [5], { type: 'read' }]]);
+  fake.changeSettings({ marksRead: 'by-hand' });
+  mail.select(only(4));
+  await settle();
+  mail.messageShown(4);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fake.calls.act).toHaveBeenCalledOnce();
+});
+
+test('the menu item and the settings window change the same setting', async () => {
+  fake.conversations.push([4, 3]);
+  expect(menuState(state(), []).other).not.toContain('organize');
+  await mail.carryOut('organize');
+  expect(fake.calls.organize).toHaveBeenLastCalledWith(true);
+  expect(order()).toEqual([5, 4, 2, 1]);
+  expect(menuState(state(), []).other).toContain('organize');
+  fake.changeSettings({ isByConversation: false });
+  await settle();
+  expect(order()).toEqual([5, 4, 3, 2, 1]);
+});
+
+test('a setting that cannot be saved goes back, and the user is told', async () => {
+  fake.calls.organize.mockRejectedValueOnce(failure('settings-not-saved', 'Not saved.'));
+  await mail.carryOut('organize');
+  expect(state().isByConversation).toBe(false);
+  expect(state().problems).toHaveLength(1);
+});
+
+test('the text of messages has steps from half to three times its size, and is kept', async () => {
+  const enabled = () => menuState(state(), []).enabled;
+  expect(enabled()).not.toContain('normal-size');
+  for (let step = 0; step < 20; step += 1) await mail.carryOut('bigger');
+  expect(state().layout.zoom).toBe(300);
+  expect(enabled()).not.toContain('bigger');
+  expect(enabled()).toContain('normal-size');
+  expect(JSON.parse(saved.layout ?? '{}')).toMatchObject({ zoom: 300 });
+  for (let step = 0; step < 20; step += 1) await mail.carryOut('smaller');
+  expect(state().layout.zoom).toBe(50);
+  expect(enabled()).not.toContain('smaller');
+  await mail.carryOut('normal-size');
+  expect(state().layout.zoom).toBe(100);
+});
+
+test('a click on a notification selects its message in the Inboxes', async () => {
+  // The Inbox of the account is open already.
+  fake.chooseNewMail({ id: 3, account: 'a' });
+  await settle();
+  expect(state().list?.view).toMatchObject({ account: 'a', folder: 'INBOX' });
+  expect(selected()).toEqual([3]);
+  // The message is not there, and neither is the filter that could hide it.
+  await mail.carryOut('only-flagged');
+  mail.showOutbox();
+  fake.chooseNewMail({ id: 12, account: 'b' });
+  await settle();
+  expect(state()).toMatchObject({ isOutboxShown: false });
+  expect(state().list?.view).toMatchObject({ account: allAccounts, folder: 'inbox', filters: [] });
+  expect(selected()).toEqual([12]);
+  // Filed by now.
+  fake.chooseNewMail({ id: 999, account: 'b' });
+  await settle();
+  expect(selected()).toEqual([12]);
+});

@@ -14,6 +14,8 @@ export interface MenuCommand {
    * that does no harm elsewhere.
    */
   shortcut?: string;
+  /** Another one that does the same and that no menu shows. */
+  hiddenShortcut?: string;
   /** The standard item whose place it takes, for one that a list of mail answers in its own way. */
   role?: 'undo' | 'redo' | 'delete' | 'selectAll';
 }
@@ -21,6 +23,7 @@ export interface MenuCommand {
 /** The one place to list them, in the order of the menus. The shortcuts are those of Apple Mail. */
 export const menuCommands = [
   { name: 'new', menu: 'File', label: 'New Message', shortcut: 'CmdOrCtrl+N' },
+  { name: 'print', menu: 'File', label: 'Print…', shortcut: 'CmdOrCtrl+P' },
   { name: 'undo', menu: 'Edit', label: 'Undo', shortcut: 'CmdOrCtrl+Z', role: 'undo' },
   { name: 'redo', menu: 'Edit', label: 'Redo', shortcut: 'CmdOrCtrl+Shift+Z', role: 'redo' },
   {
@@ -68,6 +71,16 @@ export const menuCommands = [
     otherLabel: 'Hide Raw Source',
     shortcut: 'Alt+CmdOrCtrl+U',
   },
+  {
+    name: 'bigger',
+    menu: 'View',
+    label: 'Make Text Bigger',
+    shortcut: 'CmdOrCtrl+Plus',
+    // The same key without Shift.
+    hiddenShortcut: 'CmdOrCtrl+=',
+  },
+  { name: 'smaller', menu: 'View', label: 'Make Text Smaller', shortcut: 'CmdOrCtrl+-' },
+  { name: 'normal-size', menu: 'View', label: 'Make Text Normal Size', shortcut: 'CmdOrCtrl+0' },
   { name: 'check', menu: 'Mailbox', label: 'Get New Mail', shortcut: 'CmdOrCtrl+Shift+N' },
   { name: 'inbox', menu: 'Mailbox', label: 'Go to All Inboxes', shortcut: 'CmdOrCtrl+1' },
   { name: 'outbox', menu: 'Mailbox', label: 'Go to Outbox' },

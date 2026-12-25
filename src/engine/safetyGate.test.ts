@@ -63,12 +63,16 @@ test('one place makes connections', () => {
   const engine = sources('engine').filter(({ name }) => name !== join('engine', 'testing.ts'));
   const making = engine.filter(({ text }) => /\bnew ImapFlow\b|from 'node:(net|tls)'/.test(text));
   expect(making.map(({ name }) => name).sort()).toEqual([
+    join('engine', 'remotePictures.ts'),
     join('engine', 'safetyGate.ts'),
     join('engine', 'sync', 'connection.ts'),
   ]);
   const gate = making.find(({ name }) => name.endsWith('safetyGate.ts'));
   expect(gate?.text).toContain("import { isIPv4 } from 'node:net'");
-  expect(making.map(({ text }) => text.split('new ImapFlow').length - 1).sort()).toEqual([0, 1]);
+  // It asks web servers for pictures, after the same gate, and knows of addresses from here only.
+  const pictures = making.find(({ name }) => name.endsWith('remotePictures.ts'));
+  expect(pictures?.text).toContain("import { BlockList, isIP } from 'node:net'");
+  expect(making.map(({ text }) => text.split('new ImapFlow').length - 1).sort()).toEqual([0, 0, 1]);
 });
 
 test('the engine and the fakes run without Electron', () => {

@@ -20,10 +20,8 @@ import type {
   MailEvent,
   MailFolder,
   MessageDetails,
-  MessagePage,
+  NewMail,
   ReadableMessage,
-  SearchQuery,
-  SearchResults,
 } from './mail.ts';
 import type {
   DemoServerMode,
@@ -35,6 +33,7 @@ import type {
   OutgoingFile,
   OutgoingMessage,
 } from './outbox.ts';
+import type { PictureAnswer } from './pictures.ts';
 import type { NewAccount, OwnAccount, Settings, SignInProblem } from './settings.ts';
 import type { Sender } from './writing.ts';
 
@@ -64,7 +63,10 @@ export interface AccountSetup extends OwnAccount {
 }
 
 /** The settings that change what the engine does. */
-export type EngineSettings = Pick<Settings, 'checkEvery' | 'allowsDeletingForever'>;
+export type EngineSettings = Pick<
+  Settings,
+  'checkEvery' | 'allowsDeletingForever' | 'loadsPictures' | 'picturesFrom'
+>;
 
 /** What each new engine process is told first. */
 export interface EngineSetup {
@@ -95,13 +97,7 @@ export interface EngineRequests {
   /** All that the user can write from: each address of these accounts, the usual one first. */
   senders: { params: null; result: Sender[] };
   folders: { params: { account: string }; result: MailFolder[] };
-  page: {
-    params: { account: string; folder: string; offset: number; limit: number };
-    result: MessagePage;
-  };
-  messageIds: { params: { account: string; folder: string }; result: number[] };
   message: { params: { id: number }; result: MessageDetails | null };
-  search: { params: SearchQuery; result: SearchResults };
   act: {
     params: { account: string; folder: string; ids: number[]; action: MailAction };
     result: string;
@@ -113,6 +109,8 @@ export interface EngineRequests {
   placesToFile: { params: { mailbox: Mailbox; ids: number[] }; result: FilingPlace[] };
   conversation: { params: { mailbox: Mailbox; ids: number[] }; result: ConversationMessage[] };
   countFlagged: { params: null; result: number };
+  /** The unread messages in the Inboxes of all accounts. */
+  countUnread: { params: null; result: number };
   searchServers: { params: Mailbox & { text: string }; result: ServerFindings };
   stopServerSearch: { params: null; result: null };
   renameFolder: { params: { account: string; path: string; newPath: string }; result: string };
@@ -125,6 +123,10 @@ export interface EngineRequests {
   networkReturned: { params: null; result: null };
   readMessage: { params: { id: number }; result: ReadableMessage };
   source: { params: { id: number }; result: string };
+  loadPictures: {
+    params: { id: number; addresses: string[]; isAsked: boolean };
+    result: PictureAnswer;
+  };
   /** One attachment, or all of them. */
   attachments: { params: { id: number; index: number | null }; result: AttachmentFile[] };
   drafts: { params: null; result: DraftSummary[] };
@@ -195,4 +197,5 @@ export type EngineNotice =
   /** Once each time that the user has to know something about a message. */
   | { alert: OutboxAlert; message: OutboxMessage }
   /** Once for all messages that went later than the user had chosen. */
-  | { missed: OutboxMessage[] };
+  | { missed: OutboxMessage[] }
+  | { newMail: NewMail };

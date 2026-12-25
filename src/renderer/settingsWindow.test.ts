@@ -82,7 +82,7 @@ test('a change is shown at once, and taken back when it was not saved', async ()
   await done;
   expect(state()).toMatchObject({ problem: 'Not saved.' });
   expect(state().view?.settings.pasting.bold).toBe(false);
-  settings.goTo('writing');
+  settings.goTo('composing');
   expect(state().problem).toBe('');
 });
 

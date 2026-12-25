@@ -16,10 +16,11 @@ import { oneAtATime } from './mailWindow.ts';
 export const sections = {
   accounts: 'Accounts',
   checking: 'Checking Mail',
-  writing: 'Writing',
+  reading: 'Reading',
   composing: 'Composing',
   signatures: 'Signatures',
   pasting: 'Pasting',
+  notifications: 'Notifications',
 } as const;
 export type Section = keyof typeof sections;
 

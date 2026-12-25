@@ -37,6 +37,10 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - Typing in a message with 600 lines of its own and 176 KB of a quote with 2,400 cells took 10 ms from the key to the painted picture in the middle of 60 keys, and 15 to 33 ms at most in several runs, while the draft was being saved too. `tests/e2e/writing.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
 - With 100,000 messages, each from somebody else, finding the 8 people for a letter took 3 to 25 ms in memory, and 37 to 115 ms when SQLite searched its table. `people.test.ts` in `src/engine/` measures the first again at every run. (Linux, 2026-12-25)
 - The engine was killed 8 times between 40 ms before and 44 ms after the time that was chosen for a message, in two runs. Each message arrived once at most, and one that did not arrive was left as a question to the user. `tests/e2e/sendLater.spec.ts` does it again at every run. (Linux, 2026-12-25)
+- `webFrameMain.executeJavaScript` runs nothing in a frame whose sandbox allows no scripts: it fails with "Script not run". A page can measure what is in a frame of its own address with `sandbox="allow-same-origin"`, in which no script runs, and a `ResizeObserver` of the page works there. (Linux, 2026-12-25)
+- The CSS property `zoom` on a frame element enlarges the page inside, also one from another origin. The page sees a smaller window, and keeps its place when it is scrolled. (Linux, 2026-12-25)
+- A window with `javascript: false` can be printed and made into a PDF, and a `<template shadowrootmode>` in its page works. (Linux, 2026-12-25)
+- On Linux an item of the menu that is not visible still takes its shortcut. (2026-12-25)
 - Playwright's `page.close()` closes an Electron window without its `close` event. (2026-12-25)
 
 ## Read, not measured
@@ -44,11 +48,12 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - On a Mac a plain flush leaves data in the drive's cache. SQLite's `fullfsync` setting asks the drive to empty it. ([SQLite](https://sqlite.org/pragma.html#pragma_fullfsync))
 - Apple Silicon runs only signed code. A local signature is enough when the file is not marked as downloaded. ([test on macOS 26](https://eclecticlight.co/2026/08/11/how-can-you-run-code-that-hasnt-been-notarised/))
 - Since Electron 42, macOS shows an app's notifications only when the app is signed. ([release notes](https://electronjs.org/blog/electron-42-0))
-
+- `app.setBadgeCount` and `app.dock.setBadge` show a number on a Mac only when the app may show notifications. ([Electron](https://www.electronjs.org/docs/latest/api/app))
 - Zoho's own help names the mail servers `imap.zoho.com`, `smtp.zoho.com`, `imappro.zoho.com` and `smtppro.zoho.com`. The endings of other regions are from other pages, and for Canada and Saudi Arabia nothing was found. (2026-12-25)
 
 ## Not known yet
 
+- Whether a Mac takes the second shortcut of "Make Text Bigger", Command and the key with the equals sign, from an item of the menu that is not visible. Electron says so.
 - Whether macOS asks for Keychain access again after each update.
 - How long a fully flushed write takes on a Mac. The setup version reports it.
 - Whether `app.setAsDefaultProtocolClient('mailto')` makes current macOS ask the user, and when `isDefaultProtocolClient` knows the answer.
