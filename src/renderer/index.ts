@@ -1,68 +1,25 @@
+import { createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import type { Bridge } from '../shared/bridge.ts';
-import { type CheckId, checkIds, checkLabels, statusLabels } from '../shared/selfTest.ts';
+import { MainWindow } from './MainWindow.tsx';
+import { isMac } from './MessageList.tsx';
+import { createMailWindow } from './mailWindow.ts';
 
-declare global {
-  interface Window {
-    macmail: Bridge;
-  }
+const root = document.getElementById('root');
+if (!root) throw new Error('The page has no #root');
+const { macmail } = window as unknown as { macmail: Bridge };
+
+// The page's style cannot ask for the system's accent color: Chromium keeps it to itself.
+const { classList, style } = document.documentElement;
+async function readAccentColor(): Promise<void> {
+  const color = await macmail.accentColor().catch(() => '');
+  if (color) style.setProperty('--system-accent', color);
 }
+classList.toggle('is-mac', isMac);
+void readAccentColor();
+// It is changed in the System Settings, and then the user comes back.
+addEventListener('focus', () => void readAccentColor());
 
-function element<T extends HTMLElement>(id: string, type: new () => T): T {
-  const found = document.getElementById(id);
-  if (!(found instanceof type)) throw new Error(`The page has no #${id}`);
-  return found;
-}
-
-const list = element('checks', HTMLUListElement);
-const copy = element('copy', HTMLButtonElement);
-const again = element('again', HTMLButtonElement);
-
-function addRow(id: CheckId): (status: string, label: string, detail: string) => void {
-  const row = document.createElement('li');
-  const name = document.createElement('strong');
-  const status = document.createElement('span');
-  const detail = document.createElement('span');
-  row.dataset.check = id;
-  name.textContent = checkLabels[id];
-  status.className = 'status';
-  detail.className = 'detail';
-  row.append(name, status, detail);
-  list.append(row);
-  return (state, label, text) => {
-    row.dataset.status = state;
-    status.textContent = label;
-    detail.textContent = text;
-  };
-}
-
-async function runAll(): Promise<void> {
-  copy.disabled = true;
-  again.disabled = true;
-  list.replaceChildren();
-  await Promise.all(
-    checkIds.map(async (id) => {
-      const show = addRow(id);
-      show('running', 'Running', '');
-      try {
-        const result = await window.macmail.runCheck(id);
-        show(result.status, statusLabels[result.status], result.detail);
-      } catch (error) {
-        show('fail', statusLabels.fail, String(error));
-      }
-    }),
-  );
-  copy.disabled = false;
-  again.disabled = false;
-}
-
-copy.addEventListener('click', async () => {
-  await window.macmail.copyResults();
-  copy.textContent = 'Copied';
-  setTimeout(() => {
-    copy.textContent = 'Copy results';
-  }, 1_500);
-});
-again.addEventListener('click', () => void runAll());
-
-element('version', HTMLParagraphElement).textContent = await window.macmail.version();
-await runAll();
+createRoot(root).render(
+  createElement(MainWindow, { mail: createMailWindow(macmail, localStorage) }),
+);

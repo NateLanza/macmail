@@ -4,24 +4,13 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { type AddressInfo, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { _electron, type ElectronApplication, expect, test } from 'playwright/test';
+import { type ElectronApplication, expect, test } from 'playwright/test';
+import { launchApp, openSelfTest, root } from './app.ts';
 
-const root = join(import.meta.dirname, '..', '..');
 let userData: string;
 let app: ElectronApplication | undefined;
 
-function launch(...args: string[]): Promise<ElectronApplication> {
-  return _electron.launch({
-    // Linux test machines do not let Chromium set up its sandbox, and have no graphics card.
-    args: [
-      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []),
-      `--user-data-dir=${userData}`,
-      ...args,
-      root,
-    ],
-    env: { ...process.env, NODE_OPTIONS: '' },
-  });
-}
+const launch = (...args: string[]) => launchApp(userData, ...args);
 
 test.beforeEach(() => {
   userData = mkdtempSync(join(tmpdir(), 'macmail-e2e-'));
@@ -34,7 +23,7 @@ test.afterEach(async () => {
 
 test('the window runs all five checks and can copy the results', async () => {
   app = await launch();
-  const window = await app.firstWindow();
+  const window = await openSelfTest(app);
   await expect(window.getByRole('listitem')).toHaveCount(5);
   await expect(window.getByRole('button', { name: 'Copy results' })).toBeEnabled({
     timeout: 75_000,
@@ -63,7 +52,7 @@ test('the window runs all five checks and can copy the results', async () => {
 
 test('the engine process answers, with full flushing on', async () => {
   app = await launch();
-  const window = await app.firstWindow();
+  const window = await openSelfTest(app);
   await expect(window.getByRole('button', { name: 'Run again' })).toBeEnabled({ timeout: 75_000 });
   const answer = await app.evaluate(
     ({ utilityProcess }, { entry, directory }) =>
@@ -82,7 +71,7 @@ test('the engine process answers, with full flushing on', async () => {
 
 test('a window cannot reach Node, the network, other pages or new windows', async () => {
   app = await launch();
-  const window = await app.firstWindow();
+  const window = await openSelfTest(app);
   await window.waitForLoadState();
   const reached = await window.evaluate(async () => {
     const page = globalThis as unknown as Record<string, unknown> & {
@@ -120,8 +109,8 @@ test('a window cannot reach Node, the network, other pages or new windows', asyn
 
   await window.evaluate("location.assign('https://example.com/')");
   await window.waitForTimeout(500);
-  expect(window.url()).toBe('app://macmail/index.html');
-  expect(app.windows()).toHaveLength(1);
+  expect(window.url()).toBe('app://macmail/self-test.html');
+  expect(app.windows()).toHaveLength(2);
 });
 
 /**
@@ -221,7 +210,7 @@ test('no hint, socket or beacon in a page looks up a server', async () => {
 test('starting and using the app contacts no server', async () => {
   const log = join(userData, 'network.json');
   app = await launch(`--log-net-log=${log}`);
-  const window = await app.firstWindow();
+  const window = await openSelfTest(app);
   await expect(window.getByRole('button', { name: 'Run again' })).toBeEnabled({ timeout: 75_000 });
   await window.waitForTimeout(2_000);
   await app.close();

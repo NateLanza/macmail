@@ -3,15 +3,16 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
 /**
- * Nothing that MacMail runs under Node or Electron may open a connection yet. This test reads the
- * text of the sources, because no log shows what Node code connects to. It finds the usual ways of
- * writing it, not every possible one, and it does not look inside packages.
+ * MacMail opens connections in one place only, the mail connection behind the safety gate. This
+ * test reads the text of the sources, because no log shows what Node code connects to. It finds the
+ * usual ways of writing it, not every possible one, and it does not look inside packages.
  */
 const ways: { way: string; pattern: RegExp }[] = [
   {
     way: 'a Node network module',
     pattern: /['"`](?:node:)?(?:net|tls|https?|http2|dgram|dns|dns\/promises)['"`]/,
   },
+  { way: 'a mail connection', pattern: /\bnew ImapFlow\b/ },
   {
     way: 'fetch',
     // A method of something else that is called fetch does not count.
@@ -27,9 +28,18 @@ const ways: { way: string; pattern: RegExp }[] = [
 
 /**
  * The exceptions: a file under `src/`, and the ways it may use. Each needs a comment that says
- * what it connects to and why. None today.
+ * what it connects to and why.
  */
-const allowed: Record<string, string[]> = {};
+const allowed: Record<string, string[]> = {
+  // Asks whether a text is an IP address, and connects to nothing.
+  'engine/safetyGate.ts': ['a Node network module'],
+  // The user's mail server, if the safety gate lets its host through.
+  'engine/sync/connection.ts': ['a mail connection'],
+  // Another mail program in tests, on the fake server.
+  'engine/testing.ts': ['a mail connection'],
+  // Uses the type of a socket. The fake servers wait for connections and make none.
+  'fakes/server.ts': ['a Node network module'],
+};
 
 const waysIn = (text: string) =>
   ways.flatMap(({ way, pattern }) => (pattern.test(text) ? [way] : []));
@@ -42,6 +52,7 @@ test.each([
   ["await import('node:http2')", 'a Node network module'],
   ["process.getBuiltinModule('node:dgram')", 'a Node network module'],
   ["import { lookup } from 'node:dns/promises';", 'a Node network module'],
+  ['new ImapFlow(options)', 'a mail connection'],
   ['await fetch(address)', 'fetch'],
   ['const get = fetch;', 'fetch'],
   ['globalThis.fetch(address)', 'fetch'],

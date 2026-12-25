@@ -1,9 +1,15 @@
-/** Builds the main process, the engine, the preload script and the window into `dist/`. */
+/**
+ * Builds the main process, the engine, the preload script and the windows' pages into `dist/`. With
+ * `--test-hooks`, the whole-app tests can switch the demo servers off and on. The packed app is
+ * built without it, and then the code for it is not in the app at all.
+ */
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import react from '@vitejs/plugin-react';
 import { build, type InlineConfig } from 'vite';
 import manifest from '../package.json' with { type: 'json' };
+import { pages } from '../src/shared/bridge.ts';
 import { wronglyBundled } from './licenses.ts';
 
 const root = join(import.meta.dirname, '..');
@@ -24,7 +30,10 @@ function nodeBundle(name: 'main' | 'engine', entry: string): InlineConfig {
     root,
     configFile: false,
     logLevel: 'warn',
-    define: { BUILD_VERSION: JSON.stringify(versionLabel()) },
+    define: {
+      BUILD_VERSION: JSON.stringify(versionLabel()),
+      TEST_HOOKS: JSON.stringify(process.argv.includes('--test-hooks')),
+    },
     ssr: { noExternal: true, external: ['electron'], target: 'node' },
     build: {
       ssr: join(root, entry),
@@ -58,6 +67,7 @@ const windowPages: InlineConfig = {
   base: './',
   configFile: false,
   logLevel: 'warn',
+  plugins: [react()],
   css: {
     postcss: {
       plugins: [
@@ -81,6 +91,7 @@ const windowPages: InlineConfig = {
     target: 'chrome150',
     modulePreload: false,
     rolldownOptions: {
+      input: Object.values(pages).map((page) => join(root, 'src/renderer', page)),
       // One flat folder: the window's address handler serves plain file names only.
       output: {
         entryFileNames: '[name].js',

@@ -6,7 +6,7 @@ A mail app for Apple Silicon Macs, for Gmail, Zoho and other IMAP accounts. Two 
 - **Pasting is clean.** By default, pasted text keeps its links and bulleted lists and loses every other kind of formatting. A settings page changes what is kept.
 
 > [!WARNING]
-> MacMail is not ready for real mail. This version has no mail in it: it only checks that the app can run on a Mac. [docs/status.md](docs/status.md) says what works today.
+> MacMail is not ready for real mail. It opens with two demo accounts, whose invented mail is on fake servers inside the app, and connects to nothing else. [docs/status.md](docs/status.md) says what works today.
 
 ## License
 
@@ -20,11 +20,17 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 
 | Part | Folder | Does |
 |---|---|---|
-| Main process | `src/main/` | windows, menus, notifications, the Keychain, and what a window is allowed to reach |
-| Engine | `src/engine/` | the databases and, from the next version on, every mail connection. A crash in a window cannot take a message with it |
+| Main process | `src/main/` | windows, menus, notifications, the Keychain, saving attachments, opening links, and what a window is allowed to reach |
+| Engine | `src/engine/` | the databases and every mail connection, and the demo with its fake servers. A crash in a window cannot take a message with it |
 | Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
 
-`src/shared/` holds the types and names that more than one part uses.
+`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests.
+
+A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy. The menu commands are listed in `src/shared/commands.ts`.
+
+What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
+
+The demo keeps everything in the folder `demo` of the app's data. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
 
 Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.
 

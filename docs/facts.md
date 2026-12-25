@@ -9,6 +9,18 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - Away from a Mac, Electron requests a spelling dictionary from `redirector.gvt1.com` when a window opens. `session.setSpellCheckerLanguages([])` stops it. `setSpellCheckerEnabled(false)`, the `spellcheck: false` window setting and a `webRequest` filter do not. (2026-12-24)
 - A page can reach the network past Electron's `webRequest` filter and past the page's own content policy in two ways: WebRTC, over UDP and TCP and also from a frame, and a `dns-prefetch` link, which looks up a name of the page's choice. `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` stops only WebRTC's UDP. The Chromium switch `host-resolver-rules` with `MAP * ~NOTFOUND` stops the rest, for numeric addresses too. The policy directive `webrtc 'block'` and the switch `force-webrtc-ip-handling-policy` do nothing here. (Linux, 2026-12-24)
 - Without the page's content policy, WebTransport and a sign-in request (FedCM) would also get past the filter. The two settings above stop their connections as well. WebSocket, `sendBeacon`, `preconnect` and `prefetch` never got past the filter. (Linux, 2026-12-24)
+- In a frame with `sandbox allow-popups` and no scripts, a click on a link without a target of its own stays in the frame. When the policy of the page around it does not allow the address, Chromium replaces the frame's page with an empty error page, before Electron's `will-frame-navigate`. A `<base target="_blank">` at the beginning makes such a click ask for a new window. (Linux, 2026-12-25)
+- Electron sends `before-mouse-event` for clicks inside a frame from another origin, and `input-event` only for the page around it. (Linux, 2026-12-25)
+- `prefers-color-scheme` in a frame from another origin follows the system and not the `color-scheme` of the frame element. (Linux, 2026-12-25)
+- A plain object that a preload function rejects with reaches the page with all its properties. An `Error` keeps only its message. (2026-12-25)
+- Electron's `windowStatePersistence` writes a window's place down about 0.3 seconds after it changed. (Linux, 2026-12-25)
+- In the main window with 50,000 messages in the Inbox, no row in sight was ever empty with the wheel. In ten runs the longest time that one was empty was 153 ms while the scroll bar was dragged to the middle, 119 ms while it was dragged to the end, and 47 ms while Page Down was held. Most runs stayed below 65 ms, and no time between two frames was longer than 45 ms. `tests/e2e/window.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- Reading the ids of 50,000 messages from the cache takes 60 to 130 ms. (Linux, 2026-12-25)
+- An archived message was gone from the list after 27 to 29 ms while its server was off. (Linux, 2026-12-25)
+- An engine that is killed each time it has started ran again after 0.03 seconds three times, and then after 1, 2, 4 and 8 seconds. (Linux, 2026-12-25)
+- A menu shortcut that has only the Command key cannot be set in Electron away from a Mac. `Ctrl+Meta+A` can, on every system. (2026-12-25)
+- On a Mac, keys that a program makes with `webContents.sendInputEvent` reach the page and not the menu bar. The whole-app tests choose the menu item themselves there, so on a Mac no test presses a menu shortcut as a keyboard does. (2026-12-25, on GitHub's Mac)
+- For a moment after a window was told to close, Electron still has it. The `name` of a window can be used again only a little after its `closed` event. (Linux, 2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
 
 ## Read, not measured
@@ -21,4 +33,6 @@ What has been measured or read, and what is still a guess. Dates are when it was
 
 - Whether macOS asks for Keychain access again after each update.
 - How long a fully flushed write takes on a Mac. The setup version reports it.
-- How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts.
+- How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
+  - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Thread ids and label commands (`X-GM-LABELS`) are left out.
+  - Zoho: the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.

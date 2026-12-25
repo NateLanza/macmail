@@ -1,6 +1,16 @@
 import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
-import { app, protocol, type Session, session, type WebContents } from 'electron';
+import {
+  app,
+  type OnBeforeRequestListenerDetails,
+  protocol,
+  type Session,
+  session,
+  type WebContents,
+} from 'electron';
+import { eventChannels } from '../shared/bridge.ts';
+import { openLinksOutside } from './links.ts';
+import { type MessagePages, messageOrigin } from './messagePages.ts';
 
 export const windowOrigin = 'app://macmail';
 
@@ -15,6 +25,8 @@ const contentSecurityPolicy = [
   "script-src 'self'",
   "style-src 'self'",
   "img-src 'self'",
+  // The frame that shows a message. Its own policy is in messagePages.ts.
+  `frame-src ${messageOrigin}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
@@ -39,19 +51,23 @@ export function closeChromiumNetwork(): void {
 
 /**
  * Closes the ways a window could reach the network, the disk or the system. The app's own pages
- * come from `app://macmail`, and every other address is refused in the main process, whatever a
- * page asks for.
+ * come from `app://macmail`, a message comes from `app://message` into its frame, and every other
+ * address is refused in the main process, whatever a page asks for.
  */
-export function protectWindows(windowFiles: string): void {
-  protectSession(session.defaultSession, windowFiles);
-  app.on('web-contents-created', (_, contents) => protectContents(contents));
+export function protectWindows(windowFiles: string, messages: MessagePages): void {
+  protectSession(session.defaultSession, windowFiles, messages);
+  app.on('web-contents-created', (_, contents) => protectContents(contents, messages));
 }
 
-function protectSession(target: Session, windowFiles: string): void {
-  target.protocol.handle('app', (request) => serve(new URL(request.url), windowFiles));
-  target.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isWindowAddress(details.url) });
+function protectSession(target: Session, windowFiles: string, messages: MessagePages): void {
+  target.protocol.handle('app', (request) => {
+    const url = new URL(request.url);
+    return url.host === 'message' ? messages.answer(request.url) : serve(url, windowFiles);
   });
+  target.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !isWindowAddress(details.url) && !isMessageFrame(details, messages) });
+  });
+  target.on('will-download', (event) => event.preventDefault());
   // macOS brings its own spelling checker. Elsewhere Electron downloads a dictionary from a Google
   // server, past the filter above, and MacMail talks to no server its user did not add.
   if (process.platform !== 'darwin') target.setSpellCheckerLanguages([]);
@@ -59,15 +75,34 @@ function protectSession(target: Session, windowFiles: string): void {
   target.setPermissionCheckHandler(() => false);
 }
 
-function protectContents(contents: WebContents): void {
+/** Whether the page of a window loads its own message into a frame directly inside it. */
+function isMessageFrame(details: OnBeforeRequestListenerDetails, messages: MessagePages): boolean {
+  const { url, resourceType, webContentsId, frame, initiatorOrigin } = details;
+  return (
+    resourceType === 'subFrame' &&
+    initiatorOrigin === windowOrigin &&
+    frame?.parent?.parent === null &&
+    messages.isShownIn(webContentsId, url)
+  );
+}
+
+function protectContents(contents: WebContents, messages: MessagePages): void {
   // WebRTC sends UDP packets without resolving an address first, so the network rule above does
   // not stop them. This setting does, in every frame of the page.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   contents.on('will-navigate', (event) => {
     if (!isWindowAddress(event.url)) event.preventDefault();
   });
+  // The page of the window chooses what its frame shows, and what is in the frame never does.
+  contents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    const isByWindow = event.initiator != null && event.initiator.parent === null;
+    if (!isByWindow || !messages.isShownIn(contents.id, event.url)) event.preventDefault();
+  });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  openLinksOutside(contents, (address) => contents.send(eventChannels.onLinkTarget, address));
+  const { id } = contents;
+  contents.once('destroyed', () => messages.forget(id));
 }
 
 export function isWindowAddress(address: string): boolean {

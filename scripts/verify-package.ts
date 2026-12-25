@@ -1,4 +1,7 @@
-/** Checks the packed app: it is built for Apple Silicon, and unpacking gives back the same files. */
+/**
+ * Checks the packed app: it is built for Apple Silicon, unpacking gives back the same files, and it
+ * has none of the code that lets the whole-app tests switch the demo servers off.
+ */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -58,6 +61,14 @@ try {
   }
   const program = join(unpacked, `${product.name}.app`, 'Contents', 'MacOS', product.name);
   if (!isAppleSilicon(program)) throw new Error('The program is not built for Apple Silicon');
+  const code = readFileSync(
+    join(unpacked, `${product.name}.app`, 'Contents', 'Resources', 'app.asar'),
+  );
+  // The first name shows that this looks in the right place.
+  if (!code.includes('resetDemo')) throw new Error('The code of the app was not found');
+  for (const name of ['setDemoServer', 'demo-servers-off', 'servers-off']) {
+    if (code.includes(name)) throw new Error(`The app has code for tests in it: ${name}`);
+  }
   const links = before.filter((line) => line.includes(' link ')).length;
   console.log(`Package checked: ${before.length} entries (${links} links), arm64`);
 } finally {
