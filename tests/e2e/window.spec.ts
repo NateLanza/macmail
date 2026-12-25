@@ -938,6 +938,8 @@ test('no row in sight stays empty for more than 200 ms in a folder of 50,000 mes
   expect(bar).toBeGreaterThan(5);
   const x = box.x + box.width - bar / 2;
   await window.mouse.move(x, box.y + 24);
+  // The bar is drawn at its new place a moment after the list has moved, and only then takes the drag.
+  await window.waitForTimeout(200);
   await window.mouse.down();
   await window.mouse.move(x, box.y + box.height / 2, { steps: 40 });
   await window.waitForTimeout(500);
