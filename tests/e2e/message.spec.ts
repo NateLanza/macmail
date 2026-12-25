@@ -236,8 +236,24 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
 
   // Cleaning takes the target away. Without it, the click leaves an empty frame and no more.
   const frame = await showUncleaned('<a target="_self" href="https://evil.test/instead">Here</a>');
+  // This has failed once without a known reason, so a failure says how far the click came.
+  const seen = await app.evaluateHandle(({ BrowserWindow }) => {
+    const seen: string[] = [];
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    contents?.on('before-mouse-event', (_, { type, x, y }) => {
+      if (type !== 'mouseMove') seen.push(`${type} at ${x}, ${y}`);
+    });
+    contents?.on('will-frame-navigate', ({ url }) => seen.push(`to ${url}`));
+    return seen;
+  });
   await frame.locator('a').click();
-  await expect.poll(() => window.frames()[1]?.url()).toBe('chrome-error://chromewebdata/');
+  await expect
+    .poll(async () => {
+      const urls = window.frames().map((one) => one.url());
+      const isEmpty = urls[1] === 'chrome-error://chromewebdata/';
+      return isEmpty ? 'an empty frame' : { urls, seen: await seen.jsonValue() };
+    })
+    .toBe('an empty frame');
   expect((await noted()).opened).not.toContain('https://evil.test/instead');
   expect(await contacted(log)).toEqual([]);
 });
