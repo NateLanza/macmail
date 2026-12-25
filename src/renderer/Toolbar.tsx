@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { type CommandName, shortcutText } from '../shared/commands.ts';
 import { Icon, type IconName } from './icons.tsx';
-import { focusList, goToResults, isMac } from './MessageList.tsx';
-import { folderOf, type MailWindow, menuState } from './mailWindow.ts';
+import { focusList, goToResults } from './MessageList.tsx';
+import { folderOf, type MailWindow, menuState, selectedIds } from './mailWindow.ts';
+import { isMac } from './page.ts';
 
 interface ToolbarProps {
   mail: MailWindow;
@@ -14,10 +15,10 @@ interface ToolbarProps {
 export function Toolbar({ mail, searchId, title }: ToolbarProps) {
   const searchText = mail.use((state) => state.searchText);
   const isInTrash = mail.use((state) => folderOf(state)?.role === 'trash');
-  const count = mail.use(({ list }) => list?.selected.size ?? 0);
+  const count = mail.use((state) => selectedIds(state).length);
   const marks = mail.use(
     useShallow((state) => {
-      const { enabled, other } = menuState(state, [...(state.list?.selected ?? [])]);
+      const { enabled, other } = menuState(state, selectedIds(state));
       return [...enabled, ...other.map((name) => `other ${name}`)];
     }),
   );
@@ -58,6 +59,21 @@ export function Toolbar({ mail, searchId, title }: ToolbarProps) {
           {/* In place of the turning icon, for those who want less motion. */}
           <Icon name="hourglass" />
         </button>
+        <button
+          type="button"
+          aria-label="New Message"
+          aria-disabled={!marks.includes('new')}
+          title={`New Message (${shortcutText('new', isMac)})`}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => void mail.carryOut('new')}
+        >
+          <Icon name="write" />
+        </button>
+      </div>
+      <div className="buttons">
+        {button('reply', 'reply', 'Reply')}
+        {button('reply-all', 'replyAll', 'Reply All')}
+        {button('forward', 'forward', 'Forward')}
       </div>
       <div className="buttons">
         {button('archive', 'archive', 'Archive')}

@@ -2,66 +2,98 @@ import { create } from 'zustand';
 import type { Bridge } from '../shared/bridge.ts';
 import type { CallFailure } from '../shared/callError.ts';
 import type { CommandName, MenuState } from '../shared/commands.ts';
+import type { AnswerKind, DraftSummary } from '../shared/drafts.ts';
+import {
+  allAccounts,
+  type ConversationMessage,
+  type FilingPlace,
+  type ListFilter,
+  type ListQuery,
+  type ListRow,
+  listFilters,
+  type Mailbox,
+} from '../shared/lists.ts';
 import type {
   Account,
   AccountStatus,
   ChangedEvent,
   FolderRole,
-  FoundMessage,
   MailAction,
   MailEvent,
   MailFolder,
-  MessageDetails,
-  MessageSummary,
-  ReadableMessage,
+  NewMailTarget,
 } from '../shared/mail.ts';
-import { folderName, placeOf } from './folders.ts';
-import { type Layout, readLayout, saveLayout } from './layout.ts';
+import type { OutboxMessage } from '../shared/outbox.ts';
+import type { ReadingSettings } from '../shared/settings.ts';
+import {
+  createFolderActions,
+  type FolderDialog,
+  type FolderTarget,
+  folderMenuState,
+  isFolderCommand,
+} from './folderActions.ts';
+import { combinedFolder, folderName } from './folders.ts';
+import {
+  type Layout,
+  readLayout,
+  saveLayout,
+  type ZoomCommand,
+  zoomCommands,
+  zoomsFrom,
+} from './layout.ts';
+import { followRows, type ListRows, messagesOf, noRows, rowFinder, toRows } from './listRows.ts';
+import { messageToPrint, printOpenMessage } from './printing.ts';
+import { createReading, type OpenMessage, type Thread } from './reading.ts';
 import * as selections from './selection.ts';
 import { accountName, whatFailed, whatWasDone } from './words.ts';
 
+export type { OpenMessage, Thread } from './reading.ts';
+
 /** One folder that was opened, or one search. Going to another makes a new one. */
 export interface View {
+  /** Or `allAccounts`, and then the folder is one of `combinedRoles`. */
   account: string;
   folder: string;
   /** What was typed. The folder is then the one that was open before. */
   search: { text: string; isEverywhere: boolean } | undefined;
+  filters: readonly ListFilter[];
+  /** Messages that no longer pass the filters, and stay until the list is left. */
+  kept: readonly number[];
+  /** What the servers have found for this search. */
+  found: readonly number[];
   /** Reads it again. Never rejects. */
   refresh: () => Promise<void>;
   /** The list writes down here what it shows, without drawing anything anew. */
   scrollTop: number;
   first: number;
   last: number;
-  /** How many results of a search to read. */
-  wanted: number;
 }
 
-export interface MessageList extends selections.Selection {
+/** `order` and `members` have every message, also those whose rows are not read yet. */
+export interface MessageList extends selections.Selection, ListRows {
   view: View;
-  /** Every message, also those that `rows` does not have yet. */
-  order: readonly number[];
   /** Grows while the user scrolls. A new `MessageList` says that something in it is new. */
-  rows: Map<number, MessageSummary | FoundMessage>;
-  /** More than `order` has when only a part of a search was read. */
-  total: number;
+  rows: Map<number, ListRow>;
   isRead: boolean;
   /** To be brought into sight, once for each object. */
   reveal: { id: number } | undefined;
 }
 
-export interface OpenMessage {
-  id: number;
-  summary: MessageSummary | undefined;
-  details: MessageDetails | undefined;
-  body: ReadableMessage | undefined;
-  failure: CallFailure | undefined;
-  hasAllHeaders: boolean;
-  isSource: boolean;
-  source: string | undefined;
+/** A search on the servers, after the one in the downloaded mail. */
+export interface ServerSearch {
+  view: View;
+  /** Tells this search from another one for the same view. */
+  run: object;
+  isRunning: boolean;
+  count: number;
+  /** The accounts that had more than was fetched. */
+  cut: readonly string[];
+  failures: readonly { account: string; reason: string }[];
 }
 
 export type Dialog =
   | { kind: 'delete-forever'; count: number; answer(isYes: boolean): void }
+  | { kind: 'deleting-forever-off'; answer(isYes: boolean): void }
   | {
       kind: 'create-archive';
       account: string;
@@ -69,7 +101,13 @@ export type Dialog =
       error: string;
       answer(isYes: boolean): void;
     }
-  | { kind: 'move'; account: string; ids: readonly number[] };
+  | { kind: 'move'; account: string; places: readonly FilingPlace[] }
+  | FolderDialog
+  | { kind: 'delete-unsent'; message: OutboxMessage; answer(isYes: boolean): void }
+  /** For another time to send it at. */
+  | { kind: 'send-later'; message: OutboxMessage }
+  /** By the id that the message has in the Outbox. */
+  | { kind: 'sending-history'; id: number };
 
 export interface Problem {
   key: string;
@@ -84,8 +122,10 @@ interface Done {
   text: string;
 }
 
-export interface State {
+export interface State extends ReadingSettings {
   accounts: readonly Account[];
+  /** False until the accounts have been read. */
+  hasNoAccounts: boolean;
   folders: Readonly<Record<string, readonly MailFolder[]>>;
   /** False while the background process is down. */
   isAvailable: boolean;
@@ -94,7 +134,15 @@ export interface State {
   searchText: string;
   isSearchEverywhere: boolean;
   list: MessageList | undefined;
+  /** The message in the pane, or of a conversation the one that commands for one message mean. */
   open: OpenMessage | undefined;
+  /** The conversation in the pane. */
+  thread: Thread | undefined;
+  serverSearch: ServerSearch | undefined;
+  /** How many messages of all accounts are flagged. */
+  flaggedCount: number;
+  /** All of them, those of the folders too. */
+  drafts: readonly DraftSummary[];
   notice: { text: string; canUndo: boolean } | undefined;
   problems: readonly Problem[];
   dialog: Dialog | undefined;
@@ -102,17 +150,18 @@ export interface State {
   /** The message whose menu is open. */
   pointed: number | undefined;
   layout: Layout;
+  /** The Outbox stands in place of the list and the open message, which stay as they are. */
+  isOutboxShown: boolean;
+  /** A message waits for its time to undo. */
+  canUndoSend: boolean;
 }
 
 export type MailWindow = ReturnType<typeof createMailWindow>;
 
-/** How long to wait for the next letter before searching, and for the next arrow key. */
+/** How long to wait for the next letter before searching. */
 const typingPause = 150;
-/** How long a message is in sight until it counts as read. */
-const readAfter = 1_000;
 /** What one call takes. */
 const mostActedOn = 10_000;
-const mostFound = 1_000;
 /**
  * How long the window says that it is checking: long enough to be seen, for one turn of the icon,
  * and not until a server that does not answer is given up.
@@ -145,66 +194,150 @@ export function oneAtATime(work: () => Promise<void>): () => Promise<void> {
 }
 
 /** Whether what a window shows can be different after an event. */
-export function isTouched(view: Pick<View, 'account' | 'folder' | 'search'>, event: ChangedEvent) {
-  if (view.search?.isEverywhere) return true;
-  return event.account === view.account && event.folders.includes(view.folder);
+export function isTouched(
+  { account, folder, search }: Pick<View, 'account' | 'folder' | 'search'>,
+  event: ChangedEvent,
+  folders: State['folders'] = {},
+) {
+  if (search?.isEverywhere) return true;
+  if (account !== allAccounts) return event.account === account && event.folders.includes(folder);
+  // A flagged message can be in any folder.
+  const own = folders[event.account]?.find(({ role }) => role === folder);
+  return folder === 'flagged' || !own || event.folders.includes(own.path);
 }
+
+/** What a command is for. While the Outbox is shown, nobody sees what is selected in the list. */
+export const selectedIds = ({ list, isOutboxShown }: Pick<State, 'list' | 'isOutboxShown'>) =>
+  isOutboxShown ? [] : [...(list?.selected ?? [])];
 
 /**
- * The Inbox to begin with: that of the first account, or of a later one when those before it have
- * no folders and no connection to get any.
+ * The folder all listed messages are in, or what stands for it in a mailbox of all accounts.
+ * Undefined for a search in every folder.
  */
-export function firstInbox(
-  accounts: readonly Account[],
-  folders: State['folders'],
-): { account: string; folder: string } | undefined {
-  for (const { id, status } of accounts) {
-    const inbox = folders[id]?.find(({ role }) => role === 'inbox');
-    if (inbox) return { account: id, folder: inbox.path };
-    if (status.state !== 'offline' && status.state !== 'sign-in-refused') return undefined;
-  }
-  return undefined;
-}
-
-/** The folder all listed messages are in, or undefined for a search in every folder. */
-export function folderOf({ list, folders }: Pick<State, 'list' | 'folders'>) {
+export function folderOf({
+  list,
+  folders,
+  flaggedCount,
+}: Pick<State, 'list' | 'folders' | 'flaggedCount'>): MailFolder | undefined {
   if (!list || list.view.search?.isEverywhere) return undefined;
-  return folders[list.view.account]?.find(({ path }) => path === list.view.folder);
+  const { account, folder } = list.view;
+  if (account === allAccounts) return combinedFolder(folder, folders, flaggedCount);
+  return folders[account]?.find(({ path }) => path === folder);
 }
 
-/** Which accounts messages of the list belong to. */
-function accountsOf(list: MessageList, ids: readonly number[]): string[] {
-  if (!list.view.search) return [list.view.account];
-  const found = ids.flatMap((id) => (list.rows.get(id) as FoundMessage | undefined)?.account ?? []);
-  return [...new Set(found)];
+const mailboxOf = ({ account, folder, search }: View): Mailbox => ({
+  ...{ account, folder, isEverywhere: search?.isEverywhere === true },
+});
+
+/** Whether the rows can be from different folders, so that each has to say where it is. */
+export const isMixed = ({ search, account, folder }: View) =>
+  search !== undefined || (account === allAccounts && folder === 'flagged');
+
+/** Whether each row says of which account it is, or in which folder. */
+export const saysPlace = (view: View) => isMixed(view) || view.account === allAccounts;
+
+/** The drafts of the shown folder that are only on this computer, so that no list has them. */
+export function draftsOnlyHere(state: Pick<State, 'list' | 'folders' | 'drafts' | 'flaggedCount'>) {
+  const { list, drafts } = state;
+  if (!list || list.view.search || list.view.filters.length > 0) return [];
+  if (folderOf(state)?.role !== 'drafts') return [];
+  return drafts.filter(
+    ({ account, isCopied, isInFolder }) =>
+      [account, allAccounts].includes(list.view.account) && !isCopied && !isInFolder,
+  );
 }
+
+/** Whether a message is in the folder for this. In a mixed list it can be in several. */
+function isIn(state: State, id: number, role: FolderRole): boolean {
+  const { list, folders } = state;
+  if (!list || !isMixed(list.view)) return folderOf(state)?.role === role;
+  const row = list.rows.get(id);
+  const path = row && folders[row.account]?.find((one) => one.role === role)?.path;
+  return path !== undefined && row?.folders.includes(path) === true;
+}
+
+/** The menu items that filter the list. */
+const filterCommands = {
+  'only-unread': 'unread',
+  'only-flagged': 'flagged',
+  'only-attachments': 'attachments',
+} as const satisfies Partial<Record<CommandName, ListFilter>>;
+
+const isFilterCommand = (name: CommandName): name is keyof typeof filterCommands =>
+  name in filterCommands;
 
 /** Archiving leaves these alone, or means nothing there. */
 const notArchived: readonly FolderRole[] = ['archive', 'drafts', 'sent', 'junk', 'trash'];
 
-/** What can be done with these messages now, and which commands do the opposite. */
+/** What can be done with these rows now, and which commands do the opposite. */
 export function menuState(state: State, ids: readonly number[]): MenuState {
-  const { list, open, layout } = state;
+  const { list, open, layout, accounts, isOutboxShown, canUndoSend } = state;
   const enabled: CommandName[] = ['undo', 'redo', 'delete', 'select-all'];
-  enabled.push('search', 'sidebar', 'check', 'inbox');
+  enabled.push('search', 'sidebar', 'check', 'inbox', 'outbox');
+  if (accounts.length > 0) enabled.push('new');
+  if (canUndoSend) enabled.push('undo-send');
+  if (!isOutboxShown) enabled.push(...zoomCommands(layout.zoom));
+  if (messageToPrint(state)) enabled.push('print');
   const other: CommandName[] = [];
   if (!layout.isSidebarShown) other.push('sidebar');
-  if (open) {
+  if (list && !isOutboxShown) {
+    const { account } = list.view;
+    const target = account === allAccounts ? undefined : folderOf(state);
+    enabled.push('organize', 'only-unread', 'only-flagged', 'only-attachments');
+    enabled.push('empty-trash', 'empty-junk');
+    enabled.push(
+      ...folderMenuState(state.folders, { account, folder: target }).enabled.filter(
+        (name) => !enabled.includes(name),
+      ),
+    );
+    if (state.isByConversation) other.push('organize');
+    for (const [name, filter] of Object.entries(filterCommands)) {
+      if (list.view.filters.includes(filter)) other.push(name as keyof typeof filterCommands);
+    }
+  }
+  if (open && !isOutboxShown) {
     enabled.push('headers', 'source');
     if (open.hasAllHeaders) other.push('headers');
     if (open.isSource) other.push('source');
   }
   if (list && ids.length > 0) {
     const role = folderOf(state)?.role ?? null;
-    enabled.push('read', 'flag', 'junk');
+    enabled.push('read', 'flag', 'junk', 'move');
     if (!role || !notArchived.includes(role)) enabled.push('archive');
-    if (accountsOf(list, ids).length === 1) enabled.push('move');
     if (role === 'trash' || role === 'junk') enabled.push('delete-forever');
     const rows = ids.flatMap((id) => list.rows.get(id) ?? []);
     if (rows.length > 0 && rows.every(({ unread }) => !unread)) other.push('read');
     if (rows.length > 0 && rows.every(({ flagged }) => flagged)) other.push('flag');
     if (role === 'junk') other.push('junk');
+    const [id, another] = ids;
+    if (id !== undefined && another === undefined) {
+      if (isIn(state, id, 'drafts')) enabled.push('edit-draft');
+      else enabled.push('reply', 'reply-all', 'forward');
+      if (isIn(state, id, 'sent')) enabled.push('again');
+    }
+    if (ids.length === 1 && rows[0]?.sending) enabled.push('sending-history');
   }
+  return { enabled, other };
+}
+
+/** The same for one message of the conversation in the pane. */
+export function paneMenuState(state: State, message: ConversationMessage): MenuState {
+  const { folders, thread } = state;
+  const { id, account, folder, unread, flagged } = message;
+  const role = folders[account]?.find(({ path }) => path === folder)?.role ?? null;
+  const enabled: CommandName[] = ['read', 'flag', 'junk', 'move', 'delete', 'headers', 'source'];
+  if (role === 'drafts') enabled.push('edit-draft');
+  else enabled.push('reply', 'reply-all', 'forward');
+  if (role === 'sent') enabled.push('again');
+  if (!role || !notArchived.includes(role)) enabled.push('archive');
+  if (role === 'trash' || role === 'junk') enabled.push('delete-forever');
+  const open = thread?.opened.get(id);
+  const other: CommandName[] = [];
+  if (!unread) other.push('read');
+  if (flagged) other.push('flag');
+  if (role === 'junk') other.push('junk');
+  if (open?.hasAllHeaders) other.push('headers');
+  if (open?.isSource) other.push('source');
   return { enabled, other };
 }
 
@@ -215,6 +348,7 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
 export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getItem' | 'setItem'>) {
   const use = create<State>()(() => ({
     accounts: [],
+    hasNoAccounts: false,
     folders: {},
     isAvailable: true,
     isChecking: false,
@@ -222,12 +356,19 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     isSearchEverywhere: true,
     list: undefined,
     open: undefined,
+    thread: undefined,
+    serverSearch: undefined,
+    flaggedCount: 0,
+    drafts: [],
     notice: undefined,
     problems: [],
     dialog: undefined,
     dragged: undefined,
     pointed: undefined,
     layout: readLayout(storage),
+    ...{ isByConversation: true, marksRead: 'after-a-second' as const },
+    isOutboxShown: false,
+    canUndoSend: false,
   }));
   const { getState: get, setState: set } = use;
 
@@ -244,11 +385,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   let undoable: Done[] = [];
   /** How often the user asked for a check. */
   let checks = 0;
-  let openTimer: ReturnType<typeof setTimeout> | undefined;
-  let openedAt = Number.NEGATIVE_INFINITY;
-  let readTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Whether the open message has been marked as read by itself, or the user has said otherwise. */
-  let isReadSettled = false;
+  /** Changes of the settings from here that are not saved yet. */
+  let unsaved = 0;
 
   // Problems
 
@@ -277,13 +415,25 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   // Accounts and folders
 
+  /** The statuses that were told while the accounts are read. They are newer than what is read. */
+  const told = new Map<string, AccountStatus>();
   const loadAll = oneAtATime(async () => {
+    told.clear();
     try {
-      const accounts = await macmail.accounts();
+      // Otherwise the first list would be the wrong one for a moment.
+      await hasSettings;
+      const read = await macmail.accounts();
       const folders = await Promise.all(
-        accounts.map(async ({ id }) => [id, await macmail.folders(id)] as const),
+        read.map(async ({ id }) => [id, await macmail.folders(id)] as const),
       );
-      set({ accounts, folders: Object.fromEntries(folders), isAvailable: true });
+      const accounts = read.map((one) => ({ ...one, status: told.get(one.id) ?? one.status }));
+      set({
+        accounts,
+        hasNoAccounts: accounts.length === 0,
+        folders: Object.fromEntries(folders),
+        isAvailable: true,
+      });
+      void loadFlaggedCount();
       settleView();
     } catch (failure) {
       readingFailed(failure as CallFailure);
@@ -308,20 +458,45 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     return load();
   }
 
-  /** Goes to an Inbox when no folder is open, or when the open one is gone. */
+  const loadFlaggedCount = oneAtATime(async () => {
+    try {
+      set({ flaggedCount: await macmail.countFlagged() });
+    } catch {
+      // The list says why, which is read at the same time.
+    }
+  });
+
+  /** A draft that somebody else has thrown away is told as an event too, so nothing is read twice. */
+  const loadDrafts = oneAtATime(async () => {
+    try {
+      set({ drafts: await macmail.drafts() });
+    } catch (failure) {
+      readingFailed(failure as CallFailure);
+    }
+  });
+
+  /**
+   * Goes to all Inboxes when nothing is open. When the open folder is gone, the Inbox of its account
+   * comes first.
+   */
   function settleView(): void {
     const { accounts, folders } = get();
-    const isThere =
-      current && folders[current.account]?.some(({ path }) => path === current?.folder);
-    if (isThere) return;
-    const inbox = firstInbox(accounts, folders);
-    if (inbox) openFolder(inbox.account, inbox.folder);
+    if (accounts.length === 0) closeList();
+    else if (!current) openFolder(allAccounts, 'inbox');
+    else {
+      const { account, folder } = current;
+      const isThere = folders[account]?.some(({ path }) => path === folder);
+      if (account === allAccounts || isThere) return;
+      const inbox = folders[account]?.find(({ role }) => role === 'inbox');
+      if (inbox) openFolder(account, inbox.path);
+      else openFolder(allAccounts, 'inbox');
+    }
   }
 
   function setStatus(id: string, status: AccountStatus): void {
+    told.set(id, status);
     const accounts = get().accounts.map((one) => (one.id === id ? { ...one, status } : one));
     set({ accounts });
-    if (!current) settleView();
   }
 
   /** Asked for again while it runs, it goes on until the last check has ended. */
@@ -337,16 +512,17 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   // The list
 
-  function newView(account: string, folder: string, search?: View['search']): View {
+  function newView(
+    place: Pick<View, 'account' | 'folder'>,
+    more: Partial<Pick<View, 'search' | 'filters' | 'found'>> = {},
+  ): View {
+    const { account, folder } = place;
     const view: View = {
-      account,
-      folder,
-      search,
+      ...{ account, folder, search: undefined, filters: [], found: [] },
+      ...more,
+      kept: [],
       refresh: oneAtATime(() => readList(view)),
-      scrollTop: 0,
-      first: 0,
-      last: 20,
-      wanted: mostFound,
+      ...{ scrollTop: 0, first: 0, last: 20 },
     };
     return view;
   }
@@ -355,88 +531,95 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     const isOpen = current?.account === account && current.folder === folder && !current.search;
     if (isOpen && !get().searchText) return;
     clearTimeout(searchTimer);
+    stopServerSearch();
     behindSearch = undefined;
-    const view = newView(account, folder);
+    const view = newView({ account, folder });
     current = view;
-    const list = { ...selections.nothing, view, order: [], rows: new Map(), total: 0 };
+    const list = { ...selections.nothing, ...noRows, view, rows: new Map() };
     set({ list: { ...list, isRead: false, reveal: undefined }, searchText: '' });
-    selectionChanged();
+    reading.selectionChanged();
     void view.refresh();
+  }
+
+  /** The user wants to see it. */
+  function goToFolder(account: string, folder: string): void {
+    showOutbox(false);
+    openFolder(account, folder);
   }
 
   async function readList(view: View): Promise<void> {
     try {
-      if (view.search) await readFound(view, view.search);
-      else await readFolder(view);
+      const rows = await readOrder(view);
+      const { list } = get();
+      if (view !== current || !list) return;
+      // The rows in sight come together with the new order, so that none is empty for a moment.
+      const top = selections.newTop(list.order, rows.order, view.scrollTop > 0 ? view.first : -1);
+      const from = Math.max(0, top - 100);
+      const read = await rowsOf(rows, from, Math.min(1_000, view.last - view.first + 200));
+      if (view !== current) return;
+      fresh.clear();
+      showList(view, rows, read);
+      void reading.refresh();
       void readRows();
     } catch (failure) {
       if (view === current) readingFailed(failure as CallFailure);
     }
   }
 
-  async function readFolder(view: View): Promise<void> {
-    const { account, folder } = view;
-    const order = await macmail.messageIds(account, folder);
+  async function readOrder(view: View): Promise<ListRows> {
+    const { search, filters } = view;
+    const text = search?.text ?? null;
+    const { isByConversation } = get();
+    const read = async () => {
+      const lists = { filters: [...filters], kept: [...view.kept], found: [...view.found] };
+      const query: ListQuery = { ...mailboxOf(view), text, isByConversation, ...lists };
+      return toRows(await macmail.list(query));
+    };
+    const rows = await read();
     const { list } = get();
-    if (view !== current || !list) return;
-    // The rows in sight come together with the new order, so that none is empty for a moment.
-    const top = selections.newTop(list.order, order, view.scrollTop > 0 ? view.first : -1);
-    const offset = Math.max(0, top - 100);
-    const limit = Math.min(1_000, view.last - view.first + 200);
-    const { messages } = await macmail.page(account, folder, offset, limit);
-    if (view !== current) return;
-    fresh.clear();
-    showList(view, order, order.length, messages, list.rows);
+    if (filters.length === 0 || list?.view !== view) return rows;
+    // What the user has just read must not jump away from under the pointer.
+    const there = new Set(messagesOf(rows, rows.order));
+    const gone = messagesOf(list, list.order).filter((id) => !there.has(id));
+    if (gone.length === 0) return rows;
+    view.kept = [...new Set([...view.kept, ...gone])];
+    const withKept = await read();
+    const still = new Set(messagesOf(withKept, withKept.order));
+    view.kept = view.kept.filter((id) => still.has(id));
+    return withKept;
   }
 
-  async function readFound(view: View, search: NonNullable<View['search']>): Promise<void> {
-    const place = search.isEverywhere ? {} : { account: view.account, folder: view.folder };
-    const found = new Map<number, FoundMessage>();
-    let total = 0;
-    for (let offset = 0; offset < view.wanted; offset += mostFound) {
-      const query = { text: search.text, ...place, offset, limit: mostFound };
-      const part = await macmail.search(query);
-      if (view !== current) return;
-      total = part.total;
-      for (const message of part.messages) found.set(message.id, message);
-      if (offset + mostFound >= total) break;
-    }
-    fresh.clear();
-    showList(view, [...found.keys()], total, [...found.values()], new Map());
-  }
+  const rowsOf = (rows: Pick<ListRows, 'order' | 'members'>, from: number, count: number) =>
+    macmail.rows(
+      rows.order.slice(from, from + count).map((key) => [...(rows.members.get(key) ?? [key])]),
+    );
 
-  function showList(
-    view: View,
-    order: readonly number[],
-    total: number,
-    read: readonly MessageSummary[],
-    rows: MessageList['rows'],
-  ): void {
+  function showList(view: View, after: ListRows, read: readonly ListRow[]): void {
     const { list } = get();
     if (!list) return;
     if (view.search && !list.view.search) behindSearch = list;
+    const rows = list.view === view ? list.rows : new Map<number, ListRow>();
     addRows(rows, read);
     const isRelated = !list.view.search === !view.search;
     const selection = isRelated
-      ? selections.afterChange(list, list.order, order, filed)
+      ? selections.afterChange(followRows(list, list, after), list.order, after.order, filed)
       : selections.nothing;
     const isMovedOn = [...selection.selected].some((id) => !list.selected.has(id));
     set({
       list: {
         ...selection,
+        ...after,
         view,
-        order,
         rows,
-        total,
         isRead: true,
         reveal:
           isMovedOn && selection.cursor !== undefined ? { id: selection.cursor } : list.reveal,
       },
     });
-    selectionChanged();
+    reading.selectionChanged();
   }
 
-  function addRows(rows: MessageList['rows'], read: readonly MessageSummary[]): void {
+  function addRows(rows: MessageList['rows'], read: readonly ListRow[]): void {
     for (const message of read) {
       rows.set(message.id, message);
       fresh.add(message.id);
@@ -460,19 +643,12 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         const { list } = get();
         const view = current;
         if (!list || !view || list.view !== view) return;
-        if (view.search) {
-          if (list.order.length < list.total && view.last > list.order.length - 100) {
-            view.wanted = list.order.length * 2;
-            void view.refresh();
-          }
-          return;
-        }
         const isFresh = (id: number) => fresh.has(id);
         const part = selections.missingPart(list.order, isFresh, view.first, view.last);
         if (!part) return;
-        const { messages } = await macmail.page(view.account, view.folder, part.offset, part.limit);
+        const read = await rowsOf(list, part.offset, part.limit);
         if (view !== current || get().list?.order !== list.order) continue;
-        addRows(list.rows, messages);
+        addRows(list.rows, read);
         set({ list: { ...(get().list ?? list) } });
         const isStill = selections.missingPart(list.order, isFresh, view.first, view.last, 0);
         if (isStill && isSecondTry) {
@@ -495,17 +671,34 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     const { cursor } = selection;
     const reveal = isRevealed && cursor !== undefined ? { id: cursor } : list.reveal;
     set({ list: { ...list, ...selection, reveal } });
-    selectionChanged();
+    reading.selectionChanged();
   }
 
-  async function selectAll(): Promise<void> {
+  function selectAll(): void {
     const { list } = get();
-    if (list?.view.search && list.order.length < list.total) {
-      list.view.wanted = list.total;
-      await list.view.refresh();
-    }
-    const now = get().list;
-    if (now && now.view === list?.view) select(selections.selectAll(now, now.order));
+    if (list) select(selections.selectAll(list, list.order));
+  }
+
+  /** Turns a filter on or off. */
+  function filterBy(filter: ListFilter): Promise<void> {
+    const filters = current?.filters ?? [];
+    const isOn = filters.includes(filter);
+    return setFilters(
+      listFilters.filter((one) => (one === filter ? !isOn : filters.includes(one))),
+    );
+  }
+
+  /** The list stays as it is until the new one is read. */
+  async function setFilters(filters: readonly ListFilter[]): Promise<void> {
+    if (!current) return;
+    const { search, found } = current;
+    const before = current;
+    current = newView(current, { search, found, filters });
+    const view = current;
+    set(({ serverSearch }) => ({
+      serverSearch: serverSearch?.view === before ? { ...serverSearch, view } : serverSearch,
+    }));
+    await view.refresh();
   }
 
   // Searching
@@ -513,6 +706,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   function setSearchText(searchText: string): void {
     clearTimeout(searchTimer);
     set({ searchText });
+    if (searchText.trim()) showOutbox(false);
     if (searchText.trim()) searchTimer = setTimeout(startSearch, typingPause);
     else showFolderAgain();
   }
@@ -524,10 +718,10 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   function startSearch(): void {
     clearTimeout(searchTimer);
-    const { list, searchText: text, isSearchEverywhere: isEverywhere } = get();
-    if (!list || !text.trim()) return;
-    const { account, folder } = list.view;
-    current = newView(account, folder, { text, isEverywhere });
+    const { searchText: text, isSearchEverywhere: isEverywhere } = get();
+    if (!current || !text.trim()) return;
+    stopServerSearch();
+    current = newView(current, { search: { text, isEverywhere }, filters: current.filters });
     void current.refresh();
   }
 
@@ -540,107 +734,76 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   /** Gives back the list as it was, and reads what has changed in it since. */
   function showFolderAgain(): void {
     if (!current?.search) return;
+    stopServerSearch();
+    const { filters } = current;
     if (behindSearch) set({ list: behindSearch });
     behindSearch = undefined;
     current = get().list?.view;
     fresh.clear();
-    selectionChanged();
-    void current?.refresh();
+    reading.selectionChanged();
+    if (current && current.filters.join() !== filters.join()) void setFilters(filters);
+    else void current?.refresh();
   }
 
-  // The open message
-
-  function selectionChanged(): void {
-    const { list, open } = get();
-    const [id] = list?.selected.size === 1 ? list.selected : [];
-    if (open?.id === id) return;
-    clearTimeout(openTimer);
-    clearTimeout(readTimer);
-    isReadSettled = false;
-    if (id === undefined) {
-      set({ open: undefined });
-      return;
-    }
-    set({
-      open: {
-        id,
-        summary: list?.rows.get(id),
-        details: undefined,
-        body: undefined,
-        failure: undefined,
-        hasAllHeaders: false,
-        isSource: false,
-        source: undefined,
-      },
-    });
-    // Someone who holds an arrow key down wants the message they stop at, and not each one to be
-    // downloaded.
-    const isHurried = performance.now() - openedAt < typingPause;
-    openedAt = performance.now();
-    if (isHurried) openTimer = setTimeout(() => void readOpen(id), typingPause);
-    else void readOpen(id);
-  }
-
-  function changeOpen(id: number, change: Partial<OpenMessage>): void {
-    const { open } = get();
-    if (open?.id === id) set({ open: { ...open, ...change } });
-  }
-
-  async function readOpen(id: number): Promise<void> {
-    changeOpen(id, { failure: undefined });
-    // When this fails, reading the message fails too and says why.
-    macmail.message(id).then(
-      (details) => details && changeOpen(id, { details }),
-      () => {},
-    );
+  /** Asks the servers for what the search here did not find. */
+  async function searchServers(): Promise<void> {
+    const asked = current;
+    if (!asked?.search) return;
+    const run = {};
+    const begun = { run, isRunning: true, count: 0, cut: [], failures: [] };
+    set({ serverSearch: { ...begun, view: asked } });
     try {
-      changeOpen(id, { body: await macmail.readMessage(id) });
-    } catch (failure) {
-      changeOpen(id, { failure: failure as CallFailure });
-      if ((failure as CallFailure).code === 'engine-stopped') set({ isAvailable: false });
-    }
-  }
-
-  function readOpenAgain(): void {
-    const { open } = get();
-    if (open) void readOpen(open.id);
-  }
-
-  /** To be called when the message can be seen. */
-  function messageShown(id: number): void {
-    clearTimeout(readTimer);
-    if (isReadSettled) return;
-    readTimer = setTimeout(() => {
-      const { open, list } = get();
-      if (open?.id !== id || isReadSettled) return;
-      isReadSettled = true;
-      if (!list?.rows.get(id)?.unread) return;
-      void inOrder(async () => {
-        for (const { account, folder, ids } of byPlace([id])) {
-          // It is tried again when the message is opened again, so a failure needs no words.
-          await macmail.act(account, folder, ids, { type: 'read' }).catch(() => {});
-        }
+      const answer = await macmail.searchServers(mailboxOf(asked), asked.search.text);
+      const { serverSearch } = get();
+      if (serverSearch?.run !== run) return;
+      // Another filter has made another view of the same search.
+      const { view } = serverSearch;
+      const { found, cut, failures } = answer;
+      view.found = [...new Set([...view.found, ...found])];
+      set({
+        serverSearch: { ...serverSearch, isRunning: false, count: found.length, cut, failures },
       });
-    }, readAfter);
-  }
-
-  function toggleHeaders(): void {
-    const { open } = get();
-    if (open) changeOpen(open.id, { hasAllHeaders: !open.hasAllHeaders });
-  }
-
-  async function toggleSource(): Promise<void> {
-    const { open } = get();
-    if (!open) return;
-    changeOpen(open.id, { isSource: !open.isSource });
-    if (open.isSource || open.source !== undefined) return;
-    try {
-      changeOpen(open.id, { source: await macmail.source(open.id) });
+      await view.refresh();
     } catch (failure) {
-      changeOpen(open.id, { isSource: false });
+      if (get().serverSearch?.run !== run) return;
+      set({ serverSearch: undefined });
       tell(failure as CallFailure);
     }
   }
+
+  /** What was found until now joins the list, when the user says so and stays in the search. */
+  function haltServerSearch(): void {
+    macmail.stopServerSearch().catch(() => {});
+  }
+
+  /** The answer has no list to go to any more. */
+  function stopServerSearch(): void {
+    if (get().serverSearch?.isRunning) haltServerSearch();
+    set({ serverSearch: undefined });
+  }
+
+  function showOutbox(isOutboxShown = true): void {
+    set({ isOutboxShown });
+  }
+
+  const reading = createReading({
+    macmail,
+    store: use,
+    mailbox: () => {
+      const view = get().list?.view;
+      return view && mailboxOf(view);
+    },
+    tell,
+    markRead: (id) => {
+      void inOrder(async () => {
+        // It is tried again when the message is opened again, so a failure needs no words.
+        const places = await placesOf([id]).catch(() => []);
+        for (const { account, folder, ids } of places) {
+          await macmail.act(account, folder, ids, { type: 'read' }).catch(() => {});
+        }
+      });
+    },
+  });
 
   // Filing
 
@@ -654,24 +817,22 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     return last;
   }
 
-  /** The messages by the folder to file them from. */
-  function byPlace(ids: readonly number[]): { account: string; folder: string; ids: number[] }[] {
-    const { list, folders } = get();
+  /** The messages by the folder to file them from. One in the pane says itself where it is. */
+  async function placesOf(ids: readonly number[]): Promise<FilingPlace[]> {
+    const { list, thread } = get();
     if (!list) return [];
-    const { account, folder, search } = list.view;
-    if (!search?.isEverywhere) return [{ account, folder, ids: [...ids] }];
-    const places = new Map<string, { account: string; folder: string; ids: number[] }>();
-    for (const id of ids) {
-      const found = list.rows.get(id) as FoundMessage | undefined;
-      if (!found) continue;
-      const from = placeOf(found.folders, folders[found.account] ?? []);
-      const key = `${found.account}\n${from}`;
-      const place = places.get(key) ?? { account: found.account, folder: from, ids: [] };
-      place.ids.push(id);
-      places.set(key, place);
-    }
-    return [...places.values()];
+    const mailbox = mailboxOf(list.view);
+    const { account, folder, isEverywhere } = mailbox;
+    const [only] = ids;
+    const inPane = ids.length === 1 && thread?.messages.find(({ id }) => id === only);
+    if (inPane) return [placeOf(inPane)];
+    if (account !== allAccounts && !isEverywhere) return [{ account, folder, ids: [...ids] }];
+    return macmail.placesToFile(mailbox, [...ids]);
   }
+
+  const placeOf = ({ id, account, folder }: ConversationMessage): FilingPlace => ({
+    ...{ account, folder, ids: [id] },
+  });
 
   function askForArchive(account: string): Promise<boolean> {
     return new Promise((resolve) => {
@@ -711,6 +872,14 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     });
   }
 
+  function sayDeletingIsOff(): void {
+    const answer = (isYes: boolean) => {
+      set({ dialog: undefined });
+      if (isYes) openSettings();
+    };
+    set({ dialog: { kind: 'deleting-forever-off', answer } });
+  }
+
   /** Undefined when the user did not want the folder that is missing. */
   async function act(
     account: string,
@@ -730,17 +899,28 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   async function file(action: MailAction, ids: readonly number[]): Promise<void> {
     if (ids.length === 0) return;
-    const { open, folders } = get();
-    const view = current;
-    if (action.type === 'delete-forever') {
-      if (!(await askBeforeDeleting(ids.length)) || view !== current) return;
+    try {
+      const view = current;
+      const places = await placesOf(ids);
+      if (action.type === 'delete-forever') {
+        if (!(await askBeforeDeleting(ids.length)) || view !== current) return;
+      }
+      await fileAt(action, places);
+    } catch (failure) {
+      tell(failure as CallFailure);
     }
-    if (action.type === 'unread' && open && ids.includes(open.id)) isReadSettled = true;
+  }
+
+  async function fileAt(action: MailAction, places: readonly FilingPlace[]): Promise<void> {
+    const { folders } = get();
+    const view = current;
+    const ids = places.flatMap((place) => place.ids);
+    if (action.type === 'unread') reading.settle(ids);
     for (const id of ids) filed.add(id);
     const done: Done = { ids: [], messages: [], text: '' };
     let to = '';
     try {
-      for (const place of byPlace(ids)) {
+      for (const place of places) {
         const { account, folder } = place;
         if (action.type === 'move') {
           const target = folders[account]?.find(({ path }) => path === action.to);
@@ -755,7 +935,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         }
       }
     } catch (failure) {
-      tell(failure as CallFailure);
+      if ((failure as CallFailure).code === 'deleting-forever-off') sayDeletingIsOff();
+      else tell(failure as CallFailure);
     }
     if (done.ids.length > 0) {
       done.text = whatWasDone(action.type, done.messages.length, to);
@@ -770,7 +951,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   async function undo(): Promise<void> {
     const done = undoable.pop();
     if (!done) return;
-    const before = new Set(get().list?.order);
+    const before = rowFinder(get().list ?? noRows);
     let isUndone = false;
     try {
       for (const id of done.ids.toReversed()) isUndone = (await macmail.undo(id)) || isUndone;
@@ -784,47 +965,70 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     set({ notice: { text, canUndo: false } });
     await current?.refresh();
     // What came back is selected again, as it was before.
-    const { list } = get();
-    const there = new Set(list?.order);
-    const back = done.messages.filter((id) => there.has(id) && !before.has(id));
+    const rowWith = rowFinder(get().list ?? noRows);
+    const isBack = (id: number) => before(id) === undefined;
+    const back = done.messages.filter(isBack).flatMap((id) => rowWith(id) ?? []);
     const [first] = back;
     if (first !== undefined) {
       select({ selected: new Set(back), anchor: first, cursor: first }, true);
     }
   }
 
-  const selectedIds = () => [...(get().list?.selected ?? [])];
-
-  /** Does what a menu, a button or a key asks for, with the selected messages or with others. */
+  /** Does what a menu, a button or a key asks for, with the selected rows or with others. */
   async function carryOut(name: CommandName, chosen?: readonly number[]): Promise<void> {
     if (get().dialog) return;
     switch (name) {
       case 'sidebar':
         return setLayout({ isSidebarShown: !get().layout.isSidebarShown });
       case 'headers':
-        return toggleHeaders();
+        return get().isOutboxShown ? undefined : reading.toggleHeaders();
       case 'source':
-        return toggleSource();
+        return get().isOutboxShown ? undefined : reading.toggleSource();
       case 'check':
         void checkNow();
         return;
       case 'inbox':
         return openInbox();
+      case 'new':
+        return writeNew();
+      case 'outbox':
+        return showOutbox();
+      case 'organize':
+        return organize(!get().isByConversation);
+      case 'bigger':
+      case 'smaller':
+      case 'normal-size':
+        return zoomTo(name);
+      case 'print': {
+        const wanted = messageToPrint(get());
+        return wanted && printOpenMessage(macmail, wanted, tell);
+      }
       default:
-        return inOrder(() => carryOutInOrder(name, chosen ?? selectedIds()));
+        if (isFilterCommand(name)) return filterBy(filterCommands[name]);
+        if (isFolderCommand(name)) return folderActions.carryOut(name, folderTarget());
+        return inOrder(() => carryOutInOrder(name, chosen ?? selectedIds(get())));
     }
   }
 
-  async function carryOutInOrder(name: CommandName, ids: readonly number[]): Promise<void> {
+  /** The folder that is shown. */
+  function folderTarget(): FolderTarget {
+    const { list } = get();
+    const isCombined = !list || list.view.account === allAccounts;
+    const account = isCombined ? allAccounts : list.view.account;
+    return { account, folder: isCombined ? undefined : folderOf(get()) };
+  }
+
+  async function carryOutInOrder(name: CommandName, rows: readonly number[]): Promise<void> {
     const state = get();
-    const { enabled, other } = menuState(state, ids);
+    const { enabled, other } = menuState(state, rows);
+    const ids = messagesOf(state.list ?? noRows, rows);
     if (!enabled.includes(name)) return;
     const isOther = other.includes(name);
     switch (name) {
       case 'undo':
         return undo();
       case 'select-all':
-        return selectAll();
+        return state.isOutboxShown ? undefined : selectAll();
       case 'read':
         return file({ type: isOther ? 'unread' : 'read' }, ids);
       case 'flag':
@@ -839,35 +1043,131 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       }
       case 'delete-forever':
         return file({ type: 'delete-forever' }, ids);
-      case 'move': {
-        const [account] = state.list ? accountsOf(state.list, ids) : [];
-        if (account !== undefined) set({ dialog: { kind: 'move', account, ids } });
+      case 'reply':
+      case 'reply-all':
+      case 'forward':
+        return write(name, await reading.answered(rows[0] ?? 0));
+      case 'again':
+      case 'edit-draft':
+        return write(name, rows[0] ?? 0);
+      case 'sending-history': {
+        const sending = rows.flatMap((id) => state.list?.rows.get(id)?.sending ?? [])[0];
+        if (sending) set({ dialog: { kind: 'sending-history', id: sending.id } });
+        return;
       }
+      case 'move':
+        return askWhereTo(ids);
     }
   }
 
-  function openInbox(): void {
-    const { accounts, folders, list } = get();
-    const account = accounts.find(({ id }) => id === list?.view.account);
-    const inbox = account && firstInbox([account], folders);
-    if (inbox) openFolder(inbox.account, inbox.folder);
+  async function askWhereTo(ids: readonly number[]): Promise<void> {
+    try {
+      const places = await placesOf(ids);
+      const [first] = places;
+      if (first && areOfOneAccount(places)) {
+        set({ dialog: { kind: 'move', account: first.account, places } });
+      }
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
   }
+
+  /** Says so when they are not. */
+  function areOfOneAccount(places: readonly FilingPlace[], account = places[0]?.account): boolean {
+    const isOne = places.every((place) => place.account === account);
+    if (!isOne) {
+      const text =
+        'These messages are of more than one account. Choose messages of one account to move them.';
+      addProblem(text, 1, () => text);
+    }
+    return isOne;
+  }
+
+  /**
+   * Does something with one message of the conversation in the pane, and leaves the others alone,
+   * also in the list.
+   */
+  function carryOutFor({ id }: ConversationMessage, name: CommandName): Promise<void> {
+    return inOrder(async () => {
+      const message = get().thread?.messages.find((one) => one.id === id);
+      if (!message) return;
+      const { enabled, other } = paneMenuState(get(), message);
+      if (!enabled.includes(name)) return;
+      const isOther = other.includes(name);
+      const place = [placeOf(message)];
+      if (name === 'reply' || name === 'reply-all' || name === 'forward') await write(name, id);
+      if (name === 'again' || name === 'edit-draft') await write(name, id);
+      if (name === 'headers' || name === 'source') reading.unfold(id);
+      if (name === 'headers') reading.toggleHeaders(id);
+      if (name === 'source') await reading.toggleSource(id);
+      if (name === 'move') {
+        set({ dialog: { kind: 'move', account: message.account, places: place } });
+      }
+      if (name === 'read') await fileAt({ type: isOther ? 'unread' : 'read' }, place);
+      if (name === 'flag') await fileAt({ type: isOther ? 'unflag' : 'flag' }, place);
+      if (name === 'junk') await fileAt({ type: isOther ? 'not-junk' : 'junk' }, place);
+      if (name === 'archive') await fileAt({ type: 'archive' }, place);
+      const isInTrash = get().folders[message.account]?.some(
+        ({ path, role }) => path === message.folder && role === 'trash',
+      );
+      if (name === 'delete-forever' || (name === 'delete' && isInTrash)) {
+        await file({ type: 'delete-forever' }, [id]);
+      } else if (name === 'delete') await fileAt({ type: 'trash' }, place);
+    });
+  }
+
+  /** Opens a window for writing. */
+  async function write(name: AnswerKind | 'edit-draft', id: number): Promise<void> {
+    try {
+      if (name === 'edit-draft') await macmail.editMessage(id);
+      else await macmail.answerMessage(name, id);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
+  /** From the account that is shown. Where there is none, the settings say which. */
+  function writeNew(): void {
+    const { accounts, list } = get();
+    const account = accounts.find(({ id }) => id === list?.view.account);
+    macmail.newMessage(account?.id ?? null).catch(tell);
+  }
+
+  const openInbox = () => goToFolder(allAccounts, 'inbox');
 
   /** Into the flagged messages goes what gets a flag, and it stays where it is too. */
-  function moveInto({ path, role }: MailFolder, ids: readonly number[]): Promise<void> {
+  function moveInto(
+    account: string,
+    { path, role }: MailFolder,
+    places: readonly FilingPlace[],
+  ): Promise<void> {
     set({ dialog: undefined, dragged: undefined });
-    return inOrder(() =>
-      file(role === 'flagged' ? { type: 'flag' } : { type: 'move', to: path }, ids),
-    );
+    if (!areOfOneAccount(places, account)) return Promise.resolve();
+    const action: MailAction = role === 'flagged' ? { type: 'flag' } : { type: 'move', to: path };
+    return inOrder(() => fileAt(action, places));
   }
 
-  /** Opens the menu of a message, for all that are selected or for this one alone. */
+  async function dropInto(account: string, folder: MailFolder): Promise<void> {
+    const { dragged } = get();
+    set({ dragged: undefined });
+    if (!dragged) return;
+    try {
+      await moveInto(account, folder, await placesOf(dragged.ids));
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
+  /** Opens the menu of a row, for all that are selected or for this one alone. */
   async function openMenu(id: number): Promise<void> {
     const { list } = get();
     const ids = list?.selected.has(id) ? [...list.selected] : [id];
     set({ pointed: id });
     try {
-      const name = await macmail.openMessageMenu(menuState(get(), ids));
+      const { enabled, other } = menuState(get(), ids);
+      // These are about an open message, which can be another one.
+      const ofRow = enabled.filter((name) => name !== 'headers' && name !== 'source');
+      const name = await macmail.openMessageMenu({ enabled: ofRow, other });
       if (name && get().list?.view === list?.view) void carryOut(name, ids);
     } catch (failure) {
       tell(failure as CallFailure);
@@ -876,18 +1176,113 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     }
   }
 
-  /** The dragged messages are the selected ones, or one that is not among them. */
-  function startDragging(id: number): number {
+  /** Opens the menu of one message of the conversation in the pane. */
+  async function openPaneMenu(message: ConversationMessage): Promise<void> {
+    try {
+      const name = await macmail.openMessageMenu(paneMenuState(get(), message));
+      if (name) await carryOutFor(message, name);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
+  /** Opens the menu of a folder, or of an account. */
+  async function openFolderMenu(target: FolderTarget): Promise<void> {
+    try {
+      const name = await macmail.openFolderMenu(folderMenuState(get().folders, target));
+      if (name && isFolderCommand(name) && !get().dialog) folderActions.carryOut(name, target);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
+  /** The dragged rows are the selected ones, or one that is not among them. */
+  function startDragging(row: number): number {
     const { list } = get();
-    const ids = list?.selected.has(id) ? [...list.selected] : [id];
-    const accounts = list ? accountsOf(list, ids) : [];
-    const [account] = accounts;
-    // Messages of two accounts have no folder in common.
-    if (account !== undefined && accounts.length === 1) set({ dragged: { account, ids } });
+    if (!list) return 0;
+    const rows = list.selected.has(row) ? [...list.selected] : [row];
+    const ids = messagesOf(list, rows);
+    const { account } = list.view;
+    const all = rows.map((one) => list.rows.get(one)?.account);
+    // Messages of two accounts have no folder in common. Rows that are not read yet are looked at
+    // when they are dropped.
+    const accounts = new Set(
+      account === allAccounts || list.view.search?.isEverywhere ? all : [account],
+    );
+    accounts.delete(undefined);
+    const [only, another] = accounts;
+    if (only !== undefined && another === undefined) set({ dragged: { account: only, ids } });
     return ids.length;
   }
 
   // The window
+
+  /** At the password of an account when one is given. */
+  function openSettings(account: string | null = null): void {
+    macmail.openSettings(account).catch(tell);
+  }
+
+  const say = (text: string | undefined) =>
+    set({ notice: text === undefined ? undefined : { text, canUndo: false } });
+
+  const folderActions = createFolderActions({
+    macmail,
+    store: use,
+    show: (dialog) => set({ dialog }),
+    isShown: (kind) => get().dialog?.kind === kind,
+    tell,
+    say,
+    loadFolders,
+    setLayout,
+    isListed: (account, path) => current?.account === account && current.folder === path,
+    openFolder,
+    file: fileAt,
+  });
+
+  function zoomTo(name: ZoomCommand): void {
+    const zoom = zoomsFrom(get().layout.zoom)[name];
+    if (zoom !== undefined) setLayout({ zoom });
+  }
+
+  async function follow({ isByConversation, marksRead }: ReadingSettings): Promise<void> {
+    const isOther = isByConversation !== get().isByConversation;
+    set({ isByConversation, marksRead });
+    if (isOther) await current?.refresh();
+  }
+
+  const hasSettings = macmail.readingSettings().then(follow, () => {});
+
+  /** Shows it at once, and goes back to what is saved when it cannot be saved. */
+  async function organize(isByConversation: boolean): Promise<void> {
+    unsaved += 1;
+    const isShown = follow({ isByConversation, marksRead: get().marksRead });
+    try {
+      await macmail.organize(isByConversation);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+    unsaved -= 1;
+    if (unsaved === 0) await macmail.readingSettings().then(follow, () => {});
+    await isShown;
+  }
+
+  /** Shows a message that a notification was about, in the Inboxes. */
+  async function showNewMail({ id, account }: NewMailTarget): Promise<void> {
+    await loadAll();
+    showOutbox(false);
+    const inbox = get().folders[account]?.find(({ role }) => role === 'inbox');
+    const isInSight =
+      current?.search === undefined &&
+      current?.filters.length === 0 &&
+      ((current.account === allAccounts && current.folder === 'inbox') ||
+        (current.account === account && current.folder === inbox?.path));
+    if (!isInSight) openFolder(allAccounts, 'inbox');
+    const view = current;
+    await view?.refresh();
+    const row = rowFinder(get().list ?? noRows)(id);
+    // It can have been filed since, by another device too.
+    if (view === current && row !== undefined) select(selections.only(row), true);
+  }
 
   function setLayout(change: Partial<Layout>): void {
     const layout = { ...get().layout, ...change };
@@ -899,7 +1294,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     if (event.type === 'status') setStatus(event.account, event.status);
     if (event.type === 'changed') {
       void loadFolders(event.account);
-      if (current && isTouched(current, event)) void current.refresh();
+      void loadFlaggedCount();
+      if (current && isTouched(current, event, get().folders)) void current.refresh();
     }
     if (event.type === 'change-failed') {
       const { account, action, reason, messages } = event;
@@ -908,6 +1304,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         whatFailed({ action, reason }, count, name),
       );
     }
+    if (event.type === 'draft') void loadDrafts();
     if (event.type === 'everything-changed') {
       undoable = [];
       if (event.sameIds) void readAllAgain();
@@ -917,39 +1314,56 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   async function readAllAgain(): Promise<void> {
     set(({ notice }) => ({ notice: notice && { ...notice, canUndo: false } }));
+    void loadDrafts();
     await loadAll();
     void current?.refresh();
-    const { open } = get();
-    if (open && !open.body) void readOpen(open.id);
+    reading.readAgain();
   }
 
   function beginAgain(): void {
-    clearTimeout(searchTimer);
     // A question is about messages whose ids now stand for others.
     const { dialog } = get();
     if (dialog && 'answer' in dialog) dialog.answer(false);
-    set({ dialog: undefined });
+    set({ dialog: undefined, notice: undefined, problems: [], dragged: undefined });
+    showOutbox(false);
+    closeList();
+    void loadAll();
+    void loadDrafts();
+  }
+
+  function closeList(): void {
+    clearTimeout(searchTimer);
+    stopServerSearch();
     current = undefined;
     behindSearch = undefined;
     fresh.clear();
-    set({ list: undefined, searchText: '', notice: undefined, problems: [], dragged: undefined });
-    selectionChanged();
-    void loadAll();
+    set({ list: undefined, searchText: '' });
+    reading.selectionChanged();
   }
+
+  // Not only when the window is drawn: a click can be what has opened it.
+  macmail.onNewMailChosen((target) => void showNewMail(target));
 
   /** Returns a function that stops listening. */
   function start(): () => void {
     let told = '';
     const tellMenu = () => {
-      const state = menuState(get(), selectedIds());
+      const state = menuState(get(), selectedIds(get()));
       const text = JSON.stringify(state);
       if (text === told) return;
       told = text;
       macmail.setMenuState(state).catch(() => {});
     };
-    const stops = [macmail.onMailEvent(heard), use.subscribe(tellMenu)];
+    const stops = [
+      macmail.onMailEvent(heard),
+      macmail.onReadingSettings((settings) => {
+        if (unsaved === 0) void follow(settings);
+      }),
+      use.subscribe(tellMenu),
+    ];
     tellMenu();
     void loadAll();
+    void loadDrafts();
     return () => {
       for (const stop of stops) stop();
     };
@@ -959,21 +1373,39 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     use,
     macmail,
     start,
-    openFolder,
+    openFolder: goToFolder,
+    showOutbox,
+    say,
     showRows,
     select,
     setSearchText,
     setSearchEverywhere,
     endSearch,
-    messageShown,
-    readOpenAgain,
+    showEverything: () => void setFilters([]),
+    searchServers: () => void searchServers(),
+    haltServerSearch,
+    messageShown: reading.messageShown,
+    readAgain: reading.readAgain,
+    unfold: reading.unfold,
+    fold: reading.fold,
+    focusMessage: reading.focus,
+    picturesFound: reading.picturesFound,
+    loadPictures: (id: number) => void reading.loadPictures(id),
+    loadPicturesAlways: (id: number) => void reading.loadPicturesAlways(id),
     tell,
     carryOut,
+    carryOutFor,
     moveInto,
+    dropInto,
     openMenu,
+    openPaneMenu,
+    openFolderMenu,
+    nameFolder: folderActions.giveName,
     startDragging,
     stopDragging: () => set({ dragged: undefined }),
     setLayout,
+    openSettings,
+    editDraft: (id: number) => void macmail.editDraft(id).catch(tell),
     networkReturned: () => void macmail.networkReturned().catch(() => {}),
     dismissNotice: () => set({ notice: undefined }),
     dismissProblem: (key: string) =>

@@ -1,31 +1,40 @@
-import type { Bridge } from '../shared/bridge.ts';
+import type { Bridge, MessageKind } from '../shared/bridge.ts';
 import type { ReadableMessage } from '../shared/mail.ts';
 import { cleanHtml } from './cleanHtml.ts';
 import { textToHtml } from './plainText.ts';
 
-export interface MessageFrame {
-  /** Fills the element it is put into, and scrolls by itself. */
-  element: HTMLIFrameElement;
-  /** How many pictures, style sheets and fonts of other computers the message asks for. */
+export interface CleanedMessage {
+  kind: MessageKind;
+  html: string;
+  /** How many pictures, style sheets and fonts of other computers were taken out. */
   remotePictures: number;
+  /** Where those that can be loaded are, each once. */
+  addresses: string[];
+}
+
+/** `loaded` has the pictures of other computers that the user allows, by their addresses. */
+export function cleanMessage(
+  { html, text, pictures }: ReadableMessage,
+  loaded: ReadonlyMap<string, string>,
+): CleanedMessage {
+  const all = new Map([...loaded, ...pictures.map(({ cid, address }) => [cid, address] as const)]);
+  return { ...cleanHtml(html ?? textToHtml(text), all), kind: html === null ? 'text' : 'html' };
 }
 
 /**
- * Turns the answer of `readMessage` into an element for the page. The window can show one message
- * at a time: the element of the one before stays empty when it is put into a page again. So check
- * that the user still wants this message before calling it, because an answer can come late.
+ * Turns a cleaned message into an element for the page, which fills the element it is put into. A
+ * message is loaded once: its element stays empty when it is taken out of the page and put in
+ * again.
  */
 export async function frameMessage(
   { showMessage }: Pick<Bridge, 'showMessage'>,
-  { html, text, pictures }: ReadableMessage,
-): Promise<MessageFrame> {
-  const byId = new Map(pictures.map(({ cid, address }) => [cid, address]));
-  const cleaned = cleanHtml(html ?? textToHtml(text), byId);
+  { kind, html }: CleanedMessage,
+): Promise<HTMLIFrameElement> {
   const element = document.createElement('iframe');
   // The policy that comes with the page says the same.
   element.setAttribute('sandbox', 'allow-popups');
   element.title = 'Message';
-  Object.assign(element.style, { display: 'block', width: '100%', height: '100%', border: 'none' });
-  element.src = await showMessage(html === null ? 'text' : 'html', cleaned.html);
-  return { element, remotePictures: cleaned.remotePictures };
+  element.className = 'message-frame';
+  element.src = await showMessage(kind, html);
+  return element;
 }

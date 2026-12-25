@@ -13,6 +13,7 @@ import {
   deliver,
   idOf,
   launchApp,
+  messagesIn,
   openSelfTest,
   root,
   setServer,
@@ -59,7 +60,10 @@ const everything = () =>
     const all: Record<string, unknown> = {};
     for (const { id } of await macmail.accounts()) {
       for (const folder of await macmail.folders(id)) {
-        const { messages } = await macmail.page(id, folder.path, 0, 1_000);
+        const query = { account: id, folder: folder.path, text: null, isEverywhere: false };
+        const settled = { isByConversation: false, filters: [], found: [], kept: [] };
+        const ids = await macmail.list({ ...query, ...settled });
+        const messages = await macmail.rows(ids.map((id) => [id].flat()));
         all[`${id} ${folder.path}`] = {
           ...folder,
           messages: messages.map(({ subject, unread, flagged, answered, from }) => ({
@@ -75,16 +79,19 @@ const everything = () =>
     return all;
   });
 
-const act = (subject: string, action: { type: 'flag' | 'archive' | 'read' }, folder = 'INBOX') =>
-  window.evaluate(
-    async ([subject, action, folder]) => {
-      const { messages } = await macmail.page('demo-gmail', folder, 0, 1_000);
-      const ids = messages.filter((one) => one.subject === subject).map(({ id }) => id);
-      if (ids.length === 0) throw new Error('No such message');
-      return macmail.act('demo-gmail', folder, ids, action);
-    },
-    [subject, action, folder] as const,
+const act = async (
+  subject: string,
+  action: { type: 'flag' | 'archive' | 'read' },
+  folder = 'INBOX',
+) => {
+  const messages = await messagesIn(window, 'demo-gmail', folder);
+  const ids = messages.filter((one) => one.subject === subject).map(({ id }) => id);
+  if (ids.length === 0) throw new Error('No such message');
+  return window.evaluate(
+    ([folder, ids, action]) => macmail.act('demo-gmail', folder, ids, action),
+    [folder, ids, action] as const,
   );
+};
 
 /** The subjects of the messages in a folder of the Gmail server that match a search there. */
 const onServer = (folder: string, query: object) =>
@@ -139,10 +146,13 @@ test('a window reads both demo accounts', async () => {
     },
   ]);
   expect(await subjects(window, 'demo-gmail', 'INBOX')).toContain('Walk on Saturday?');
-  const found = await window.evaluate(() =>
-    macmail.search({ text: 'lighthouse', offset: 0, limit: 10 }),
-  );
-  expect(found.messages[0]?.subject).toBe('Re: Walk on Saturday?');
+  const found = await window.evaluate(async () => {
+    const query = { account: '*', folder: 'inbox', text: 'lighthouse', isEverywhere: true };
+    const settled = { isByConversation: false, filters: [], found: [], kept: [] };
+    const ids = await macmail.list({ ...query, ...settled });
+    return macmail.rows(ids.slice(0, 10).map((id) => [id].flat()));
+  });
+  expect(found[0]?.subject).toBe('Re: Walk on Saturday?');
 });
 
 test('new mail on the server is in the open window within 5 seconds', async () => {
@@ -169,22 +179,22 @@ test('actions show at once, can be undone, and create folders', async () => {
   expect(await window.evaluate((id) => macmail.undo(id), undo)).toBe(false);
 
   // The Zoho account has no Archive folder yet.
-  const failure = await window.evaluate(async () => {
-    const [message] = (await macmail.page('demo-zoho', 'INBOX', 0, 1)).messages;
-    return macmail
-      .act('demo-zoho', 'INBOX', [message?.id ?? 0], { type: 'archive' })
-      .catch((error) => ({ ...error }));
-  });
+  const [first] = await messagesIn(window, 'demo-zoho', 'INBOX');
+  const failure = await window.evaluate(
+    (id) =>
+      macmail.act('demo-zoho', 'INBOX', [id], { type: 'archive' }).catch((error) => ({ ...error })),
+    first?.id ?? 0,
+  );
   expect(failure).toEqual({
     code: 'missing-folder',
     role: 'archive',
     message: 'The account has no folder for that (archive).',
   });
   expect(await window.evaluate(() => macmail.createFolder('demo-zoho', 'Archive'))).toBe('Archive');
-  await window.evaluate(async () => {
-    const [message] = (await macmail.page('demo-zoho', 'INBOX', 0, 1)).messages;
-    await macmail.act('demo-zoho', 'INBOX', [message?.id ?? 0], { type: 'archive' });
-  });
+  await window.evaluate(
+    (id) => macmail.act('demo-zoho', 'INBOX', [id], { type: 'archive' }),
+    first?.id ?? 0,
+  );
   expect(await subjects(window, 'demo-zoho', 'Archive')).toHaveLength(1);
 });
 
@@ -198,9 +208,7 @@ test('an action made without the server survives a restart and reaches the serve
 
   await restart('--demo-servers-off');
   expect(await subjects(window, 'demo-gmail', 'INBOX')).not.toContain('Made offline');
-  const [message] = await window.evaluate(
-    async () => (await macmail.page('demo-gmail', '[Gmail]/All Mail', 0, 1)).messages,
-  );
+  const [message] = await messagesIn(window, 'demo-gmail', '[Gmail]/All Mail');
   expect(message).toMatchObject({ subject: 'Made offline', flagged: true });
   await expect
     .poll(() => window.evaluate(async () => (await macmail.accounts())[0]?.status.state))
@@ -284,28 +292,15 @@ test('quitting and starting again finds the same mail, and a reset the invented 
 });
 
 test('every call refuses wrong arguments', async () => {
-  const text = { offset: 0, limit: 1 };
-  const page = ['demo-gmail', 'INBOX', 0, 10];
+  const mailbox = { account: 'demo-gmail', folder: 'INBOX', isEverywhere: false };
+  const list = {
+    ...{ ...mailbox, text: null, isByConversation: true, filters: [], found: [], kept: [] },
+  };
+  const printed = { kind: 'text', html: '', scale: 1, subject: '', lines: [] };
   const wrong: Record<(typeof mailCallNames)[number], unknown[][]> = {
     accounts: [['more']],
     folders: [[], [1], [''], ['demo-gmail', 'more']],
-    page: [
-      page.with(3, 1_001),
-      page.with(3, 0),
-      page.with(2, -1),
-      page.with(2, 0.5),
-      page.with(2, Number.NaN),
-      ['demo-gmail', null, 0, 10],
-      page.slice(1),
-    ],
-    messageIds: [[], ['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'INBOX', 0]],
     message: [[], ['1'], [0], [-1], [2 ** 60], [{ id: 1 }]],
-    search: [
-      [text],
-      [{ ...text, text: 'x'.repeat(10_001) }],
-      [{ text: 'x', offset: 0, limit: 1_001 }],
-      [{ ...text, text: 'x', more: 1 }],
-    ],
     act: [
       ['demo-gmail', 'INBOX', Array(10_001).fill(1), { type: 'read' }],
       ['demo-gmail', 'INBOX', ['1'], { type: 'read' }],
@@ -315,18 +310,60 @@ test('every call refuses wrong arguments', async () => {
     ],
     undo: [[], [1], ['x'.repeat(101)]],
     createFolder: [['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'x'.repeat(1_001)]],
+    list: [
+      [],
+      [{ ...list, text: 1 }],
+      [{ ...list, filters: ['burnt'] }],
+      [{ ...list, kept: ['1'] }],
+      [{ ...list, more: 1 }],
+    ],
+    rows: [[], [[1]], [[[]]], [[['1']]], [Array(1_001).fill([1])]],
+    placesToFile: [[mailbox], [{ ...mailbox, folder: '' }, [1]], [mailbox, [0]]],
+    conversation: [[mailbox], [{ ...mailbox, more: 1 }, [1]], [mailbox, ['1']]],
+    countFlagged: [['demo-gmail']],
+    searchServers: [[mailbox], [mailbox, 'x'.repeat(10_001)], [{}, 'x']],
+    stopServerSearch: [[1]],
+    renameFolder: [
+      ['demo-gmail', 'Travel'],
+      ['demo-gmail', 'Travel', ''],
+    ],
+    lookIntoFolder: [['demo-gmail'], ['demo-gmail', 1]],
+    deleteFolder: [
+      ['demo-gmail', 'Travel'],
+      ['demo-gmail', 'Travel', { count: 0, uidNext: 1 }],
+      ['demo-gmail', 'Travel', { count: -1, uidNext: 1, uidValidity: 1 }],
+    ],
+    openFolderMenu: [[], [{ enabled: ['burn'], other: [] }]],
     checkNow: [[], [null]],
     networkReturned: [['demo-gmail']],
     readMessage: [[], ['1']],
     source: [[], ['1']],
     showMessage: [[], ['html'], ['pdf', ''], ['html', 1]],
+    loadPictures: [[], [1, []], [0, [], true], [1, [1], true], [1, [], 'yes']],
+    allowPicturesFrom: [[], ['not an address'], ['Pat <pat@prints.example>'], [null]],
+    printMessage: [
+      [],
+      [{ ...printed, scale: 0 }],
+      [{ ...printed, scale: 2 }],
+      [{ ...printed, kind: 'pdf' }],
+      [{ ...printed, lines: [{ label: 'From' }] }],
+      [{ ...printed, more: 1 }],
+    ],
     saveAttachment: [[1], [1, -1], [1, 0, '/tmp/x'], ['1', 0]],
     saveAllAttachments: [[], [1, '/tmp']],
     previewAttachment: [[1], [1, 'x']],
+    newMessage: [[], [''], [1], ['demo-gmail', 1]],
+    answerMessage: [['reply'], ['answer', 1], ['reply', 0], [1, 'reply']],
+    editMessage: [[], ['1'], [0]],
+    drafts: [['demo-gmail']],
+    editDraft: [[], ['1'], [-1]],
     setMenuState: [[], [{ enabled: [] }], [{ enabled: ['burn'], other: [] }]],
     openMessageMenu: [[], [{ enabled: [], other: ['burn'] }], [{ enabled: [], other: [], x: 1 }]],
     editText: [[], ['paste']],
     accentColor: [['red']],
+    openSettings: [[], [1], [''], [null, 'more']],
+    readingSettings: [['more']],
+    organize: [[], ['yes'], [true, 1]],
   };
   for (const name of mailCallNames) {
     for (const values of wrong[name]) {
@@ -383,7 +420,6 @@ test('calls are answered only for the page they are for, and not for a frame in 
   await expect(inside.locator('p')).toHaveText('Hello');
   const values: Record<string, unknown[]> = {
     folders: ['demo-gmail'],
-    page: ['demo-gmail', 'INBOX', 0, 1],
     showMessage: ['html', ''],
   };
   for (const name of [...mailCallNames, 'version', 'copyResults']) {

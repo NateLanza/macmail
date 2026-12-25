@@ -65,5 +65,181 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: in a small toolbar the title is cut off before a button or the search field gives way. What is cut off can be read in a wider window, but a button that is gone cannot be found.
 - 2026-12-25, stage 1: when moving, no folder is chosen until the user types or presses an arrow key. Return right after opening would otherwise move mail to whatever folder comes first.
 - 2026-12-25, stage 1: the menu bar says whether a command came from its shortcut. Command-Delete in a text field then deletes to the beginning of the line, as everywhere on a Mac, and the Delete item only what is selected.
+- 2026-12-25, stage 2: a message is finished once, when it is handed in, and only its Date header is added at the first attempt. A message can wait for hours, and the time that people see should be the time it left.
+- 2026-12-25, stage 2: the record "the server may have it" is made inside the stream that the message is read from, just before the stream ends. The library writes the last line only after the end, so the record cannot come too late, and when it fails the message does not go.
+- 2026-12-25, stage 2: a connection that is lost in the middle of the body is a plain failure and is tried again. No server may take a message without its last line.
+- 2026-12-25, stage 2: a failure before the sign-in is done holds back all messages of the account, and one after it only that message. Otherwise a message that a server cannot digest would stop all others. If the network is really gone, the next message shows it.
+- 2026-12-25, stage 2: a message that was being sent at a crash waits like after any failure and is not tried first. If it was the message that made the engine crash, the others still go.
+- 2026-12-25, stage 2: when a server refuses some recipients and says "later" for others, the message needs attention only after the others are settled. Until then it is still being sent, and one word to the user is enough.
+- 2026-12-25, stage 2: a refusal after the body counts as the server's no, also when the server says goodbye with it. Both mean that it did not take the message.
+- 2026-12-25, stage 2: copies in Sent are found by reading headers from the newest back, until a hundred in a row came in more than an hour before the attempt. The server's own search for headers is not needed, and an hour covers a clock that is wrong.
+- 2026-12-25, stage 2: the app looks in Sent every 15 seconds at first, and every 5 minutes once it has waited long. A copy usually comes at once, and Gmail limits how much is asked of it.
+- 2026-12-25, stage 2: a missing copy leads to sending again only when the account files copies by itself, the look was complete, and no copy of ours or of an earlier attempt could be what is there. In every other case the user is asked, because a second copy cannot be taken back.
+- 2026-12-25, stage 2: before the app files its own copy it writes down that it will, and it looks again after a lost connection. When a server refuses the copy, the message stays accepted and the app does not try again.
+- 2026-12-25, stage 2: an account without a Sent folder leaves its messages accepted, and they are not in the list of the outbox. Nothing more can be found out about them.
+- 2026-12-25, stage 2: the content of a message is deleted when it is confirmed or given up. Until then it is kept, so it can be edited, sent again or filed.
+- 2026-12-25, stage 2: taking a message back removes it from the outbox and returns all of it in the same step. Whoever asked for it has the only copy then and has to keep it.
+- 2026-12-25, stage 2: three events ask for the user: late, needs attention and needs an answer. The outbox stores that each was raised, so that a restart does not raise it again.
+- 2026-12-25, stage 2: the server's words are kept for sending, because they are often the only explanation. The password is taken out of them, also in the form in which it was sent, and they are cut after 2,000 characters.
+- 2026-12-25, stage 2: in `EHLO` the app calls itself `[127.0.0.1]`, which the mail standard allows for a computer without a public name. The library would send the name of the Mac.
+- 2026-12-25, stage 2: sending without encryption is refused for every host but this computer, in the file that connects and apart from the safety gate. It stays when the gate opens.
+- 2026-12-25, stage 2: the library's own limits of time are set to a day, so that ours come first. Ours run on the engine's clock, which the tests can move.
+- 2026-12-25, stage 2: `outbox.db` is copied with SQLite's `VACUUM INTO` before its structure changes. A plain copy of the file could miss what is still in the log beside it.
+- 2026-12-25, stage 2: the crash test kills the engine from outside, when the fake server sees a certain point or the engine says that something is saved. So the app holds no code that can stop it at a point. The engine runs in a child process that only the test starts.
+- 2026-12-25, stage 2: the fake servers for sending belong to those for reading, and a demo account that is off is off for both. Mail between demo accounts waits for one that is off, as it would for a real one.
+- 2026-12-25, stage 2: pasted HTML is read into lines, lists, quotes and tables, and the result is written from these. Nothing of the source reaches the message by itself, so there is nothing to clean afterwards.
+- 2026-12-25, stage 2: the code for pasting finds the styles itself, because a document without a window has no computed ones. It knows the rules with simple selectors and the usual styles of a browser as far as a choice needs them.
+- 2026-12-25, stage 2: pasted HTML is parsed piece by piece with a time limit, in a document without a window, which `DOMParser` cannot do. 11 KB of formatting that is never closed kept the browser's parser busy for 35 seconds. When the time is over, the text and its lines are pasted without anything else.
+- 2026-12-25, stage 2: `style` attributes get another name before pasted HTML is parsed. The window's policy forbids them, and Chromium complains about each one even in a document without a window, which took 3.4 seconds for a spreadsheet of 2 MB.
+- 2026-12-25, stage 2: a tab in pasted text stands between two spaces that are not folded. The defaults leave no style that could keep a lone tab, a mail program would show it as one space, and the editor turns it into one beside a link.
+- 2026-12-25, stage 2: every line of pasted text is a block of its own, also one that ended with a line break, because the editor makes the same out of a line break.
+- 2026-12-25, stage 2: margins make empty lines only around paragraphs and headings, and never inside a list. Other blocks have margins for the layout of their page.
+- 2026-12-25, stage 2: when the space between paragraphs is kept, it is a margin above the lower one, in place of the empty line. A heading that is kept brings its own space.
+- 2026-12-25, stage 2: a gray that most of the copied text has is the color of its page and not formatting, and the same goes for its background. White text without a highlight that is kept counts as none, because nobody could read it.
+- 2026-12-25, stage 2: the background of a paragraph or cell is no highlight. Pages and code editors give one to everything.
+- 2026-12-25, stage 2: a numbered list that is kept also keeps the number it begins with and its letters or Roman numerals, because the text may speak of them.
+- 2026-12-25, stage 2: taking a message back makes a draft of it in the same step, and gives the draft's id. This replaces the line above that says that whoever asks has the only copy: the content is never only in memory now.
+- 2026-12-25, stage 2: a draft and a message are two records, and one turns into the other in one write to the disk. A draft that was sent leaves a record without its text, which knows the copy on the server until that is dealt with.
+- 2026-12-25, stage 2: a draft that somebody opened and never changed is thrown away with its window. One that was made from a message in Drafts is then still there as that message.
+- 2026-12-25, stage 2: a recipient that is half typed is kept on this computer exactly as it was typed and left out of the server's copy, because some servers refuse a message with a broken address.
+- 2026-12-25, stage 2: a message counts as our own copy of a draft when our header names the draft and its Message-ID is the one we gave that version. Another mail program that saves the draft anew can leave our header in it, but it gives the message an ID of its own.
+- 2026-12-25, stage 2: each version of a copy has a Message-ID of its own. Gmail can take a second message with a known ID for the one that it has.
+- 2026-12-25, stage 2: before a copy counts as gone, the whole folder for drafts was looked through and every message was shown. The app reads headers and does not ask the server to search for ours, for the same reason as in Sent.
+- 2026-12-25, stage 2: on Gmail the older copies go to Trash and are deleted there by the message's own id, and which ones is written down first. After a crash the app would not know any more what in Trash is its own to delete.
+- 2026-12-25, stage 2: a copy that the server refuses is tried again with the next change, or after an hour. Other trouble with one draft is tried again after 5 minutes, and none of it stops the other drafts.
+- 2026-12-25, stage 2: a draft that moves to another account gets a new name for its copies. The copy in the old account goes when there is one in the new account.
+- 2026-12-25, stage 2: a draft of another program goes to Trash when our copy of it is there, and also when it was sent or discarded. It never is deleted for good, so the user can always go back to it.
+- 2026-12-25, stage 2: the flag of an answered message, and Trash for another program's draft, are kept in `outbox.db` as errands until the server has made the change. The waiting list for changes is in the cache, which can be made anew. The message is found again by what its headers say.
+- 2026-12-25, stage 2: an errand that fails is not told to the user, who did not ask for it. After five refusals it is dropped, because some servers do not allow `$Forwarded`.
+- 2026-12-25, stage 2: an answer is written from the address of the account that the original came to, and otherwise from the usual one.
+- 2026-12-25, stage 2: bounce reports are read from the queue for the search index, so each body is looked at once, also after a crash. When the result cannot be written down, the report stays in the queue until the next start.
+- 2026-12-25, stage 2: a report is only believed about a recipient that the message had. Somebody who got the message could still invent a report about it, so a report changes nothing but the mark that the user sees.
+- 2026-12-25, stage 2: of a report only the first megabyte is read, and at most 1,000 recipients. All that matters is at its beginning.
+- 2026-12-25, stage 2: settings are in `settings.json` in the main process, and not in `outbox.db`. The main process has to know them before the engine runs, the passwords in it are encrypted there, and the demo and the own accounts have an `outbox.db` each but share the settings.
+- 2026-12-25, stage 2: one wrong value in the settings costs only itself. A file that cannot be understood, or is from a newer version, is kept under another name and the user is told, because it can hold accounts.
+- 2026-12-25, stage 2: the demo and the own accounts never share an engine process or a folder. Changing between them ends one process and starts another, so nothing of one can reach the other.
+- 2026-12-25, stage 2: passwords go to the engine in a message after it has started. Arguments and the environment of a process can be read by others.
+- 2026-12-25, stage 2: adding an account turns the demo off, and the own accounts can be changed and removed only while they are shown, because the engine that runs then knows them.
+- 2026-12-25, stage 2: an account is removed first in the engine and then in the file. When the second fails, it goes on and downloads its mail again.
+- 2026-12-25, stage 2: the history of what a removed account sent stays in `outbox.db`, which the app never deletes.
+- 2026-12-25, stage 2: the engine itself refuses to delete forever while the setting is off. It has one other way, for the test message, which asks the outbox what was sent and compares the message with it.
+- 2026-12-25, stage 2: the account check never trusts a subject alone. Another message with the same subject is left where it is, also when the check then cannot say that everything is gone.
+- 2026-12-25, stage 2: in the demo the account check says that encryption failed, because the fake servers have none. The line is true, and the check has no exceptions.
+- 2026-12-25, stage 2: the sample of what a paste becomes stands on white in dark mode too, because its colors were chosen for that. Its picture is a frame with a text, because the page may load none.
+- 2026-12-25, stage 2: the STARTTLS and "none" rules for reading and sending are one function and one type, and the `ID` command says only the name of the app.
+- 2026-12-25, stage 2: the text of a message is edited in a frame where no script can run, by the page around it. A mistake in cleaning a quote or a paste then does not reach the page that can send mail.
+- 2026-12-25, stage 2: a window for writing never names its draft. The main process knows which one belongs to it, so no call can be made for another.
+- 2026-12-25, stage 2: the policy of the writing page allows `style` attributes, because the message is put together in documents that have the policy of their page. Style sheets inside a page and pictures are allowed only in the frame.
+- 2026-12-25, stage 2: a quote that nobody has touched is sent letter by letter as `cleanHtml` leaves it, with what was not loaded put back. In the window its style sheets are limited to it with `@scope`. In the message they are not, because many mail programs do not know that.
+- 2026-12-25, stage 2: the message is made anew from the editor's document with a list of what may be in it. So a class or an empty element of the editor cannot get into it.
+- 2026-12-25, stage 2: a draft of another mail program is read like a paste with everything on, apart from its quotes, which stay as they are.
+- 2026-12-25, stage 2: before a message is sent it is saved once more, whether something changed or not, because only what is on the disk is sent.
+- 2026-12-25, stage 2: a question that was answered with yes is not asked again in the same window. Deleting a draft is the exception.
+- 2026-12-25, stage 2: a picture that was deleted from the text stays with the draft until the window closes or the message is sent, so that undo can bring it back.
+- 2026-12-25, stage 2: a file is attached with a type and a name as the system gives them, and pictures wider than 640 pixels are shown smaller. The picture itself is not changed.
+- 2026-12-25, stage 2: pasted text takes the look of the text at the cursor. In a list its lines become items.
+- 2026-12-25, stage 2: the margins next to a list that is kept make no empty line, as next to a heading, because the list has space of its own.
+- 2026-12-25, stage 2: the page of a window for writing hears its shortcuts itself, and the menu bar only shows them. Send and Send Again have the same shortcut, as in Apple Mail, and the window in front decides.
+- 2026-12-25, stage 2: before quitting, the app waits up to 30 seconds for a message that is being sent, and the user can skip that. When the Mac logs out or shuts down it waits 5 seconds and asks nothing. With 2 seconds for saving drafts and the time to stop the engine, that is about 13 seconds at most.
+- 2026-12-25, stage 2: when the engine stops while the app wants to quit, the next one is asked once more. After that the app quits without a list, because everything is on the drive.
+- 2026-12-25, stage 2: the dialog when quitting names only what goes out by itself later. What needs attention or an answer has been told already.
+- 2026-12-25, stage 2: "Undo" is offered when a message waits a minute or less. A longer wait is send later, and the Outbox has it.
+- 2026-12-25, stage 2: the window says for 5 seconds that a message was sent, and for 8 seconds that the first try failed. The Outbox says the rest.
+- 2026-12-25, stage 2: "Undo Send" and "Go to Outbox" work in the main window also when another window is in front, because that is the one in which the user has just written.
+- 2026-12-25, stage 2: the number at the Outbox counts what is not sent and what needs the user. A report that a message did not arrive counts until its message was open in the window in front.
+- 2026-12-25, stage 2: "Delete" in the Outbox moves the message to Trash as a draft when nobody can have it. When somebody can, it is given up and its history says who has it, because a draft in Trash would look unsent.
+- 2026-12-25, stage 2: while the app still looks whether an unclear message arrived, the Outbox has no buttons for it. An answer of the app is better than a guess of the user.
+- 2026-12-25, stage 2: a server's words are shown in quotes and cut after 300 characters, so that nobody takes them for the app's. Notifications have none of them, because others can see the screen.
+- 2026-12-25, stage 2: the choice under "Demo Servers" is a file in the demo's folder. So it holds after a restart, and resetting the demo removes it.
+- 2026-12-25, stage 2: changing between the demo and the own accounts waits for what is being sent like quitting. When own messages still wait, the app says that they go out when the own accounts are shown again.
+- 2026-12-25, stage 2: an account is not removed while a draft of it has no copy on the server that is as new as the one here. The user can discard the draft or connect the account.
+- 2026-12-25, stage 2: after a message or a draft was made ready for the outbox, the engine looks again whether the account is still there. Making it takes a moment in which the account can be removed.
+- 2026-12-25, stage 2: the account check knows its test draft by the random word in its subject and by its text, and deletes it for good. The user's own drafts always go to Trash. One that a crash leaves behind is deleted at the next start.
+- 2026-12-25, stage 2: the test message of the account check is not in the Outbox and raises no notification. The report says what became of it.
+- 2026-12-25, stage 2: what an account or a message is told to be while a window reads the list wins over the list, which can be older.
+- 2026-12-25, stage 2: quitting has one order: the windows save, the engine finishes what is being sent, the user hears what waits, the windows save again and close. The windows close only after the last yes, so whoever keeps the app open has them as they were.
+- 2026-12-25, stage 2: between the second saving and the end nothing can be typed, and a draft that somebody wants to open waits. Otherwise a change could come after the last look at what is saved.
+- 2026-12-25, stage 2: a draft that cannot be saved is a question when quitting, and the answer that a quick press of Return gives keeps the app open. While the Mac shuts down nobody is asked.
+- 2026-12-25, stage 2: a failure of the app's own while it decides whether to quit counts as no, and as yes while the Mac shuts down.
+- 2026-12-25, stage 2: with the second saving, a shutdown takes about 15 seconds at most, and not 13 as a line above says.
+- 2026-12-25, stage 2: the change between the demo and own accounts is refused when a draft cannot be saved, and not asked about as when quitting. Nobody has to change accounts at once.
+- 2026-12-25, stage 2: a draft that nobody has changed is thrown away after a crash of the app too, but not when only the engine stops and its window is still there. Its quote was only in the window, so somebody could answer without noticing that the original is missing. So each engine that starts is told which drafts have a window, and throws away the other unchanged ones.
+- 2026-12-25, stage 2: an own account has a name for its owner and one for the sidebar. Only the first is in From. When it is empty, From has the address alone, because "Work" says nothing to a recipient.
+- 2026-12-25, stage 2: a window for writing shows and uses the name that the account has now, and a draft that was begun with an older one goes out with the new one.
+- 2026-12-25, stage 2: the windows for writing get the name and address to send from in a list of their own. The list of accounts of the main window has only the names for the sidebar, so the two cannot be mixed up.
+- 2026-12-25, stage 2: the engine leaves the test draft of the account check out of every list and event about drafts, so nothing outside the engine can show or open it, also after a crash.
+- 2026-12-25, stage 2: a window whose account was removed keeps the text and does not try to save until another account is chosen in From. It is not moved to another account by itself, because the sender would change unseen.
+- 2026-12-25, stage 2: in the crash test of the whole app six kinds of crash run side by side, each with an app and servers of its own. There are 20 crashes at each of the five points, and 20 more at any moment around the writing of the message.
 - 2026-12-25, stage 1: a window that is asked for while the same one closes opens as soon as that is gone. Away from a Mac this does not hold for the last window: the app ends with it, as is usual there, and MacMail is made for the Mac.
 - 2026-12-25, stage 1: on a Mac the whole-app tests choose the menu item of a shortcut themselves, after the page has heard the keys, because macOS does not pass made-up keys on to the menu bar. A person tries the shortcuts on a Mac.
+- 2026-12-25, stage 2: the checks on GitHub may take longer, 45 minutes on Linux and 60 on a Mac, because stage 2 has five times as many whole-app tests and they run one after the other.
+- 2026-12-25, stage 2: throwing unchanged drafts away when the engine starts may fail without a word. Mail works without it, and the next start tries again.
+- 2026-12-25, stage 3: which conversation a message belongs to is kept in the cache when the message arrives, with a table of the IDs that lead to it. A message that names IDs of two conversations makes them one, so the order of arrival makes no difference.
+- 2026-12-25, stage 3: of one message the ID, the one it answers, the first reference and the 20 newest count, and none that is longer than 1,000 characters. So no header can make joining slow, however long the chain is as a whole.
+- 2026-12-25, stage 3: on Gmail the server's thread ID decides alone, because Gmail has joined the messages by its own rules already.
+- 2026-12-25, stage 3: a conversation that lost the message which joined it stays one. Taking it apart would move rows without anything that the user did.
+- 2026-12-25, stage 3: what is done with a row is done with its messages in the mailbox shown, also when one message in the pane has the keyboard. Only Reply, Forward, the headers and the source are about that one. Its small menu is about it alone in everything.
+- 2026-12-25, stage 3: messages of a conversation that are only in Drafts, Trash or another folder are not shown in the pane, but those in Sent are. The pane marks them, and the row does not count them.
+- 2026-12-25, stage 3: at most 10 unread messages of a conversation are open at first, and 100 lines are drawn at a time, so that a conversation of thousands opens as quickly as a short one.
+- 2026-12-25, stage 3: a new message in the conversation that is open is a line and stays unread until it is opened. Nothing moves by itself while somebody reads.
+- 2026-12-25, stage 3: an address of a message for a frame can be loaded once, and not as long as the message is shown. Several messages are open at once now, and this is stricter than keeping them all.
+- 2026-12-25, stage 3: the combined mailboxes leave out Trash and Junk. "Flagged" has every folder but these, and files a message out of the Inbox or a label before All Mail, as a search does.
+- 2026-12-25, stage 3: a filter shows a whole conversation when for each filter that is on one of its messages fits. A message that stops fitting stays, because the window sends the ones that it keeps with the next question.
+- 2026-12-25, stage 3: "Search on the Server" asks only for folders of which not every message and its text is here. On Gmail that is All Mail alone, which has all but Trash and Junk.
+- 2026-12-25, stage 3: the search on the server takes the 200 newest messages of an account that the search here did not find. Within a folder the highest numbers count as the newest, because asking for the date of every hit could take minutes.
+- 2026-12-25, stage 3: a folder is deleted in steps that each lose nothing: list its messages, move those that the user was told of to Trash by number, ask the server how many are left, and delete it only at none. Outside Gmail the app never deletes a folder that it knows to have mail in it.
+- 2026-12-25, stage 3: renaming and deleting a folder make the engine forget what could be undone in that account, because an undo looks for the folder under its old name.
+- 2026-12-25, stage 3: special are the folders with a role, all of Gmail's own, and each folder that has such a one inside.
+- 2026-12-25, stage 3: emptying Trash or Junk is deleting forever of a list of messages that is made before the question. It has no undo and no command of its own for the server.
+- 2026-12-25, stage 3: where deleting forever is not allowed, emptying is grey in the Mailbox menu, whose items stay in their places, and is missing in the small menu of a folder.
+- 2026-12-25, stage 3: the time to send is kept twice: when the message goes next, and what the user chose. Only the second says that a message is for later, so an ordinary one that waits for its next try is not taken for it.
+- 2026-12-25, stage 3: another time for a message is one change in the database, and only of a message that still waits. It is never taken out and put in again, so there is no moment in which it could be lost or go twice.
+- 2026-12-25, stage 3: a chosen time is a moment. It is shown in the zone that the computer has now, so after a journey "8:00" can read "14:00", and the message goes when it was meant to.
+- 2026-12-25, stage 3: the engine looks at the clock at least once a minute while something waits, because a timer does not notice a clock that was set or a Mac that slept.
+- 2026-12-25, stage 3: a message counts as sent later than planned from 2 minutes on. The user is told once for all of them, when the last of them has gone.
+- 2026-12-25, stage 3: nobody is asked at quitting when only messages for later are left. When something else waits as well, one line of that question names them.
+- 2026-12-25, stage 3: "This Evening" is there before 17:00 only, because an hour later it would be nearly now. The days and times of the menu are those of the moment in which it was opened.
+- 2026-12-25, stage 3: the settings keep the signatures as cleaned HTML with their pictures inside, up to 150,000 characters for each and 50 of them, so that nothing has to be loaded when a message begins.
+- 2026-12-25, stage 3: a signature in a message has a mark in the text and in the draft. The user's change is found by comparing it with what was put in, so typing in it and undoing that leaves it a signature.
+- 2026-12-25, stage 3: a signature that the user has taken out stays out when From changes, and one that was chosen in the menu changes with From like the usual one.
+- 2026-12-25, stage 3: changing or removing a signature in the settings changes no message that is open or a draft.
+- 2026-12-25, stage 3: other addresses belong to an account and have its server and password. The engine refuses the same addresses as the form does, and the form asks with the rule that sending uses.
+- 2026-12-25, stage 3: a closed draft keeps an address that was removed until it is opened. Then it goes on with the account's own address, and the window says so.
+- 2026-12-25, stage 3: the engine keeps the people for completion in memory and in a small table that is written as mail comes. Reading them from the headers of 100,000 messages took up to 115 ms for each letter.
+- 2026-12-25, stage 3: those whom the user has written to are found in the outbox and in Sent. Mail in Drafts, Junk and Trash counts for nothing.
+- 2026-12-25, stage 3: a person who was removed from the suggestions comes back when the user writes to them again. The list of those removed is in `outbox.db`, because `cache.db` can be thrown away.
+- 2026-12-25, stage 3: who is a recipient of the message already is not suggested for it.
+- 2026-12-25, stage 3: of a `mailto:` link the window for writing reads the five fields itself. The main process only looks whether it is such a link and how long it is, so a hostile link is taken apart in a process that can do nothing.
+- 2026-12-25, stage 3: a `mailto:` link is read up to 100,000 characters, 100 recipients and 1,000 characters of subject. The window says when something was left out.
+- 2026-12-25, stage 3: ten links at most wait for the app to be ready or for windows to open. More of them would only be a page that opens windows.
+- 2026-12-25, stage 3: the page of the settings may show the editor's frame, because signatures are written there. That frame has the same policy as in the windows for writing, and no script runs in it.
+- 2026-12-25, stage 3: asking macOS for the mail links can end in a question of the system that is answered later. So the settings look again each time their window comes to the front.
+- 2026-12-25, stage 3: new settings are a page "Composing", beside "Writing", so that the other part of this stage can add to the pages that exist.
+- 2026-12-25, stage 3: pictures from the internet are fetched by the engine, in `remotePictures.ts`, and reach the message as `data:` addresses. So no page and no part of Chromium contacts a server for them, and the policy of the frame names no host.
+- 2026-12-25, stage 3: a web address of a picture has to pass three rules, also after each redirect: http or https, the safety gate, and an address on the internet and not in the user's own network. The last looks at what the name leads to, and connects to exactly that. The demo and the tests have the only exception, for this computer.
+- 2026-12-25, stage 3: one picture has 15 seconds and 10 MB, all of a message have a minute and 50 MB, 200 of them are loaded, 6 at a time, and 5 redirects are followed. Pictures that were loaded stay in memory for the messages opened last, and never on the disk.
+- 2026-12-25, stage 3: "Always" for a sender counts for the address in From in small letters, and only when there is one. In Junk nothing is loaded without asking, also when the setting says always.
+- 2026-12-25, stage 3: style sheets and fonts of other computers are left out always, and so are pictures that are named only in `srcset` or `image-set`.
+- 2026-12-25, stage 3: a message in a conversation is measured in a second frame that nobody sees. It is a page of the app's own, so the window can look into it, and it has no script and the same policy apart from that. Asking the frame with the message does not work, because Electron runs nothing where no script may run.
+- 2026-12-25, stage 3: a message counts as at least 40 and at most 100,000 pixels high. A higher one scrolls inside its frame. `height` and `min-height` of the whole page are taken away, or a message that fills its window would depend on its own frame.
+- 2026-12-25, stage 3: "Make Text Bigger" enlarges the frames with messages and nothing else, in nine steps from 50% to 300%, and the window keeps it with its layout. The items that made the whole window larger are gone.
+- 2026-12-25, stage 3: a message is printed from a page of its own, in a hidden window without scripts and without a preload script. A message that is wider than the paper gets smaller, down to a quarter. Its head is in a shadow root, where no style of the message reaches.
+- 2026-12-25, stage 3: new is what was not in the cache when the last check began. At Gmail it is what was not there at the check before that one, because Gmail can show a message in All Mail first.
+- 2026-12-25, stage 3: what came while there was no connection is one notification for all accounts, when each has looked or could not be reached. A click on a notification for several messages leads to the newest.
+- 2026-12-25, stage 3: the number in the Dock is set with `app.setBadgeCount`, which tests can follow on Linux. On a Mac both ways need the permission for notifications.
+- 2026-12-25, stage 3: "Organize by Conversation" is kept in the settings file and no longer with the window's layout. Someone who had turned it off has to do so once more.
+- 2026-12-25, stage 3: when a message counts as read, what is told about new mail and the rest are optional in the settings file, so its version stays 1 and an older file is read as it is.
+- 2026-12-25, stage 3: new accounts are not told about when the user has chosen single accounts, until they are chosen too.
+- 2026-12-25, stage 3: the window's calls `page`, `messageIds` and `search` are gone. The engine keeps them for its own tests.
+- 2026-12-25, stage 3: the window for writing gives each file a key, and the engine keeps it with the file. Adding the same key again answers with the file that is there, so an answer that was lost puts nothing into a message twice.
+- 2026-12-25, stage 3: taking out a file that the draft no longer has is no failure, for the same reason.
+- 2026-12-25, stage 3: a file that is taken out while it is being saved is taken out of the draft as soon as its number is known, and nothing is sent before that. When the answer was lost, the window adds the file once more under its key to learn the number.
+- 2026-12-25, stage 3: the main process looks every 2 seconds which addresses the computer has, and an address that is new and leads out counts as the return of the network. Electron's `net` is not used, because it can also connect, and one way less to do that is one less to watch over.
+- 2026-12-25, stage 3: a message that the user sends once more, or that goes again after a new sign-in, begins a new time of 15 minutes, and being late is told again.
+- 2026-12-25, stage 3: a page that breaks down while it is saving has not saved. Its window stays open, also when it was to be closed, and shows what was saved before. The question at quitting calls the message by the title that it had.
+- 2026-12-25, stage 3: when the result of a message could not be written down, the account's next sender finds that out before it sends anything, and tries again every 10 seconds while the disk is full. At that moment nothing of the account can be on its way. An account that is sending already cannot be started a second time.
+- 2026-12-25, stage 3: a message may have arrived when an attempt without an answer had handed it over for somebody who still counts as without it. The engine tells that with the message, and a complete look in Sent that finds nothing takes it back, where the server files copies by itself.
+- 2026-12-25, stage 3: the choices for such a message stay the same. Only the words change, and sending or editing it names the second copy that can come of it.
+- 2026-12-25, stage 3: a draft that is deleted again while its window makes it anew counts as not saved, so nothing is sent or closed, and the window tries again.
+- 2026-12-25, stage 3: stages 2 and 3 are merged as one pull request. The review of the whole version mended code of stage 2 with means of stage 3, and doing that twice would only add risk.
+- 2026-12-25, stage 3: counting the people of downloaded mail does not wait for the drive after each part, because a part that a power cut takes back is counted again. All other writes wait as before.

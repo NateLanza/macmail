@@ -43,7 +43,7 @@ export async function readAttachments(
 }
 
 /** Tells the pictures that the HTML shows from all other parts, so that no part goes unseen. */
-function sortParts({ html = '', attachments }: Email) {
+export function sortParts({ html = '', attachments }: Email) {
   const wanted = wantedPictures(html);
   const pictures: { cid: string; type: string; part: Attachment }[] = [];
   const others: { index: number; part: Attachment }[] = [];
@@ -71,7 +71,7 @@ function readHeaders(source: Uint8Array): string {
   return readSource(bytes.subarray(0, Math.min(bytes.length, ...ends)));
 }
 
-async function parse(source: Uint8Array): Promise<Email> {
+export async function parse(source: Uint8Array): Promise<Email> {
   try {
     return await PostalMime.parse(source, { forceRfc822Attachments: true });
   } catch {
@@ -85,7 +85,7 @@ function wantedPictures(html: string): Set<string> {
   return new Set(addresses.map((one) => contentId(one.replaceAll('&amp;', '&')) ?? ''));
 }
 
-function contentOf({ content }: Attachment): Buffer {
+export function contentOf({ content }: Attachment): Buffer {
   if (typeof content === 'string') return Buffer.from(content);
   return content instanceof ArrayBuffer
     ? Buffer.from(content)
@@ -93,7 +93,7 @@ function contentOf({ content }: Attachment): Buffer {
 }
 
 /** Cleaned here already, so that the list shows the name that the file will have. */
-function nameOf({ filename, mimeType }: Attachment): string {
+export function nameOf({ filename, mimeType }: Attachment): string {
   const unnamed = mimeType === 'message/rfc822' ? 'Message.eml' : 'Attachment';
   return safeFileName(filename ?? unnamed);
 }

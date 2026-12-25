@@ -1,13 +1,26 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { type KeyboardEvent, type MouseEvent, memo, useLayoutEffect, useRef } from 'react';
-import type { FoundMessage, MailFolder, MessageSummary } from '../shared/mail.ts';
+import { useShallow } from 'zustand/react/shallow';
+import type { ListRow } from '../shared/lists.ts';
+import type { Account, MailFolder } from '../shared/mail.ts';
 import { placeNames } from './folders.ts';
 import { Icon } from './icons.tsx';
-import { folderOf, type MessageList as List, type MailWindow } from './mailWindow.ts';
+import { FilterBar, ServerSearchEnd } from './ListEnds.tsx';
+import {
+  draftsOnlyHere,
+  folderOf,
+  isMixed as isMixedView,
+  type MessageList as List,
+  type MailWindow,
+  saysPlace,
+} from './mailWindow.ts';
+import { bounceText } from './outboxWords.ts';
+import { isMac } from './page.ts';
 import { extendTo, newTop, only, step, toggle } from './selection.ts';
-import { accountName, listDate, messages, nameOf, oneLine, subjectOf } from './words.ts';
+import { accountName, listDate, messages, nameOf, number, oneLine, subjectOf } from './words.ts';
 
-const listId = 'messages';
+/** Of the list of a folder, and of the Outbox in its place. */
+export const listId = 'messages';
 const rowId = (id: number) => `message-${id}`;
 
 /** The keyboard belongs here when nothing else has it. A ring is for someone who uses the keys. */
@@ -22,10 +35,8 @@ export function goToResults(mail: MailWindow): void {
   focusList();
 }
 
-export const isMac = navigator.userAgent.includes('Macintosh');
-
-/** Every row is as high as the others, in pixels. A search result has a line more. */
-const rowHeights = { folder: 54, search: 72 } as const;
+/** Every row is as high as the others, in pixels. One that says where it is has a line more. */
+const rowHeights = { usual: 54, withPlace: 72 } as const;
 
 export function MessageList({ mail, list, now }: { mail: MailWindow; list: List; now: number }) {
   const { view, order, rows, selected, cursor, reveal } = list;
@@ -35,7 +46,9 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
   const pointed = mail.use((state) => state.pointed);
   const box = useRef<HTMLDivElement>(null);
   const dragImage = useRef<HTMLDivElement>(null);
-  const height = view.search ? rowHeights.search : rowHeights.folder;
+  const hasPlace = saysPlace(view);
+  const isMixed = isMixedView(view);
+  const height = hasPlace ? rowHeights.withPlace : rowHeights.usual;
   const virtualizer = useVirtualizer({
     count: order.length,
     getScrollElement: () => box.current,
@@ -112,6 +125,8 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
       if (now) mail.select(step(now, now.order, key === 'ArrowDown' ? 1 : -1, shiftKey), true);
     } else if ((key === 'Backspace' || key === 'Delete') && !shiftKey) {
       void mail.carryOut('delete');
+    } else if (key === 'Enter' && !shiftKey) {
+      void mail.carryOut('edit-draft');
     } else if (key === 'Escape' && mail.use.getState().searchText) {
       mail.endSearch();
       focusList();
@@ -137,6 +152,8 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
   const isOwn = role === 'sent' || role === 'drafts';
   return (
     <>
+      <FilterBar mail={mail} />
+      <DraftsHere mail={mail} />
       <div
         id={listId}
         ref={box}
@@ -148,6 +165,10 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
         tabIndex={0}
         onMouseDown={onMouseDown}
         onClick={onClick}
+        onDoubleClick={(event) => {
+          const id = idUnder(event);
+          if (id !== undefined) void mail.carryOut('edit-draft', [id]);
+        }}
         onKeyDown={onKeyDown}
         onContextMenu={(event) => {
           event.preventDefault();
@@ -162,7 +183,6 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
             const id = order[index];
             if (id === undefined) return null;
             const message = rows.get(id);
-            const found = view.search && (message as FoundMessage | undefined);
             return (
               <Row
                 key={id}
@@ -176,29 +196,64 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
                 isSelected={selected.has(id)}
                 isCursor={id === cursor}
                 isPointed={id === pointed}
-                isOwn={isOwn || (found ? isSentOnly(found, folders) : false)}
-                place={found ? placeText(found, folders, accountName(accounts, found.account)) : ''}
+                isOwn={isOwn || (hasPlace && message ? isSentOnly(message, folders) : false)}
+                place={message && hasPlace ? placeText(message, folders, accounts, isMixed) : ''}
               />
             );
           })}
         </div>
       </div>
       <div className="drag-image" ref={dragImage} aria-hidden />
-      {list.isRead && order.length === 0 && (
-        <p className="empty">{view.search ? 'No Messages Found' : 'No Messages'}</p>
-      )}
+      {list.isRead && order.length === 0 && <p className="empty">{emptyText(view)}</p>}
+      <ServerSearchEnd mail={mail} />
     </>
+  );
+}
+
+function emptyText({ search, filters }: List['view']): string {
+  if (search) return 'No Messages Found';
+  return filters.length > 0 ? 'No Messages for This Filter' : 'No Messages';
+}
+
+/** What the server has no copy of yet, so that it cannot be in the list. */
+function DraftsHere({ mail }: { mail: MailWindow }) {
+  const drafts = mail.use(useShallow(draftsOnlyHere));
+  if (drafts.length === 0) return null;
+  return (
+    <section className="drafts-here" aria-label="Only on this computer">
+      <h2>Only on This Computer</h2>
+      <ul>
+        {drafts.map(({ id, to, cc, bcc, subject }) => (
+          <li key={id}>
+            <button type="button" className="quiet" onClick={() => mail.editDraft(id)}>
+              <bdi className="who">
+                {[...to, ...cc, ...bcc].map(nameOf).join(', ') || 'No Recipient'}
+              </bdi>
+              <bdi className="subject">{subjectOf(subject)}</bdi>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
 type Folders = Readonly<Record<string, readonly MailFolder[]>>;
 
-function placeText(message: FoundMessage, folders: Folders, account: string): string {
-  return `${oneLine(placeNames(message.folders, folders[message.account] ?? []))} in ${oneLine(account)}`;
+/** In a mailbox with the same folder of all accounts, the account says it. */
+function placeText(
+  { account, folders: paths }: ListRow,
+  folders: Folders,
+  accounts: readonly Account[],
+  isMixed: boolean,
+): string {
+  const name = oneLine(accountName(accounts, account));
+  if (!isMixed) return name;
+  return `${oneLine(placeNames(paths, folders[account] ?? []))} in ${name}`;
 }
 
 /** Whether the sender is the user, so that the recipients say more. */
-const isSentOnly = ({ folders: paths, account }: FoundMessage, folders: Folders) =>
+const isSentOnly = ({ folders: paths, account }: ListRow, folders: Folders) =>
   (folders[account] ?? []).some(
     ({ path, role }) => (role === 'sent' || role === 'drafts') && paths.includes(path),
   );
@@ -206,7 +261,7 @@ const isSentOnly = ({ folders: paths, account }: FoundMessage, folders: Folders)
 interface RowProps {
   id: number;
   /** Undefined until it is read. */
-  message: MessageSummary | undefined;
+  message: ListRow | undefined;
   index: number;
   count: number;
   top: number;
@@ -217,7 +272,7 @@ interface RowProps {
   isPointed: boolean;
   /** Written by the user: then the recipients are named. */
   isOwn: boolean;
-  /** Only in a search. */
+  /** Empty where every row is of the same folder. */
   place: string;
 }
 
@@ -229,6 +284,7 @@ const Row = memo(function Row(props: RowProps) {
   if (props.isPointed) classes.push('is-pointed');
   if (message?.unread) classes.push('is-unread');
   const people = message && (isOwn ? message.to : message.from);
+  const bounce = message?.sending && bounceText(message.sending);
   return (
     // biome-ignore lint/a11y/useFocusableInteractive: the list has the focus and names its active row.
     <div
@@ -266,9 +322,22 @@ const Row = memo(function Row(props: RowProps) {
               ))}
               {people.length === 0 && (isOwn ? 'No Recipient' : 'No Sender')}
             </span>
+            {message.count > 1 && (
+              <span className="thread-count" title={messages(message.count)}>
+                {number(message.count)}
+                <span className="for-screen-readers"> messages</span>
+              </span>
+            )}
             <time>{listDate(message.date, now)}</time>
           </span>
           <span className="row-bottom">
+            {/* A row has no room for a line more, and this matters more than the subject. */}
+            {bounce && (
+              <span className="bounce" title={bounce}>
+                <Icon name="warning" />
+                {bounce}
+              </span>
+            )}
             <bdi className="subject">{subjectOf(message.subject)}</bdi>
             {message.hasAttachments && <Icon name="attachment" label="Has attachments" />}
             {message.flagged && <Icon name="flagged" label="Flagged" />}

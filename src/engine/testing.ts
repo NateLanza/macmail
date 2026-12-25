@@ -7,6 +7,7 @@ import { ImapFlow } from 'imapflow';
 import { writeMessage } from '../fakes/mime.ts';
 import type { FakeMessage, FakeServer } from '../fakes/server.ts';
 import type { AccountStatus } from '../shared/mail.ts';
+import type { OutgoingMessage } from '../shared/outbox.ts';
 import { TestClock } from './clock.ts';
 import { type AccountSettings, MailEngine } from './mailEngine.ts';
 
@@ -57,15 +58,16 @@ export class Bench {
   }
 
   start(kind: AccountSettings['kind'], fake: FakeServer, changes: Partial<AccountSettings> = {}) {
-    const { host, port, user, password } = fake;
+    const { host, port, user, password, smtp } = fake;
     this.engine.startAccount({
       id: kind,
       kind,
       host,
       port,
-      secure: false,
+      encryption: 'none',
       user,
       password,
+      outgoing: { host, port: smtp.port, encryption: 'none' },
       ...changes,
     });
   }
@@ -145,6 +147,27 @@ export function manyMails(count: number, folder = 'INBOX', newest = startTime): 
     date: newest - (count - index) * 60_000,
     flags: ['\\Seen'],
   }));
+}
+
+/** A message as a writing window would hand it in. */
+export function outgoingMail(
+  account: string,
+  changes: Partial<OutgoingMessage> = {},
+): OutgoingMessage {
+  return {
+    account,
+    from: { name: 'Alex Marlow', address: 'alex@example.com' },
+    to: [{ name: 'Kim Example', address: 'kim@example.com' }],
+    cc: [],
+    bcc: [],
+    subject: 'Plans',
+    html: null,
+    text: 'Hello.',
+    inReplyTo: null,
+    references: [],
+    files: [],
+    ...changes,
+  };
 }
 
 /** The commands the server was given, in order. */

@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { deliver, idOf, launchApp, openSelfTest, row } from './app.ts';
+import { command, deliver, idOf, launchApp, openSelfTest, press, row, rows } from './app.ts';
 import { hostile, type Sample } from './hostile.ts';
 
 let userData: string;
@@ -32,7 +32,7 @@ let saved: string;
 async function launch(...args: string[]): Promise<void> {
   app = await launchApp(userData, ...args);
   window = await app.firstWindow();
-  await window.locator('.message').waitFor({ state: 'attached' });
+  await rows(window).first().waitFor();
   await app.evaluate(({ dialog, shell }, saved) => {
     const noted: Noted = { opened: [], suggested: [] };
     Object.assign(globalThis, { noted });
@@ -146,6 +146,43 @@ async function bringForward(): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * For a click in a message that was just shown. On GitHub's computers nothing came of it once, for a
+ * reason that is not known, and it never happened anywhere else. So it is done a second time, as a
+ * person would, and the log says what was seen of the first.
+ */
+async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<boolean>) {
+  const seen = await app.evaluateHandle(({ BrowserWindow }) => {
+    const seen: string[] = [];
+    const contents = BrowserWindow.getAllWindows()[0]?.webContents;
+    contents?.on('before-mouse-event', (_, { type, x, y }) => {
+      seen.push(`${type} at ${x}, ${y}`);
+    });
+    contents?.on('will-frame-navigate', ({ url }) => seen.push(`to ${url}`));
+    contents?.on('update-target-url', (_, url) => seen.push(`over ${url || 'no link'}`));
+    return seen;
+  });
+  await act();
+  const works = expect.poll(hasWorked).toBe(true);
+  if (
+    await works.then(
+      () => true,
+      () => false,
+    )
+  ) {
+    return;
+  }
+  const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
+  const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
+  const place = await window.locator('.message iframe').boundingBox();
+  const events = await seen.jsonValue();
+  // GitHub shows such a line as a warning beside the run.
+  const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
+  console.log(`\n::warning title=Nothing came of the mouse::${what}`);
+  await searchField().hover();
+  await act();
+}
+
 async function expectHarmless(sample: Sample, frame: Frame): Promise<void> {
   const address = frame.url();
   const before = await noted();
@@ -236,9 +273,41 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
 
   // Cleaning takes the target away. Without it, the click leaves an empty frame and no more.
   const frame = await showUncleaned('<a target="_self" href="https://evil.test/instead">Here</a>');
-  await frame.locator('a').click();
-  await expect.poll(() => window.frames()[1]?.url()).toBe('chrome-error://chromewebdata/');
+  const isEmpty = async () => window.frames()[1]?.url() === 'chrome-error://chromewebdata/';
+  await withMouse(() => frame.locator('a').click(), isEmpty);
+  await expect.poll(isEmpty).toBe(true);
   expect((await noted()).opened).not.toContain('https://evil.test/instead');
+  expect(await contacted(log)).toEqual([]);
+});
+
+test('so does the frame in which a message is measured, which the window can reach into', async () => {
+  const log = join(userData, 'network.json');
+  await launch(`--log-net-log=${log}`);
+  await show('Open', rawMail('Open'));
+  const before = await noted();
+  for (const { name, html } of hostile) {
+    const state = await window.evaluate(`(async () => {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('sandbox', 'allow-same-origin');
+      frame.src = 'measuring.html';
+      const isLoaded = new Promise((resolve) => frame.addEventListener('load', resolve));
+      document.querySelector('.message').append(frame);
+      await isLoaded;
+      const inside = frame.contentDocument;
+      inside.documentElement.innerHTML = ${JSON.stringify(html)};
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const isMarked = [window, frame.contentWindow, inside.documentElement, document.documentElement]
+        .some((one) => 'hacked' in one || one.hasAttribute?.('hacked'));
+      const address = frame.contentWindow.location.href;
+      frame.remove();
+      return { isMarked, address };
+    })()`);
+    expect(state, name).toEqual({ isMarked: false, address: 'app://macmail/measuring.html' });
+    expect(app.windows(), name).toHaveLength(1);
+    expect(window.url(), name).toBe('app://macmail/index.html');
+  }
+  // Nobody clicks in it, so nothing has gone to the browser.
+  expect(await noted()).toEqual(before);
   expect(await contacted(log)).toEqual([]);
 });
 
@@ -278,10 +347,77 @@ test('nothing but the frame can load a message, and only while it is shown', asy
   expect(window.url()).toBe('app://macmail/index.html');
 });
 
+test('the address of a link shows as long as the mouse is on it, and no longer', async () => {
+  await launch();
+  const address = 'https://real.example/path';
+  const frame = await show('Links', mail('Links', `<p><a href="${address}">Here</a></p>`));
+  const link = window.locator('.link');
+  // What the page around knows of the mouse is that it was on the search field all the time.
+  await searchField().hover();
+  await frame.locator('a').hover();
+  await expect(link).toHaveText(address);
+  await searchField().hover();
+  await expect(link).toHaveText('');
+
+  await frame.locator('a').hover();
+  await expect(link).toHaveText(address);
+  // Something else comes to the place where the page around has last seen the mouse.
+  await window.evaluate(`document.querySelector('[type=search]').style.visibility = 'hidden'`);
+  await window.waitForTimeout(500);
+  await expect(link).toHaveText(address);
+
+  // Another message comes under the mouse, which does not move.
+  await deliver(app, 'demo-gmail', mail('Without', '<p>No link</p>'));
+  await window.evaluate("document.querySelector('[role=listbox]').focus()");
+  await expect(row(window, 'Without')).toBeVisible();
+  await window.keyboard.press('ArrowUp');
+  await expect(row(window, 'Without')).toHaveAttribute('aria-selected', 'true');
+  await expect(link).toHaveText('');
+
+  // No message is there any more.
+  await (await show('More', mail('More', `<p><a href="${address}">Here</a></p>`)))
+    .locator('a')
+    .hover();
+  await expect(link).toHaveText(address);
+  await press(app, 'a', command);
+  await expect(window.locator('.message-frame')).toHaveCount(0);
+  await expect(link).toHaveText('');
+});
+
+test('in a conversation the address of a link stays while another message is opened', async () => {
+  await launch();
+  const address = 'https://real.example/path';
+  const part = (at: number) =>
+    mail('Together', `<p><a href="${address}/${at}">Here</a></p>`).replace(
+      'Subject:',
+      `Message-ID: <${at}@example.com>\r\nReferences: <1@example.com>\r\nSubject:`,
+    );
+  for (const at of [1, 2]) await deliver(app, 'demo-gmail', part(at));
+  await expect(row(window, 'Together').locator('.thread-count')).toHaveText('2 messages');
+  await row(window, 'Together').click();
+  const frames = window.locator('.message-frame');
+  await expect(frames).toHaveCount(2);
+  await window.getByRole('button', { name: 'Fold this message' }).last().focus();
+  await window.keyboard.press('Enter');
+  await expect(frames).toHaveCount(1);
+
+  await frames.first().contentFrame().locator('a').hover();
+  const link = window.locator('.link');
+  await expect(link).toHaveText(`${address}/1`);
+  await window.keyboard.press('Enter');
+  await expect(frames).toHaveCount(2);
+  await expect(frames.last().contentFrame().locator('a')).toBeVisible();
+  await expect(link).toHaveText(`${address}/1`);
+  await searchField().hover();
+  await expect(link).toHaveText('');
+  await frames.last().contentFrame().locator('a').hover();
+  await expect(link).toHaveText(`${address}/2`);
+});
+
 test('a link opens outside once for each real click, and its true address shows', async () => {
   await launch();
   const html = `<p><a id="web" href="https://real.example/path?a=1">https://bank.example/</a></p>
-    <p><a id="mail" href="mailto:kim@example.com?subject=Hi">Write</a></p>
+    <p><a id="more" href="https://more.example/?subject=Hi">More</a></p>
     <p><a id="far" target="_self" href="https://real.example/self">Self</a></p>
     <p><a id="section" href="#web">Part</a></p>`;
   const frame = await show('Links', mail('Links', html));
@@ -293,12 +429,12 @@ test('a link opens outside once for each real click, and its true address shows'
 
   await bringForward();
   await frame.locator('#web').click();
-  await frame.locator('#mail').click();
+  await frame.locator('#more').click();
   await frame.locator('#far').click();
   await frame.locator('#section').click();
   const all = [
     'https://real.example/path?a=1',
-    'mailto:kim@example.com?subject=Hi',
+    'https://more.example/?subject=Hi',
     'https://real.example/self',
   ];
   await expect.poll(async () => (await noted()).opened).toEqual(all);
@@ -309,7 +445,7 @@ test('a link opens outside once for each real click, and its true address shows'
   // The Return key does the same. Playwright's key presses go past the event that Electron sends
   // for a real one, and Electron's own do not reach the frame, so it takes both.
   await window.waitForTimeout(1_100);
-  await frame.locator('#mail').press('Enter');
+  await frame.locator('#more').press('Enter');
   await window.waitForTimeout(100);
   expect((await noted()).opened).toHaveLength(4);
   await app.evaluate(({ BrowserWindow }) =>
@@ -318,7 +454,7 @@ test('a link opens outside once for each real click, and its true address shows'
       keyCode: 'Return',
     }),
   );
-  await frame.locator('#mail').press('Enter');
+  await frame.locator('#more').press('Enter');
   await expect.poll(async () => (await noted()).opened).toEqual([...all, all[0], all[1]]);
 
   // A script of the page is no click, and neither is one in a window that is not in front.

@@ -40,9 +40,11 @@ Send later works only while the Mac is awake and the app is open. The window say
 - *Engine:* a separate background process that owns the databases and all IMAP and SMTP connections. A crash in a window cannot take a message with it. It is plain Node code, so its tests run without Electron.
 - *Windows:* the main window, one for each message being written, settings. Sandboxed, no Node access; they reach the engine through a short list of typed calls, each checked with a schema.
 
-**Two databases** (SQLite, built into Electron).
-- `outbox.db`: drafts, the outbox, the send log, attachments being sent, settings. Flushed to the drive on every write (`synchronous=FULL`, `fullfsync=ON`). Never deleted by the app, and copied to a dated file before any change to its structure.
+**Two databases** (SQLite, built into Electron) for each set of accounts, the demo's and the user's own.
+- `outbox.db`: drafts, the outbox, the send log, attachments being sent. Flushed to the drive on every write (`synchronous=FULL`, `fullfsync=ON`). Never deleted by the app, and copied to a dated file before any change to its structure.
 - `cache.db`: folders, headers, bodies, the search index, and changes waiting to reach the server. It can be deleted and downloaded again, except for the waiting changes, so "rebuild mailbox" sends those first.
+
+**Settings** are in a file of their own, `settings.json`, which only the main process reads and writes: the settings, and the user's accounts with their passwords encrypted by a key in the Keychain. It is written whole or not at all.
 
 **Sync, for each account.**
 - One connection waits on the Inbox for new mail (IDLE). A second does everything else.
@@ -70,20 +72,24 @@ Send later works only while the Mac is awake and the app is open. The window say
 
 ## 3. Sending: how a message cannot get lost
 
-States: `draft`, `waiting` (undo delay, send later, offline), `sending`, `accepted`, `confirmed`. Problem states: `retrying`, `unclear`, `needs attention`.
+States: `draft`, `waiting` (undo delay, send later), `sending`, `accepted`, `confirmed`. Problem states: `retrying`, `unclear`, `needs attention`. A message that the user gives up is `given up`, and only its history stays.
+
+Each recipient has a state too: `open`, `accepted`, or `refused` with the server's words. An attempt goes only to those that are open, so nobody gets a message twice because of somebody else.
+
+Only one message of an account is on its way at a time. A failure of the server or the network holds back all messages of that account, a failure of one message only that one.
 
 1. Send writes the message, its attachments' contents and its fixed Message-ID to `outbox.db`. **The window closes only after that write succeeds.** If it fails, the window stays open and says so.
-2. The undo delay and send-later time are stored with the message. Quitting or crashing during the delay changes nothing: the message is sent at the next start. Undo returns it to an open window.
-3. Before each attempt the app records that it is starting, and records again just before it hands over the message body.
+2. The undo delay and send-later time are stored with the message. Quitting or crashing during the delay changes nothing: the message is sent at the next start. For a wait of up to a minute the main window says "Sending to …" with the seconds that are left and "Undo". Undo makes the message a draft again and opens it. In the last moment either undo or sending wins, and the window says which.
+3. Before each attempt the app records that it is starting. It records again just before it hands over the **end** of the message body, because a server takes a message only after its last line. That line cannot leave before the record is on the drive.
 4. The server's yes makes it `accepted`, with the server's reply kept in the log.
 5. The app then looks for the message in the account's Sent folder and makes it `confirmed`. It matches on our Message-ID, Google's copy of the original ID, or a random marker header. If the message is accepted but no copy appears within 2 minutes, the app puts its own copy in Sent.
-6. A temporary failure **before the body is handed over** (no network, a timeout), or a "try later" reply at any step, is `retrying`: after 10 seconds, then 30, 60, 2 minutes, then every 5 minutes, and at once when the network returns. After 15 minutes without success the user gets a notification, and retrying goes on.
-7. A refusal (wrong password, refused address, too large) is `needs attention`: a notification, a red Outbox in the sidebar, and the server's own words. The message stays until the user fixes, edits or deletes it.
-8. After the body is handed over, the app waits up to 10 minutes for the server's reply. No reply in that time, a lost connection or a crash is `unclear`, never `retrying`. The app searches Sent for up to 5 minutes. Found: `confirmed`. Not found: it is sent again with the same ID only when this account has filed sent copies by itself before, since then a missing copy shows it was not accepted. Otherwise the user is asked: send again, or mark as sent.
-9. If the server refuses some recipients and takes the rest, the message becomes `needs attention`, naming who did not get it, with one button to send to those people only.
-10. Bounce reports are matched to the original: the sent message is marked "Not delivered to ..." and the user is notified.
-11. Quitting with unsent messages waits for a send in progress, then lists what is still waiting.
-12. Every message has a history that can be opened: each attempt, its time and the server's reply. Bcc recipients are kept there and never appear in the message's headers.
+6. A temporary failure **before the end of the body is handed over** (no network, a timeout, a connection lost in the middle of the body), or a "try later" reply at any step, is `retrying`: after 10 seconds, then 30, 60, 2 minutes, then every 5 minutes, and at once when the network returns. After 15 minutes without success the user gets a notification, and retrying goes on.
+7. A refusal (wrong password, refused address, too large) is `needs attention`: a notification, a red Outbox in the sidebar, and the server's own words. The message stays until the user sends it again, edits or deletes it.
+8. After the end of the body is handed over, the app waits up to 10 minutes for the server's reply. No reply in that time, a lost connection or a crash is `unclear`, never `retrying`. The app looks in Sent at once and again every 15 seconds. Found: `confirmed`. "Not found" counts only from a look that succeeded at least 5 minutes after the app knew that the message was unclear, so time without a network does not count. Then it is sent again with the same ID only when this account has filed sent copies by itself before, since then a missing copy shows it was not accepted. Otherwise the user is asked: send again, or mark as sent. Until then the Outbox offers no button for the message, because the app can still find out.
+9. If the server says "later" for some recipients, only they are tried again. If it refuses some for good, the message becomes `needs attention` as soon as nobody is left to try, naming who did not get it, with one button to send to those people only.
+10. Bounce reports are matched to the original: the sent message is marked "Not delivered to ..." and the user is notified. The Outbox stays red until the user has looked at the message.
+11. Quitting first saves what the windows for writing hold, then waits up to 30 seconds for a send in progress, which the user can skip. Then a dialog names what is still waiting, at most five and a number, with "Quit" and "Keep MacMail Open". After that the windows save again and close. One that cannot save is a question of its own: its last changes would be lost. When the Mac logs out or shuts down, the app waits 5 seconds and asks nothing. Changing between the demo and own accounts waits in the same way, but closes the windows first, and a draft that cannot be saved stops it. However it ends, every message that is not sent is on the drive and goes out later.
+12. Every message has a history that can be opened: each attempt, its time and the server's reply. Bcc recipients are kept there and never appear in the message's headers. It opens from the Outbox and from the message in Sent.
 
 ## 4. Pasting
 

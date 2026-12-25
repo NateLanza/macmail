@@ -1,18 +1,17 @@
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, useId, useState } from 'react';
+import { FolderDialogs } from './FolderDialogs.tsx';
 import { folderChoices } from './folders.ts';
 import { Icon } from './icons.tsx';
+import { LaterDialog } from './LaterDialog.tsx';
 import { focusList } from './MessageList.tsx';
 import type { Dialog, MailWindow } from './mailWindow.ts';
+import { HistoryDialog } from './OutboxPane.tsx';
+import type { OutboxWindow } from './outboxWindow.ts';
+import { deletingText } from './outboxWords.ts';
+import { Modal, Question } from './Question.tsx';
 import { accountName, inside, messages } from './words.ts';
 
-export function Dialogs({ mail }: { mail: MailWindow }) {
+export function Dialogs({ mail, outbox }: { mail: MailWindow; outbox: OutboxWindow }) {
   const dialog = mail.use((state) => state.dialog);
   const accounts = mail.use((state) => state.accounts);
   if (dialog?.kind === 'delete-forever') {
@@ -24,6 +23,19 @@ export function Dialogs({ mail }: { mail: MailWindow }) {
         yes="Delete Forever"
         isDangerous
         answer={dialog.answer}
+        afterClosing={focusList}
+      />
+    );
+  }
+  if (dialog?.kind === 'deleting-forever-off') {
+    return (
+      <Question
+        key="deleting-forever-off"
+        title="Deleting forever is turned off"
+        text="Nothing was deleted. You can allow it in Settings, under Reading."
+        yes="Open Settings…"
+        answer={dialog.answer}
+        afterClosing={focusList}
       />
     );
   }
@@ -37,103 +49,58 @@ export function Dialogs({ mail }: { mail: MailWindow }) {
         isBusy={dialog.isBusy}
         error={dialog.error}
         answer={dialog.answer}
+        afterClosing={focusList}
+      />
+    );
+  }
+  if (dialog?.kind === 'delete-unsent') {
+    return (
+      <Question
+        key="delete-unsent"
+        title="Delete this message?"
+        text={deletingText(dialog.message)}
+        yes="Delete"
+        isDangerous
+        answer={dialog.answer}
+        afterClosing={focusList}
+      />
+    );
+  }
+  if (dialog?.kind === 'sending-history') {
+    return <HistoryDialog id={dialog.id} outbox={outbox} onClose={mail.closeDialog} />;
+  }
+  if (dialog?.kind === 'send-later') {
+    const { id, nextAt } = dialog.message;
+    return (
+      <LaterDialog
+        title="Choose Another Time"
+        time={nextAt ?? Date.now()}
+        yes="Change Time"
+        onChoose={(at) => {
+          mail.closeDialog();
+          void outbox.sendLater(id, at);
+        }}
+        onCancel={mail.closeDialog}
+        afterClosing={focusList}
       />
     );
   }
   if (dialog?.kind === 'move') return <MoveDialog mail={mail} dialog={dialog} />;
-  return null;
-}
-
-/** The browser keeps the keyboard inside, and gives it back where it was when the dialog closes. */
-function Modal(props: {
-  role: 'dialog' | 'alertdialog';
-  className: string;
-  onCancel(): void;
-  children: (titleId: string) => ReactNode;
-}) {
-  const element = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useLayoutEffect(() => {
-    const dialog = element.current;
-    dialog?.showModal();
-    dialog?.querySelector<HTMLElement>('[data-first]')?.focus();
-    return () => {
-      dialog?.close();
-      if (document.activeElement === document.body) focusList();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={element}
-      role={props.role}
-      className={props.className}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        props.onCancel();
-      }}
-    >
-      {props.children(titleId)}
-    </dialog>
-  );
-}
-
-interface QuestionProps {
-  title: string;
-  text: string;
-  yes: string;
-  isDangerous?: boolean;
-  isBusy?: boolean;
-  error?: string;
-  answer(isYes: boolean): void;
-}
-
-function Question({ title, text, yes, isDangerous, isBusy, error, answer }: QuestionProps) {
-  return (
-    <Modal role="alertdialog" className="question" onCancel={() => answer(false)}>
-      {(titleId) => (
-        <>
-          <h2 className="dialog-title" id={titleId}>
-            {title}
-          </h2>
-          <p>{text}</p>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="answers">
-            <button type="button" data-first={isDangerous} onClick={() => answer(false)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={isDangerous ? 'dangerous' : 'main-answer'}
-              data-first={isDangerous ? undefined : true}
-              aria-disabled={isBusy}
-              onClick={() => {
-                if (!isBusy) answer(true);
-              }}
-            >
-              {yes}
-            </button>
-          </div>
-        </>
-      )}
-    </Modal>
-  );
+  if (!dialog) return null;
+  return <FolderDialogs mail={mail} dialog={dialog} />;
 }
 
 type Moving = Extract<Dialog, { kind: 'move' }>;
 
-function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dialog: Moving }) {
+function MoveDialog({ mail, dialog: { account, places } }: { mail: MailWindow; dialog: Moving }) {
   const folders = mail.use((state) => state.folders[account] ?? []);
-  const view = mail.use((state) => state.list?.view);
   const [text, setText] = useState('');
   /** None until the user has typed or pressed an arrow key, so that Return alone moves nothing. */
   const [chosen, setChosen] = useState(-1);
   const listId = useId();
-  const from = view?.search ? undefined : view?.folder;
+  const [first, another] = places;
+  const from = another ? undefined : first?.folder;
+  const count = places.reduce((sum, { ids }) => sum + ids.length, 0);
   const targets = folderChoices(folders, from, text);
   const at = Math.min(chosen, targets.length - 1);
 
@@ -141,17 +108,17 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
     const target = targets[at];
     if (event.key === 'ArrowDown') setChosen(Math.min(at + 1, targets.length - 1));
     else if (event.key === 'ArrowUp') setChosen(Math.max(at - 1, 0));
-    else if (event.key === 'Enter' && target) void mail.moveInto(target.folder, ids);
+    else if (event.key === 'Enter' && target) void mail.moveInto(account, target.folder, places);
     else return;
     event.preventDefault();
   }
 
   return (
-    <Modal role="dialog" className="move" onCancel={mail.closeDialog}>
+    <Modal role="dialog" className="move" onCancel={mail.closeDialog} afterClosing={focusList}>
       {(titleId) => (
         <>
           <h2 className="dialog-title" id={titleId}>
-            Move {messages(ids.length)} to
+            Move {messages(count)} to
           </h2>
           <input
             data-first
@@ -182,7 +149,7 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
                 ref={(element) => {
                   if (index === at) element?.scrollIntoView({ block: 'nearest' });
                 }}
-                onClick={() => void mail.moveInto(folder, ids)}
+                onClick={() => void mail.moveInto(account, folder, places)}
               >
                 <Icon name={folder.role ?? 'folder'} />
                 <bdi>{name}</bdi>

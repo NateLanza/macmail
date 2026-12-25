@@ -1,18 +1,15 @@
 import type { ImapFlow } from 'imapflow';
 import { CallError } from '../../shared/callError.ts';
-import type { AccountStatus, ChangeFailedEvent } from '../../shared/mail.ts';
+import type { AccountStatus, Address, ChangeFailedEvent, FolderRole } from '../../shared/mail.ts';
+import type { AccountKind } from '../../shared/settings.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
-import { type AccountKind, DownloadBudget } from './budget.ts';
+import type { Arrivals } from '../newMail.ts';
+import type { OutgoingServer } from '../sending/smtp.ts';
+import { DownloadBudget } from './budget.ts';
 import { Changer } from './changer.ts';
-import {
-  isBusy,
-  isConnected,
-  isRefusal,
-  ServerFaultError,
-  type ServerSettings,
-} from './connection.ts';
+import { isBusy, isConnected, ServerFaultError, type ServerSettings } from './connection.ts';
 import { Downloader } from './downloader.ts';
 import { watchInbox } from './inboxWatcher.ts';
 import { KeptConnection } from './keptConnection.ts';
@@ -21,6 +18,10 @@ import { FolderLister } from './lister.ts';
 export interface AccountSettings extends ServerSettings {
   id: string;
   kind: AccountKind;
+  /** The server that takes mail to send, with the same user and password. */
+  outgoing?: OutgoingServer;
+  /** What the user writes from, the usual address first. The name for signing in when left out. */
+  addresses?: readonly Address[];
 }
 
 /** How often a connection with nothing to do says something, so that it is not taken for dead. */
@@ -37,6 +38,8 @@ interface Options {
   onChanged(paths: string[]): void;
   onStatus(status: AccountStatus): void;
   onChangeFailed(event: ChangeFailedEvent): void;
+  /** Mail came in. It is called before the account says that it is up to date. */
+  onArrived(arrivals: Arrivals): void;
 }
 
 interface BodyRequest {
@@ -45,10 +48,33 @@ interface BodyRequest {
   reject(error: Error): void;
 }
 
-interface FolderRequest {
-  path: string;
-  resolve(path: string): void;
-  reject(error: Error): void;
+/** What there is to work with while an account is connected. */
+export interface Connected {
+  client: ImapFlow;
+  downloader: Downloader;
+  /** Brings the folders in the cache up to date. */
+  listFolders(): Promise<void>;
+}
+
+/** Something that the user waits for. It resolves by itself. */
+interface PromptRequest {
+  work(connected: Connected): Promise<void>;
+  /** With the status of an account that is not connected, or an error. */
+  refuse(status: AccountStatus): void;
+  reject(error: unknown): void;
+}
+
+/** Returns whether there is something new in a folder. The path is missing if the folder is. */
+export type FolderWork = (
+  client: ImapFlow,
+  pathOf: (role: FolderRole) => string | undefined,
+) => Promise<boolean>;
+
+interface WorkRequest {
+  role: FolderRole;
+  work: FolderWork;
+  resolve(): void;
+  reject(error: unknown): void;
 }
 
 /**
@@ -64,21 +90,27 @@ export class AccountSync {
   #watcher: KeptConnection | undefined;
   #status: AccountStatus | undefined;
   #requests: BodyRequest[] = [];
-  #folderRequests: FolderRequest[] = [];
+  #promptRequests: PromptRequest[] = [];
+  #workRequests: WorkRequest[] = [];
+  #lister: FolderLister | undefined;
   /** Those who wait for the end of a check that has not begun yet, or that is running. */
   #checkRequests: (() => void)[] = [];
   #isCheckWanted = true;
   /** The server was too busy for a change, so none is asked for until the next regular check. */
   #areChangesHeld = false;
+  #checkEvery: number;
   #nextCheck: Timer | undefined;
   /** Background downloads finished since there last were none left. */
   #done = 0;
+  /** No check has ended since there was no connection. */
+  #isAfterGap = true;
   #isStopped = false;
   #isAwake = false;
   #wakeUp: (() => void) | undefined;
 
   constructor(options: Options) {
     this.#options = options;
+    this.#checkEvery = options.checkEvery;
     const { account, cache, changes, clock } = options;
     this.#budget = new DownloadBudget(cache, clock, account.id, account.kind);
     this.#downloader = new Downloader({
@@ -91,6 +123,7 @@ export class AccountSync {
       onChanged: options.onChanged,
       onBreak: async (client) => {
         await this.#answerRequests(client);
+        await this.#workInFolders(client);
         return this.#carryOutChanges(client);
       },
     });
@@ -111,6 +144,21 @@ export class AccountSync {
       work: (client) => this.#work(client),
       onStatus: (status) => this.#onConnection(status),
     });
+  }
+
+  get account(): AccountSettings {
+    return this.#options.account;
+  }
+
+  /** The time to the next check begins anew. */
+  set checkEvery(milliseconds: number) {
+    this.#checkEvery = milliseconds;
+    if (this.#nextCheck && !this.#isStopped) this.#setNextCheck();
+  }
+
+  /** Whether it is about to say what has come in while there was no connection. */
+  get isCatchingUp(): boolean {
+    return this.#isAfterGap && ['connecting', 'checking'].includes(this.status.state);
   }
 
   get status(): AccountStatus {
@@ -158,14 +206,39 @@ export class AccountSync {
     this.#wake();
   }
 
-  /** Resolves with the folder's path when it is in the cache. One that exists already is fine. */
-  createFolder(path: string): Promise<string> {
+  /**
+   * Does something that the user waits for, as soon as the work under way allows it, and after the
+   * changes that wait. Without a connection it is refused with these words, and not made later. When
+   * the connection is lost in the middle, `work` is run again on the next one, unless it throws a
+   * `CallError`.
+   */
+  promptly<T>(
+    work: (connected: Connected) => Promise<T>,
+    refusal: (reason: string) => CallError,
+  ): Promise<T> {
     const { status } = this;
     if (this.#isStopped) return Promise.reject(notRunning());
-    if (status.state === 'sign-in-refused') return Promise.reject(notCreated(status));
+    if (status.state === 'sign-in-refused') return Promise.reject(refusal(describeStatus(status)));
     return new Promise((resolve, reject) => {
-      this.#folderRequests.push({ path, resolve, reject });
+      this.#promptRequests.push({
+        work: async (connected) => resolve(await work(connected)),
+        refuse: (now) => reject(refusal(describeStatus(now))),
+        reject,
+      });
       this.#worker.retryNow();
+      this.#wake();
+    });
+  }
+
+  /**
+   * Does something in the folder with that role, ahead of downloads. It waits for a connection,
+   * however long that takes. When the connection is lost in the middle, `work` is run again on the
+   * next one.
+   */
+  inFolder(role: FolderRole, work: FolderWork): Promise<void> {
+    if (this.#isStopped) return Promise.reject(notRunning());
+    return new Promise((resolve, reject) => {
+      this.#workRequests.push({ role, work, resolve, reject });
       this.#wake();
     });
   }
@@ -176,13 +249,17 @@ export class AccountSync {
     this.#wake();
     await Promise.all([this.#worker.stop(), this.#watcher?.stop()]);
     const error = notRunning();
-    this.#rejectRequests(error, error);
+    for (const { reject } of [...this.#requests.splice(0), ...this.#promptRequests.splice(0)]) {
+      reject(error);
+    }
+    for (const { reject } of this.#workRequests.splice(0)) reject(error);
     this.#endChecks(this.#checkRequests);
   }
 
   #onConnection(status: AccountStatus): void {
     if (status.state !== 'connecting') {
-      this.#rejectRequests(notDownloaded(status), notCreated(status));
+      for (const { reject } of this.#requests.splice(0)) reject(notDownloaded(status));
+      for (const { refuse } of this.#promptRequests.splice(0)) refuse(status);
     }
     this.#setStatus(status);
     if (status.state !== 'connecting') this.#endChecks(this.#checkRequests);
@@ -206,13 +283,16 @@ export class AccountSync {
     // This connection shows that the server can be reached, so the other need not wait for its time.
     watcher.retryNow();
     const lister = new FolderLister(client, this.#options.account.kind === 'gmail');
+    this.#lister = lister;
     this.#isCheckWanted = true;
     this.#areChangesHeld = false;
+    this.#isAfterGap = true;
     while (client.usable && !this.#isStopped) {
       this.#isAwake = false;
       await this.#answerRequests(client);
+      await this.#workInFolders(client);
       await this.#carryOutChanges(client);
-      await this.#createFolders(client, lister);
+      await this.#workPromptly(client, lister);
       if (this.#isCheckWanted) {
         await this.#check(client, lister);
         continue;
@@ -237,9 +317,17 @@ export class AccountSync {
       this.#isCheckWanted = true;
       return;
     }
+    const ids = this.#downloader.takeArrivals();
+    if (ids.length > 0) this.#options.onArrived({ ids, isAfterGap: this.#isAfterGap });
+    this.#isAfterGap = false;
     this.#showProgress();
     this.#endChecks(requests);
-    this.#nextCheck = this.#options.clock.after(this.#options.checkEvery, () => this.#startCheck());
+    this.#setNextCheck();
+  }
+
+  #setNextCheck(): void {
+    this.#nextCheck?.cancel();
+    this.#nextCheck = this.#options.clock.after(this.#checkEvery, () => this.#startCheck());
   }
 
   /** Returns whether anything on the server can be different now. */
@@ -257,28 +345,24 @@ export class AccountSync {
     return isChanged;
   }
 
-  async #createFolders(client: ImapFlow, lister: FolderLister): Promise<void> {
+  async #workPromptly(client: ImapFlow, lister: FolderLister): Promise<void> {
+    const downloader = this.#downloader;
+    const listFolders = async () => {
+      await downloader.listFolders(lister);
+    };
     for (;;) {
-      const [request] = this.#folderRequests;
+      const [request] = this.#promptRequests;
       if (!request) return;
-      let { path } = request;
       try {
-        // The server's name for it can begin with a prefix that all folders there have.
-        path = (await client.mailboxCreate(path)).path;
+        await request.work({ client, downloader, listFolders });
       } catch (error) {
-        if (!isRefusal(error) || !client.usable) throw error;
+        // It stays in the list, so the next connection does it again, or it is refused.
+        if (!isConnected(client) && !(error instanceof CallError)) throw error;
+        request.reject(error);
       }
-      // Not every server says that a folder exists already, but the list shows it.
-      await this.#downloader.listFolders(lister);
-      const { account, cache } = this.#options;
-      const isThere = cache.folders(account.id).some((folder) => folder.path === path);
-      this.#folderRequests = this.#folderRequests.filter((one) => one !== request);
+      this.#promptRequests = this.#promptRequests.filter((one) => one !== request);
       this.#isCheckWanted = true;
-      if (isThere) request.resolve(path);
-      else
-        request.reject(
-          new CallError('folder-not-created', 'The server refused to create the folder.'),
-        );
+      if (!isConnected(client)) return;
     }
   }
 
@@ -323,13 +407,28 @@ export class AccountSync {
     }
   }
 
-  #rejectRequests(bodyError: Error, folderError: Error): void {
-    const requests = this.#requests;
-    const folderRequests = this.#folderRequests;
-    this.#requests = [];
-    this.#folderRequests = [];
-    for (const { reject } of requests) reject(bodyError);
-    for (const { reject } of folderRequests) reject(folderError);
+  async #workInFolders(client: ImapFlow): Promise<void> {
+    const { account, cache } = this.#options;
+    const pathOf = (wanted: FolderRole) =>
+      cache.folders(account.id).find(({ role }) => role === wanted)?.path;
+    for (;;) {
+      const [request] = this.#workRequests;
+      if (!request) return;
+      try {
+        // An account that was added just now has no folders in the cache.
+        if (pathOf(request.role) === undefined && this.#lister) {
+          await this.#downloader.listFolders(this.#lister);
+        }
+        if (await request.work(client, pathOf)) this.#isCheckWanted = true;
+        request.resolve();
+      } catch (error) {
+        // It stays in the list, so the next connection does it again.
+        if (!isConnected(client)) throw error;
+        this.#isCheckWanted = true;
+        request.reject(error);
+      }
+      this.#workRequests = this.#workRequests.filter((one) => one !== request);
+    }
   }
 
   #endChecks(requests: readonly (() => void)[]): void {
@@ -380,9 +479,6 @@ const notRunning = () => new CallError('account-not-running', 'The account is no
 
 const notDownloaded = (status: AccountStatus) =>
   new CallError('not-downloaded', `The message could not be downloaded. ${describeStatus(status)}`);
-
-const notCreated = (status: AccountStatus) =>
-  new CallError('folder-not-created', `The folder could not be created. ${describeStatus(status)}`);
 
 const describeStatus = (status: AccountStatus) =>
   status.state === 'offline' ? status.reason : 'The server refused the name or password.';

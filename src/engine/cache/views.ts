@@ -102,6 +102,16 @@ export function readDetails(database: DatabaseSync, id: number): MessageDetails 
   };
 }
 
+/** The Message-IDs of those that have one, by the messages' own ids. */
+export function readHeaderIds(database: DatabaseSync, ids: readonly number[]): Map<number, string> {
+  const rows = database
+    .prepare(`
+      SELECT messages.id, header_id FROM json_each(?) JOIN messages ON messages.id = value
+      WHERE header_id IS NOT NULL`)
+    .all(JSON.stringify(ids));
+  return new Map(rows.map((row) => [Number(row.id), String(row.header_id)]));
+}
+
 /** The folders in which the user sees a message, and its flags in each. */
 export function readPlaces(database: DatabaseSync, id: number): { path: string; flags: string }[] {
   return database

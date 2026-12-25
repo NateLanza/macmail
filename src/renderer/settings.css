@@ -1,0 +1,516 @@
+@import "./base.css";
+@import "./format.css";
+
+a {
+  color: var(--mark);
+}
+
+select,
+input[type="password"],
+input[type="number"] {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+  color: inherit;
+  font: inherit;
+}
+
+.settings {
+  display: flex;
+  height: 100vh;
+}
+
+.sections {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 140px;
+  padding: 12px 8px;
+  border-inline-end: 1px solid var(--line);
+  background: var(--side);
+}
+
+.sections button {
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  text-align: start;
+}
+
+.sections button:hover {
+  background: var(--hover);
+}
+
+.sections button[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Each page of the settings fills the panel, and scrolls by itself when it has to. */
+.panel > :is(section, form) {
+  flex: 1;
+  min-height: 0;
+}
+
+.scrolls {
+  padding: 16px 20px;
+  overflow: hidden auto;
+}
+
+h1 {
+  margin-bottom: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+h1:focus {
+  outline: none;
+}
+
+.note {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.problem {
+  display: flex;
+  gap: 8px;
+  margin: 10px 20px;
+  overflow-wrap: anywhere;
+}
+
+form .problem {
+  margin: 8px 0;
+}
+
+/* One setting: its name, its switch or choice at the end of the line, and its note below. */
+
+.setting {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.setting .note {
+  grid-column: 1 / -1;
+  max-width: 440px;
+}
+
+.chosen-accounts {
+  padding-inline-start: 20px;
+}
+
+h1 + .setting {
+  margin-top: 0;
+}
+
+input[role="switch"] {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--soft);
+  border-radius: 9px;
+  background: var(--canvas);
+  appearance: none;
+}
+
+input[role="switch"]::before {
+  position: absolute;
+  inset: 2px auto 2px 2px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--soft);
+  content: "";
+}
+
+input[role="switch"]:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+input[role="switch"]:checked::before {
+  inset: 2px 2px 2px auto;
+  background: var(--on-accent);
+}
+
+:is(input[role="switch"], .sections button):focus-visible {
+  outline-offset: 2px;
+}
+
+/* Accounts */
+
+.accounts {
+  margin-bottom: 12px;
+  list-style: none;
+}
+
+.accounts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-text h2 {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.account-text p {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.account-text .account-state {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  --icon: 14px;
+}
+
+.account-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+/* A form: the names on the left, in line with each other. */
+
+.field {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+  margin-top: 10px;
+}
+
+.field > :first-child {
+  text-align: end;
+}
+
+.field > .note {
+  grid-column: 2;
+}
+
+.field > :is(select, input[type="number"]) {
+  justify-self: start;
+}
+
+.kinds {
+  display: flex;
+  gap: 16px;
+}
+
+.kinds label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.kinds input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+form .setting {
+  grid-template-columns: auto 1fr;
+  margin: 10px 0 0 122px;
+}
+
+form .setting input {
+  order: -1;
+}
+
+details {
+  margin-top: 14px;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: none;
+}
+
+legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* The account check */
+
+.check,
+.pasting {
+  display: flex;
+  flex-direction: column;
+}
+
+.check > .scrolls,
+.columns {
+  flex: 1;
+  min-height: 0;
+}
+
+.scrolls > p + p {
+  margin-top: 8px;
+}
+
+.actions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.actions > :is(p, span) {
+  flex: 1;
+}
+
+.answers > span {
+  flex: 1;
+  align-self: center;
+}
+
+.lines {
+  list-style: none;
+}
+
+.lines li {
+  display: flex;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.lines .result {
+  flex: none;
+  width: 58px;
+  color: var(--soft);
+}
+
+.lines [data-result="passed"] .result {
+  color: light-dark(#1b6e2c, #7fd08d);
+}
+
+.lines [data-result="failed"] .result {
+  color: var(--danger);
+}
+
+.lines .detail {
+  display: block;
+}
+
+/* Pasting */
+
+.columns {
+  display: flex;
+}
+
+.columns > .scrolls {
+  flex: none;
+  width: 240px;
+}
+
+.pasting .setting {
+  margin-top: 6px;
+}
+
+.sample {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px 20px 12px 0;
+}
+
+.sample-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+/* On white, as mail with formatting is shown. */
+.sample-text {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #ffffff;
+  color: #1d1d1f;
+  color-scheme: light;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+  cursor: text;
+}
+
+.sample-text :is(ul, ol) {
+  margin: 0;
+  padding-inline-start: 24px;
+}
+
+.sample-text a {
+  color: #0b57d0;
+}
+
+.sample-text blockquote {
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid #b0b0b7;
+}
+
+.sample-text td {
+  padding: 2px 8px;
+  border: 1px solid #b0b0b7;
+}
+
+/* The policy of the page lets it load no picture, so a frame with its text stands for it. */
+.sample-text img {
+  border: 1px solid #b0b0b7;
+}
+
+/* The other addresses of an account */
+
+.other-addresses,
+.other-addresses ul {
+  display: grid;
+  gap: 6px;
+  list-style: none;
+}
+
+.other-addresses {
+  justify-items: start;
+}
+
+/* It stands beside the first address. */
+.field > :has(+ .other-addresses) {
+  align-self: start;
+  padding-top: 6px;
+}
+
+.other-addresses ul {
+  justify-self: stretch;
+}
+
+.other-addresses li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* Signatures */
+
+.chosen-signatures {
+  width: 100%;
+  margin-top: 20px;
+  border-spacing: 0;
+  text-align: start;
+}
+
+.chosen-signatures th {
+  font-weight: 400;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.chosen-signatures thead th {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.chosen-signatures :is(th, td) {
+  padding: 4px 12px 4px 0;
+}
+
+.chosen-signatures select {
+  width: 150px;
+}
+
+.signature-form {
+  display: flex;
+  flex-direction: column;
+}
+
+.signature-form h1 {
+  margin: 16px 20px 0;
+}
+
+.signature-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 20px;
+}
+
+.name-of-signature {
+  flex: 1;
+}
+
+.signature-text {
+  flex: 1;
+  min-height: 80px;
+  border: none;
+  background: white;
+}
+
+.signature-form .problem {
+  margin: 8px 20px;
+}
+
+/* The senders whose pictures are always loaded */
+
+.senders {
+  max-width: 440px;
+  margin-top: 14px;
+}
+
+.senders h2 {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.senders h2:focus {
+  outline: none;
+}
+
+.senders ul {
+  list-style: none;
+}
+
+.senders li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}

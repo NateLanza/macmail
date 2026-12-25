@@ -1,5 +1,7 @@
 import { ImapFlow, type ImapFlowError } from 'imapflow';
+import { product } from '../../shared/product.ts';
 import { assertHostAllowed, HostRefusedError } from '../safetyGate.ts';
+import { assertEncrypted, type OutgoingServer } from '../sending/smtp.ts';
 
 /** The server did something it should not. The message is ours, so it can be shown. */
 export class ServerFaultError extends Error {}
@@ -7,11 +9,8 @@ export class ServerFaultError extends Error {}
 /** The server did not do what was asked, and said so in no error of its own. */
 export class NotDoneError extends Error {}
 
-export interface ServerSettings {
-  host: string;
-  port: number;
-  /** True for TLS from the first byte. */
-  secure: boolean;
+/** A server for reading mail is described like one for sending, and encryption means the same. */
+export interface ServerSettings extends OutgoingServer {
   user: string;
   password: string;
 }
@@ -26,6 +25,7 @@ const reported = new WeakMap<ImapFlow, unknown>();
  */
 export function createConnection(server: ServerSettings, silenceLimit = 90_000): ImapFlow {
   assertHostAllowed(server.host);
+  assertEncrypted(server);
   // Its log holds addresses, subjects and folder names, so it goes nowhere. But for a command that
   // changes something, only the log tells a refusal from a lost connection.
   const ignore = () => {};
@@ -42,7 +42,12 @@ export function createConnection(server: ServerSettings, silenceLimit = 90_000):
   const client: ImapFlow = new ImapFlow({
     host: server.host,
     port: server.port,
-    secure: server.secure,
+    secure: server.encryption === 'immediate',
+    // When it is left out, the library signs in without encryption if the server offers none.
+    doSTARTTLS: server.encryption === 'starttls',
+    // What the ID command says. The library leaves out what is empty, and would otherwise tell its
+    // own name and version, and the system and its version.
+    clientInfo: { name: product.name, version: '', vendor: '', 'support-url': '', os: '' },
     auth: { user: server.user, pass: server.password },
     logger,
     disableAutoIdle: true,
@@ -124,6 +129,13 @@ export function isRefusal(error: unknown): boolean {
   return (responseStatus === 'NO' || responseStatus === 'BAD') && !isBusy(error);
 }
 
+/** The server does not encrypt, or not in the way that was asked for. The password was not sent. */
+export const withoutEncryption = 'The server offers no encryption of this kind.';
+
+/** In both libraries, a certificate that is not accepted has a code of its own instead. */
+const isWithoutEncryption = ({ code, tlsFailed }: ImapFlowError): boolean =>
+  code === 'ETLS' || code?.startsWith('ERR_SSL_') === true || (tlsFailed === true && !code);
+
 /**
  * Why the work on a connection failed, in our own words. The text of the error itself is never shown or
  * logged, because it can repeat what the server or the command said.
@@ -136,6 +148,7 @@ export function describeFailure(error: unknown): string {
   if (code === 'ECONNREFUSED') return 'The server refused the connection.';
   if (code.includes('TIMEOUT') || code === 'ETIMEDOUT') return 'The server did not answer in time.';
   if (['ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'].includes(code)) return 'There is no network.';
+  if (isWithoutEncryption(error as ImapFlowError)) return withoutEncryption;
   if (tlsFailed || code.startsWith('ERR_TLS') || code.includes('CERT')) {
     return 'The server could not prove who it is, so nothing was sent to it.';
   }

@@ -3,9 +3,10 @@ import { join } from 'node:path';
 import { expect, test } from 'vitest';
 
 /**
- * MacMail opens connections in one place only, the mail connection behind the safety gate. This
- * test reads the text of the sources, because no log shows what Node code connects to. It finds the
- * usual ways of writing it, not every possible one, and it does not look inside packages.
+ * MacMail opens connections in three places only: one for reading mail, one for sending it, and one
+ * for the pictures of a message, all behind the safety gate. This test reads the text of the
+ * sources, because no log shows what Node code connects to. It finds the usual ways of writing it,
+ * not every possible one, and it does not look inside packages.
  */
 const ways: { way: string; pattern: RegExp }[] = [
   {
@@ -13,6 +14,12 @@ const ways: { way: string; pattern: RegExp }[] = [
     pattern: /['"`](?:node:)?(?:net|tls|https?|http2|dgram|dns|dns\/promises)['"`]/,
   },
   { way: 'a mail connection', pattern: /\bnew ImapFlow\b/ },
+  {
+    way: 'a connection that sends mail',
+    // The parts of the library that only make a message are not in it.
+    pattern:
+      /\bnew SMTP(?:Connection|Pool|Transport)\b|['"`]nodemailer(?:\/lib\/(?:smtp-\w+|ses-transport|sendmail-transport|mailer|fetch|xoauth2))?['"`]/,
+  },
   {
     way: 'fetch',
     // A method of something else that is called fetch does not count.
@@ -35,8 +42,15 @@ const allowed: Record<string, string[]> = {
   'engine/safetyGate.ts': ['a Node network module'],
   // The user's mail server, if the safety gate lets its host through.
   'engine/sync/connection.ts': ['a mail connection'],
+  // The same for the server that the user's mail is sent through.
+  'engine/sending/smtp.ts': ['a connection that sends mail'],
+  // The web servers that hold the pictures of a message, when the user allows it. Each address, also
+  // after a redirect, passes the safety gate and leads to no private network.
+  'engine/remotePictures.ts': ['a Node network module'],
   // Another mail program in tests, on the fake server.
   'engine/testing.ts': ['a mail connection'],
+  // The web server of the demo. It waits for connections and makes none.
+  'fakes/pictures.ts': ['a Node network module'],
   // Uses the type of a socket. The fake servers wait for connections and make none.
   'fakes/server.ts': ['a Node network module'],
 };
@@ -53,6 +67,9 @@ test.each([
   ["process.getBuiltinModule('node:dgram')", 'a Node network module'],
   ["import { lookup } from 'node:dns/promises';", 'a Node network module'],
   ['new ImapFlow(options)', 'a mail connection'],
+  ['new SMTPConnection(options)', 'a connection that sends mail'],
+  ["import nodemailer from 'nodemailer';", 'a connection that sends mail'],
+  ["await import('nodemailer/lib/smtp-transport')", 'a connection that sends mail'],
   ['await fetch(address)', 'fetch'],
   ['const get = fetch;', 'fetch'],
   ['globalThis.fetch(address)', 'fetch'],

@@ -6,7 +6,14 @@ import {
   type MenuState,
   menuCommands,
 } from '../shared/commands.ts';
-import { menuTemplate, messageMenuTemplate, showMenuState } from './menu.ts';
+import {
+  folderMenuTemplate,
+  menuTemplate,
+  messageMenuTemplate,
+  showDemoItems,
+  showMenuState,
+  withoutDeleting,
+} from './menu.ts';
 
 const commands: MenuCommand[] = [
   { name: 'archive', menu: 'Message', label: 'Archive', shortcut: 'CmdOrCtrl+E' },
@@ -14,7 +21,12 @@ const commands: MenuCommand[] = [
 ];
 
 function setUp(platform: NodeJS.Platform, list = commands) {
-  const actions = { sendCommand: vi.fn(), resetDemo: vi.fn(), checkThisMac: vi.fn() };
+  const actions = {
+    sendCommand: vi.fn(),
+    resetDemo: vi.fn(),
+    checkThisMac: vi.fn(),
+    openSettings: vi.fn(),
+  };
   const menus = menuTemplate(platform, list, actions);
   const items = menus.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
   const choose = (label: string, triggeredByAccelerator = false) =>
@@ -56,6 +68,7 @@ test('the commands of the Edit menu take the places of the standard items', () =
     sendCommand: vi.fn(),
     resetDemo: vi.fn(),
     checkThisMac: vi.fn(),
+    openSettings: vi.fn(),
   }).find(({ label }) => label === 'Edit')?.submenu;
   const items = Array.isArray(edit) ? edit : [];
   expect(items.map(({ label, role, type }) => label ?? role ?? type)).toEqual([
@@ -71,6 +84,42 @@ test('the commands of the Edit menu take the places of the standard items', () =
     'separator',
     'Search Mail',
   ]);
+});
+
+test('the settings are in the menu of the app on a Mac, and in the File menu elsewhere', () => {
+  // The first menu is that of the app on a Mac.
+  for (const platform of ['darwin', 'linux'] as const) {
+    const openSettings = vi.fn();
+    const actions = { sendCommand: vi.fn(), resetDemo: vi.fn(), checkThisMac: vi.fn() };
+    const submenu = menuTemplate(platform, [], { ...actions, openSettings })[0]?.submenu;
+    const items = Array.isArray(submenu) ? submenu : [];
+    const item = items.find(({ label }) => label === 'Settings…');
+    expect(item?.accelerator).toBe('CmdOrCtrl+,');
+    item?.click?.({} as MenuItem, undefined, {});
+    expect(openSettings).toHaveBeenCalledOnce();
+  }
+});
+
+test('resetting the demo is offered only in the demo', () => {
+  const reset = { visible: true };
+  const separator = { visible: true };
+  const other = { visible: true };
+  const items: Record<string, { visible: boolean }> = {
+    'reset-demo': reset,
+    'after-reset-demo': separator,
+    archive: other,
+  };
+  const ids = setUp('darwin').items.flatMap(({ id }) => id ?? []);
+  expect(ids).toEqual(expect.arrayContaining(Object.keys(items)));
+  const menu = { getMenuItemById: (id: string) => items[id] ?? null } as unknown as Menu;
+  showDemoItems(menu, false);
+  expect([reset, separator, other]).toEqual([
+    { visible: false },
+    { visible: false },
+    { visible: true },
+  ]);
+  showDemoItems(menu, true);
+  expect(reset.visible).toBe(true);
 });
 
 test('no two commands have the same name or shortcut', () => {
@@ -108,4 +157,55 @@ test('the menu of a message has its commands, and deleting forever only where th
   expect(choose).toHaveBeenCalledWith('archive');
   const inTrash = messageMenuTemplate({ enabled: ['delete-forever'], other: [] }, choose);
   expect(inTrash.at(-1)?.label).toBe('Delete Forever…');
+});
+
+test('the menu of a message has its history only when there is one', () => {
+  const labels = (enabled: CommandName[]) =>
+    messageMenuTemplate({ enabled, other: [] }, vi.fn()).map(({ label }) => label);
+  expect(labels(['read'])).not.toContain('Sending History');
+  expect(labels(['read', 'sending-history'])).toContain('Sending History');
+});
+
+test('an item with a check mark shows what the window says, and not that it was chosen', () => {
+  const check: MenuCommand = { name: 'organize', menu: 'View', label: 'Organize', isCheck: true };
+  const { items, actions } = setUp('darwin', [check]);
+  const item = items.find(({ label }) => label === 'Organize');
+  expect(item?.type).toBe('checkbox');
+  // The system has turned it on before it says that it was chosen.
+  const chosen = { checked: true } as MenuItem;
+  item?.click?.(chosen, undefined, {});
+  expect(chosen.checked).toBe(false);
+  expect(actions.sendCommand).toHaveBeenCalledWith('organize', false);
+
+  const shown = { enabled: false, label: '', checked: false };
+  const menu = { getMenuItemById: (id: string) => (id === 'organize' ? shown : null) };
+  showMenuState(menu as unknown as Menu, { enabled: ['organize'], other: ['organize'] });
+  expect(shown).toMatchObject({ enabled: true, checked: true });
+  showMenuState(menu as unknown as Menu, { enabled: ['organize'], other: [] });
+  expect(shown.checked).toBe(false);
+});
+
+test('the menu of a folder names emptying only for Trash and Junk, and where it is allowed', () => {
+  const labels = (state: MenuState) =>
+    folderMenuTemplate(state, vi.fn()).map(({ label, enabled }) => `${label} ${enabled}`);
+  const inTrash: MenuState = { enabled: ['new-folder', 'empty-trash'], other: [] };
+  const others = ['New Folder… true', 'Rename Folder… false', 'Delete Folder… false'];
+  expect(labels(inTrash)).toEqual([...others, 'Empty Trash… true']);
+  expect(labels(withoutDeleting(inTrash))).toEqual(others);
+});
+
+test('a command with a second shortcut has an item for it that nobody sees', () => {
+  const { actions, items } = setUp('darwin', [
+    {
+      ...{ name: 'bigger', menu: 'View', label: 'Make Text Bigger' },
+      ...{ shortcut: 'CmdOrCtrl+Plus', hiddenShortcut: 'CmdOrCtrl+=' },
+    },
+  ]);
+  const both = items.filter(({ accelerator }) => /Plus|=/.test(String(accelerator)));
+  expect(both.map(({ accelerator, visible = true }) => [accelerator, visible])).toEqual([
+    ['CmdOrCtrl+Plus', true],
+    ['CmdOrCtrl+=', false],
+  ]);
+  both[1]?.click?.({} as MenuItem, undefined, { triggeredByAccelerator: true });
+  expect(actions.sendCommand).toHaveBeenCalledWith('bigger', true);
 });

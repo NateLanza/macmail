@@ -70,6 +70,7 @@ export function afterChange(
   filed: ReadonlySet<number>,
 ): Selection {
   const { selected, anchor, cursor } = selection;
+  if (cursor === undefined && selected.size === 0) return selection;
   const there = new Set(after);
   const left = [...selected].filter((id) => there.has(id));
   const isCursorThere = cursor === undefined || there.has(cursor);

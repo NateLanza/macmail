@@ -1,10 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { openDurable } from '../database.ts';
+import { applySteps, openDurable } from '../database.ts';
+import { joinOldMessages } from './conversations.ts';
 
-/**
- * The steps that build `cache.db`, oldest first. A step that has been released is never edited: a
- * change to the structure is a new step at the end.
- */
+export { transaction } from '../database.ts';
+
+/** The steps that build `cache.db`, oldest first. */
 const migrations = [
   `
   CREATE TABLE folders (
@@ -179,38 +179,82 @@ const migrations = [
     PRIMARY KEY (account, minute)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- Which messages belong together. A conversation has no table of its own, only a number.
+  CREATE TABLE conversation_members (
+    message_id INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX members_by_conversation ON conversation_members (conversation_id);
+
+  -- What a message has to name to belong to a conversation. No key is in two of them.
+  CREATE TABLE conversation_keys (
+    account TEXT NOT NULL,
+    key TEXT NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    PRIMARY KEY (account, key)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX keys_by_conversation ON conversation_keys (conversation_id);
+
+  -- With the message, so that a whole list is read from this index alone.
+  DROP INDEX placements_by_date;
+  CREATE INDEX placements_by_date ON placements (folder_id, is_hidden, date, uid, message_id);
+  CREATE INDEX placements_flagged ON placements (folder_id, message_id)
+    WHERE is_hidden = 0 AND instr(flags, '\\Flagged') > 0;
+  CREATE INDEX messages_with_attachments ON messages (id) WHERE has_attachments = 1;
+  `,
+  `
+  -- 1 for what goes to many, such as a mailing list. It is not known of messages from before.
+  ALTER TABLE messages ADD COLUMN is_bulk INTEGER NOT NULL DEFAULT 0;
+  -- 1 when its sender is counted in people, 2 when its recipients are, and 3 for both.
+  ALTER TABLE messages ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
+
+  -- Whom the user has written to and got mail from, for completing addresses.
+  CREATE TABLE people (
+    account TEXT NOT NULL,
+    -- In small letters, and as it was last written.
+    address TEXT NOT NULL,
+    spelled TEXT NOT NULL,
+    name TEXT NOT NULL,
+    -- The parts of both, without accents, each with a space before it.
+    words TEXT NOT NULL,
+    -- The date of the message that the name is from.
+    named_at INTEGER NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0,
+    sent_at INTEGER,
+    received INTEGER NOT NULL DEFAULT 0,
+    received_at INTEGER,
+    PRIMARY KEY (address, account)
+  ) STRICT, WITHOUT ROWID;
+
+  -- Messages whose people are not counted yet. Those in Sent count for their recipients.
+  CREATE TABLE uncounted (
+    message_id INTEGER NOT NULL REFERENCES messages ON DELETE CASCADE,
+    is_sent INTEGER NOT NULL,
+    PRIMARY KEY (message_id, is_sent)
+  ) STRICT, WITHOUT ROWID;
+  CREATE TRIGGER place_added AFTER INSERT ON placements BEGIN
+    INSERT OR IGNORE INTO uncounted (message_id, is_sent)
+    SELECT new.message_id, COALESCE(role = 'sent', 0) FROM folders
+    WHERE id = new.folder_id AND COALESCE(role, '') NOT IN ('drafts', 'junk', 'trash');
+  END;
+  INSERT OR IGNORE INTO uncounted (message_id, is_sent)
+  SELECT message_id, COALESCE(role = 'sent', 0)
+  FROM placements JOIN folders ON folders.id = folder_id
+  WHERE COALESCE(role, '') NOT IN ('drafts', 'junk', 'trash');
+  `,
 ];
 
 export function openCache(path: string): DatabaseSync {
   const database = openDurable(path);
   try {
-    const version = Number(database.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > migrations.length) {
-      throw new Error('The downloaded mail was saved by a newer version of MacMail');
-    }
-    for (const [index, step] of migrations.entries()) {
-      if (index < version) continue;
-      transaction(database, () => {
-        database.exec(step);
-        database.exec(`PRAGMA user_version = ${index + 1}`);
-      });
-    }
+    applySteps(database, migrations, {
+      tooNew: 'The downloaded mail was saved by a newer version of MacMail',
+    });
+    joinOldMessages(database);
     return database;
   } catch (error) {
     database.close();
-    throw error;
-  }
-}
-
-/** All of `work` is saved, or none of it. */
-export function transaction<T>(database: DatabaseSync, work: () => T): T {
-  database.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    database.exec('COMMIT');
-    return result;
-  } catch (error) {
-    database.exec('ROLLBACK');
     throw error;
   }
 }

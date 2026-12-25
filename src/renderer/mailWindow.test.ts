@@ -1,157 +1,19 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Bridge } from '../shared/bridge.ts';
-import type { CallFailure } from '../shared/callError.ts';
-import type {
-  Account,
-  FolderRole,
-  FoundMessage,
-  MailAction,
-  MailEvent,
-  MailFolder,
-  SearchQuery,
-} from '../shared/mail.ts';
+import type { DraftSummary } from '../shared/drafts.ts';
+import { allAccounts } from '../shared/lists.ts';
+import type { Account, MailFolder } from '../shared/mail.ts';
 import {
   createMailWindow,
-  firstInbox,
+  draftsOnlyHere,
   isTouched,
   type MailWindow,
   menuState,
   oneAtATime,
+  selectedIds,
 } from './mailWindow.ts';
 import { only } from './selection.ts';
-
-const failure = (code: string, message: string, role?: FolderRole) =>
-  ({ code, message, ...(role ? { role } : {}) }) as CallFailure;
-
-/** An engine with two accounts that does what it is asked at once, or when a test lets it. */
-function fakeMail() {
-  const account = (id: string): Account => ({
-    id,
-    name: `Account ${id}`,
-    address: `${id}@example.com`,
-    status: { state: 'up-to-date' },
-  });
-  const accounts = [account('a'), account('b')];
-  const places = new Map<string, number[]>([
-    ['a INBOX', [5, 4, 3, 2, 1]],
-    ['a Work', [30]],
-    ['a Trash', [40]],
-    ['a Junk', []],
-    ['b INBOX', [12, 11]],
-    ['b Trash', []],
-  ]);
-  const roles: Record<string, FolderRole> = {
-    INBOX: 'inbox',
-    Trash: 'trash',
-    Junk: 'junk',
-    Archive: 'archive',
-  };
-  const unread = new Set([5, 4]);
-  const undos: (() => void)[] = [];
-  let tell: (event: MailEvent) => void = () => {};
-
-  const row = (id: number) => ({
-    id,
-    subject: `Subject ${id}`,
-    from: [],
-    to: [],
-    date: id,
-    unread: unread.has(id),
-    flagged: false,
-    answered: false,
-    draft: false,
-    hasAttachments: false,
-    size: 1,
-  });
-  const foldersOf = (id: string): MailFolder[] =>
-    [...places].flatMap(([key, ids]) => {
-      const [owner, path = ''] = key.split(' ');
-      if (owner !== id) return [];
-      const count = { total: ids.length, unread: 0 };
-      const role = roles[path] ?? null;
-      return [{ path, name: path, delimiter: '/', role, selectable: true, ...count }];
-    });
-  const act = async (id: string, folder: string, ids: number[], action: MailAction) => {
-    const targets: Partial<Record<MailAction['type'], string>> = {
-      archive: 'Archive',
-      trash: 'Trash',
-      junk: 'Junk',
-      'not-junk': 'INBOX',
-    };
-    const to = action.type === 'move' ? action.to : targets[action.type];
-    const from = places.get(`${id} ${folder}`) ?? [];
-    if (action.type === 'read') for (const one of ids) unread.delete(one);
-    if (action.type === 'unread') for (const one of ids) unread.add(one);
-    if (to) {
-      const target = places.get(`${id} ${to}`);
-      if (!target) throw failure('missing-folder', `No ${to}.`, 'archive');
-      const before = [...from];
-      const targetBefore = [...target];
-      undos.push(() => {
-        places.set(`${id} ${folder}`, before);
-        places.set(`${id} ${to}`, targetBefore);
-      });
-      places.set(`${id} ${to}`, [...ids, ...target]);
-    } else undos.push(() => {});
-    if (to || action.type === 'delete-forever') {
-      places.set(
-        `${id} ${folder}`,
-        from.filter((one) => !ids.includes(one)),
-      );
-    }
-    return String(undos.length - 1);
-  };
-  const search = async ({ text, account: only, folder, offset, limit }: SearchQuery) => {
-    const found = [...places].flatMap(([key, ids]): FoundMessage[] => {
-      const [owner = '', path = ''] = key.split(' ');
-      if ((only && owner !== only) || (folder && path !== folder)) return [];
-      return ids
-        .filter((id) => `Subject ${id}`.includes(text))
-        .map((id) => ({ ...row(id), account: owner, folders: [path] }));
-    });
-    return { total: found.length, messages: found.slice(offset, offset + limit) };
-  };
-  const calls = {
-    accounts: vi.fn(async () => accounts),
-    folders: vi.fn(async (id: string) => foldersOf(id)),
-    messageIds: vi.fn(async (id: string, folder: string) => places.get(`${id} ${folder}`) ?? []),
-    page: vi.fn(async (id: string, folder: string, offset: number, limit: number) => {
-      const ids = places.get(`${id} ${folder}`) ?? [];
-      return { total: ids.length, messages: ids.slice(offset, offset + limit).map(row) };
-    }),
-    message: vi.fn(async (id: number) => ({ ...row(id), cc: [], bcc: [] })),
-    readMessage: vi.fn(async (id: number) => ({ id, text: `Text ${id}`, attachments: [] })),
-    source: vi.fn(async (id: number) => `Source ${id}`),
-    search: vi.fn(search),
-    act: vi.fn(act),
-    undo: vi.fn(async (id: string) => {
-      undos[Number(id)]?.();
-      return true;
-    }),
-    createFolder: vi.fn(async (id: string, path: string) => {
-      places.set(`${id} ${path}`, []);
-      return path;
-    }),
-    checkNow: vi.fn(async () => {}),
-    networkReturned: vi.fn(async () => {}),
-    setMenuState: vi.fn(async () => {}),
-    openMessageMenu: vi.fn(async (): Promise<string | null> => null),
-    onMailEvent: (listener: typeof tell) => {
-      tell = listener;
-      return () => {};
-    },
-  };
-  return { calls, places, accounts, tell: (event: MailEvent) => tell(event) };
-}
-
-/** A call that answers when the test says so. */
-function held<T>() {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
+import { failure, fakeMail, held } from './testing.ts';
 
 let fake: ReturnType<typeof fakeMail>;
 let mail: MailWindow;
@@ -175,28 +37,23 @@ beforeEach(async () => {
   });
   mail.start();
   await settle();
+  // Most of what follows is about single messages of one folder.
+  await mail.carryOut('organize');
+  mail.openFolder('a', 'INBOX');
+  await settle();
 });
 afterEach(() => {
   vi.useRealTimers();
 });
 
-test('begins with the first Inbox and nothing selected', () => {
-  expect(state().list?.view).toMatchObject({ account: 'a', folder: 'INBOX' });
-  expect(order()).toEqual([5, 4, 3, 2, 1]);
+test('begins with the mail of all Inboxes and nothing selected', async () => {
+  mail = createMailWindow(fake.calls as unknown as Bridge, { getItem: () => null, setItem() {} });
+  mail.start();
+  await settle();
+  expect(state().list?.view).toMatchObject({ account: allAccounts, folder: 'inbox' });
+  expect(order()).toEqual([12, 11, 5, 4, 3, 2, 1]);
   expect(selected()).toEqual([]);
   expect(fake.calls.readMessage).not.toHaveBeenCalled();
-});
-
-test('an account that cannot be reached and has no mail does not hold up the next one', () => {
-  const { accounts } = fake;
-  const [a, b] = accounts as [Account, Account];
-  const inbox = { path: 'INBOX', role: 'inbox' } as MailFolder;
-  const offline: Account = { ...a, status: { state: 'offline', reason: '' } };
-  expect(firstInbox([{ ...a, status: { state: 'connecting' } }, b], { b: [inbox] })).toBe(
-    undefined,
-  );
-  expect(firstInbox([offline, b], { b: [inbox] })).toEqual({ account: 'b', folder: 'INBOX' });
-  expect(firstInbox([offline, b], { a: [inbox], b: [inbox] })?.account).toBe('a');
 });
 
 test('work that is asked for while it runs is done once more, and not at the same time', async () => {
@@ -435,9 +292,12 @@ test('results are filed through their own account and folder', async () => {
 test('messages of two accounts cannot be moved to one folder', async () => {
   mail.setSearchText('Subject');
   await vi.advanceTimersByTimeAsync(150);
-  expect(menuState(state(), [5, 4]).enabled).toContain('move');
-  expect(menuState(state(), [5, 12]).enabled).not.toContain('move');
   mail.select({ selected: new Set([12, 5]), anchor: 5, cursor: 5 });
+  await mail.carryOut('move');
+  expect(state().dialog).toBeUndefined();
+  expect(state().problems.map(({ text }) => text(1))).toEqual([
+    'These messages are of more than one account. Choose messages of one account to move them.',
+  ]);
   expect(mail.startDragging(5)).toBe(2);
   expect(state().dragged).toBeUndefined();
   mail.startDragging(11);
@@ -534,7 +394,7 @@ test('after a reset nothing is remembered by id, and an open question is answere
   await settle();
   expect(fake.calls.act).not.toHaveBeenCalled();
   expect(state()).toMatchObject({ dialog: undefined, open: undefined, notice: undefined });
-  expect(state().list?.view.folder).toBe('INBOX');
+  expect(state().list?.view).toMatchObject({ account: allAccounts, folder: 'inbox' });
   expect(selected()).toEqual([]);
 });
 
@@ -634,4 +494,218 @@ test('the source is read once, and a failure is said', async () => {
   await mail.carryOut('source');
   await mail.carryOut('source');
   expect(fake.calls.source).toHaveBeenCalledTimes(2);
+});
+
+test('without accounts there is no list, and it comes back with an account', async () => {
+  const [a, b] = fake.accounts.splice(0) as [Account, Account];
+  mail.setSearchText('Subject');
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state()).toMatchObject({ hasNoAccounts: true, list: undefined, searchText: '' });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(state().list).toBe(undefined);
+  mail.openSettings();
+  expect(fake.calls.openSettings).toHaveBeenCalledWith(null);
+
+  fake.accounts.push(a, b);
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state().hasNoAccounts).toBe(false);
+  expect(order()).toEqual([12, 11, 5, 4, 3, 2, 1]);
+});
+
+test('the account of the open folder is removed, and the others take its place', async () => {
+  fake.accounts.shift();
+  for (const key of [...fake.places.keys()]) if (key.startsWith('a ')) fake.places.delete(key);
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state().list?.view).toMatchObject({ account: allAccounts, folder: 'inbox' });
+  expect(order()).toEqual([12, 11]);
+});
+
+test('when deleting forever is turned off, it is said where to turn it on', async () => {
+  mail.openFolder('a', 'Trash');
+  await settle();
+  mail.select(only(40));
+  for (const isYes of [false, true]) {
+    fake.calls.act.mockRejectedValueOnce(failure('deleting-forever-off', 'It is off.'));
+    const done = mail.carryOut('delete');
+    await settle();
+    const { dialog: question } = state();
+    if (question && 'answer' in question) question.answer(true);
+    await done;
+    const { dialog } = state();
+    expect(dialog?.kind).toBe('deleting-forever-off');
+    expect(fake.calls.openSettings).not.toHaveBeenCalled();
+    if (dialog && 'answer' in dialog) dialog.answer(isYes);
+    expect(state().dialog).toBe(undefined);
+  }
+  expect(fake.calls.openSettings).toHaveBeenCalledOnce();
+  expect(state().problems).toEqual([]);
+  expect(order()).toEqual([40]);
+});
+
+test('a message can be answered where that makes sense, and one at a time', async () => {
+  const writing = ['new', 'reply', 'reply-all', 'forward', 'again', 'edit-draft'];
+  const offered = (ids: number[]) =>
+    menuState(state(), ids).enabled.filter((name) => writing.includes(name));
+  expect(offered([])).toEqual(['new']);
+  expect(offered([5])).toEqual(['new', 'reply', 'reply-all', 'forward']);
+  expect(offered([5, 4])).toEqual(['new']);
+  mail.openFolder('a', 'Drafts');
+  await settle();
+  expect(offered([50])).toEqual(['new', 'edit-draft']);
+  mail.openFolder('a', 'Sent');
+  await settle();
+  expect(offered([60])).toEqual(['new', 'reply', 'reply-all', 'forward', 'again']);
+  // In a search of all folders, the message itself says where it is.
+  mail.setSearchText('Subject');
+  await vi.advanceTimersByTimeAsync(150);
+  expect(offered([60])).toContain('again');
+  expect(offered([50])).toEqual(['new', 'edit-draft']);
+  expect(offered([5])).not.toContain('again');
+});
+
+test('writing opens a window for the selected message, or from the shown account', async () => {
+  mail.openFolder('b', 'INBOX');
+  await settle();
+  await mail.carryOut('new');
+  mail.select(only(12));
+  await mail.carryOut('reply-all');
+  await mail.carryOut('again');
+  await mail.carryOut('edit-draft');
+  expect(fake.calls.newMessage.mock.calls).toEqual([['b']]);
+  expect(fake.calls.answerMessage.mock.calls).toEqual([['reply-all', 12]]);
+  expect(fake.calls.editMessage).not.toHaveBeenCalled();
+  mail.openFolder('a', 'Drafts');
+  await settle();
+  fake.calls.editMessage.mockRejectedValueOnce(failure('too-late', 'It was sent.'));
+  await mail.carryOut('edit-draft', [50]);
+  expect(fake.calls.editMessage).toHaveBeenCalledExactlyOnceWith(50);
+  expect(state().problems.map(({ key }) => key)).toEqual(['It was sent.']);
+});
+
+test('drafts that no folder has are shown with the drafts of their account', async () => {
+  const draft = (id: number, change: Partial<DraftSummary>): DraftSummary => ({
+    ...{ id, account: 'a', subject: '', to: [], cc: [], bcc: [], changedAt: id },
+    ...{ isCopied: false, isInFolder: false, isOpen: false },
+    ...change,
+  });
+  const drafts = [
+    draft(1, {}),
+    draft(2, { account: 'b' }),
+    draft(3, { isCopied: true, isInFolder: true }),
+    draft(4, { isInFolder: true }),
+  ];
+  fake.calls.drafts.mockResolvedValue(drafts);
+  fake.tell({ type: 'draft', account: 'a', id: 1, draft: null });
+  await settle();
+  expect(draftsOnlyHere(state())).toEqual([]);
+  mail.openFolder('a', 'Drafts');
+  expect(draftsOnlyHere(state()).map(({ id }) => id)).toEqual([1]);
+});
+
+test('a status that is told while the accounts are read is newer than what was read', async () => {
+  const slow = held<MailFolder[]>();
+  fake.calls.folders.mockImplementationOnce(() => slow.promise);
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  fake.tell({ type: 'status', account: 'a', status: { state: 'offline', reason: 'Away' } });
+  slow.resolve([]);
+  await settle();
+  expect(state().accounts.map(({ status }) => status.state)).toEqual(['offline', 'up-to-date']);
+});
+
+test('while the Outbox is shown, nothing happens to what is selected behind it', async () => {
+  mail.select(only(4));
+  await mail.carryOut('outbox');
+  expect(state().isOutboxShown).toBe(true);
+  expect(menuState(state(), selectedIds(state())).enabled).toEqual([
+    ...['undo', 'redo', 'delete', 'select-all', 'search', 'sidebar', 'check', 'inbox', 'outbox'],
+    'new',
+  ]);
+  for (const name of ['delete', 'archive', 'flag', 'select-all', 'headers', 'source'] as const) {
+    await mail.carryOut(name);
+  }
+  expect(fake.calls.act).not.toHaveBeenCalled();
+  expect(selected()).toEqual([4]);
+  expect(state().open).toMatchObject({ hasAllHeaders: false, isSource: false });
+  // New mail does not take the Outbox away, and the user does.
+  fake.tell({ type: 'changed', account: 'a', folders: ['INBOX'] });
+  await settle();
+  expect(state().isOutboxShown).toBe(true);
+  mail.openFolder('a', 'INBOX');
+  expect(state().isOutboxShown).toBe(false);
+  mail.showOutbox();
+  mail.setSearchText('Subject');
+  expect(state().isOutboxShown).toBe(false);
+});
+
+test('when a message counts as read is a setting', async () => {
+  fake.changeSettings({ marksRead: 'at-once' });
+  mail.select(only(5));
+  await settle();
+  mail.messageShown(5);
+  await settle();
+  expect(fake.calls.act.mock.calls).toEqual([['a', 'INBOX', [5], { type: 'read' }]]);
+  fake.changeSettings({ marksRead: 'by-hand' });
+  mail.select(only(4));
+  await settle();
+  mail.messageShown(4);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fake.calls.act).toHaveBeenCalledOnce();
+});
+
+test('the menu item and the settings window change the same setting', async () => {
+  fake.conversations.push([4, 3]);
+  expect(menuState(state(), []).other).not.toContain('organize');
+  await mail.carryOut('organize');
+  expect(fake.calls.organize).toHaveBeenLastCalledWith(true);
+  expect(order()).toEqual([5, 4, 2, 1]);
+  expect(menuState(state(), []).other).toContain('organize');
+  fake.changeSettings({ isByConversation: false });
+  await settle();
+  expect(order()).toEqual([5, 4, 3, 2, 1]);
+});
+
+test('a setting that cannot be saved goes back, and the user is told', async () => {
+  fake.calls.organize.mockRejectedValueOnce(failure('settings-not-saved', 'Not saved.'));
+  await mail.carryOut('organize');
+  expect(state().isByConversation).toBe(false);
+  expect(state().problems).toHaveLength(1);
+});
+
+test('the text of messages has steps from half to three times its size, and is kept', async () => {
+  const enabled = () => menuState(state(), []).enabled;
+  expect(enabled()).not.toContain('normal-size');
+  for (let step = 0; step < 20; step += 1) await mail.carryOut('bigger');
+  expect(state().layout.zoom).toBe(300);
+  expect(enabled()).not.toContain('bigger');
+  expect(enabled()).toContain('normal-size');
+  expect(JSON.parse(saved.layout ?? '{}')).toMatchObject({ zoom: 300 });
+  for (let step = 0; step < 20; step += 1) await mail.carryOut('smaller');
+  expect(state().layout.zoom).toBe(50);
+  expect(enabled()).not.toContain('smaller');
+  await mail.carryOut('normal-size');
+  expect(state().layout.zoom).toBe(100);
+});
+
+test('a click on a notification selects its message in the Inboxes', async () => {
+  // The Inbox of the account is open already.
+  fake.chooseNewMail({ id: 3, account: 'a' });
+  await settle();
+  expect(state().list?.view).toMatchObject({ account: 'a', folder: 'INBOX' });
+  expect(selected()).toEqual([3]);
+  // The message is not there, and neither is the filter that could hide it.
+  await mail.carryOut('only-flagged');
+  mail.showOutbox();
+  fake.chooseNewMail({ id: 12, account: 'b' });
+  await settle();
+  expect(state()).toMatchObject({ isOutboxShown: false });
+  expect(state().list?.view).toMatchObject({ account: allAccounts, folder: 'inbox', filters: [] });
+  expect(selected()).toEqual([12]);
+  // Filed by now.
+  fake.chooseNewMail({ id: 999, account: 'b' });
+  await settle();
+  expect(selected()).toEqual([12]);
 });

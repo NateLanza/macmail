@@ -2,28 +2,32 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
-import { Cache } from '../../src/engine/cache/cache.ts';
-import { openCache } from '../../src/engine/cache/schema.ts';
-import { rawMail } from '../../src/engine/testing.ts';
+import { outgoingMail, rawMail } from '../../src/engine/testing.ts';
 import {
   accountGroup,
   asOtherProgram,
+  chooseFromMenu,
   chooseMenuItem,
   command,
   type DemoAccount,
   deliver,
+  engine,
   folder,
+  onServer as folderOnServer,
   launchApp,
   list,
   openFolder,
+  openSelfTest,
   press,
   row,
   rows,
   selectedRows,
   setServer,
+  showSingleMessages,
   subjects,
   upToDate,
 } from './app.ts';
+import { reportEmptyRows, watchRows, writeBigInbox } from './bigInbox.ts';
 
 let userData: string;
 let app: ElectronApplication;
@@ -37,6 +41,7 @@ async function launch(...args: string[]): Promise<void> {
 test.beforeEach(async () => {
   userData = mkdtempSync(join(tmpdir(), 'macmail-e2e-'));
   await launch();
+  await showSingleMessages(app, window);
 });
 test.afterEach(async () => {
   await app.close();
@@ -49,16 +54,8 @@ const notice = (text: string) => window.getByRole('status').filter({ hasText: te
 const search = () => window.getByRole('searchbox', { name: 'Search' });
 const pane = () => window.getByRole('main', { name: 'Message' });
 
-/** The subjects of a folder on the server. */
-const onServer = (account: DemoAccount, path: string) =>
-  asOtherProgram(app, account, async (client) => {
-    await client.mailboxOpen(path);
-    const found: { subject: string; flags: string[] }[] = [];
-    for await (const { envelope, flags } of client.fetch('1:*', { envelope: true, flags: true })) {
-      found.push({ subject: envelope?.subject ?? '', flags: [...(flags ?? [])] });
-    }
-    return found;
-  });
+/** What a folder has on the server. */
+const onServer = (account: DemoAccount, path: string) => folderOnServer(app, account, path);
 
 /** Waits until the server has the message in this folder, and says which flags it has there. */
 async function flagsOnServer(account: DemoAccount, path: string, subject: string) {
@@ -107,21 +104,11 @@ const scrollTop = () => list(window).evaluate((element) => element.scrollTop);
 
 const hasFocus = (locator: ReturnType<typeof list>) => expect(locator).toBeFocused();
 
-/** The system's menu cannot be reached by a test, so this chooses from it instead of opening it. */
-const chooseFromContextMenu = (label: string) =>
-  app.evaluate(({ Menu }, label) => {
-    const { popup } = Menu.prototype;
-    Menu.prototype.popup = function (options) {
-      Menu.prototype.popup = popup;
-      const item = this.items.find((one) => one.label === label);
-      if (item?.enabled) item.click();
-      options?.callback?.();
-    };
-  }, label);
-
-test('begins in the first Inbox, with both accounts beside it', async () => {
+test('begins with all Inboxes, with both accounts beside them', async () => {
+  await app.close();
+  await launch();
   await upToDate(window);
-  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Inbox');
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('All Inboxes');
   const names = async (account: DemoAccount) =>
     (await accountGroup(window, account).getByRole('treeitem').allTextContents()).map((text) =>
       text.replace(/\d+$/, ''),
@@ -157,7 +144,7 @@ test('begins in the first Inbox, with both accounts beside it', async () => {
   await holder.click();
   await expect(holder).toHaveAttribute('aria-expanded', 'true');
   await expect(folder(window, 'demo-gmail', 'Important')).toBeVisible();
-  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Inbox');
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('All Inboxes');
 });
 
 test('new mail is a row within 5 seconds, and the selection and the place stay', async () => {
@@ -237,6 +224,9 @@ test('in the smallest window only the title of the list is cut off', async () =>
     BrowserWindow.getAllWindows()[0]?.setContentSize(700, 420),
   );
   await expect.poll(() => window.evaluate('innerWidth')).toBe(700);
+  // The panes get their new widths a moment after the window.
+  const sidebar = window.getByRole('separator', { name: 'Width of the sidebar' });
+  await expect(sidebar).toHaveAttribute('aria-valuenow', '180');
   const seen = await window.evaluate<{
     isCut: boolean;
     title: number;
@@ -263,7 +253,7 @@ test('in the smallest window only the title of the list is cut off', async () =>
   // Nothing lies over its neighbor or outside the window, and no button is narrower than the rest.
   expect(seen.edges).toEqual(seen.edges.toSorted((a, b) => a - b));
   expect(new Set(seen.buttons).size).toBe(1);
-  expect(seen.buttons).toHaveLength(7);
+  expect(seen.buttons).toHaveLength(11);
 });
 
 test('moving needs a folder that was chosen: Return alone does nothing', async () => {
@@ -353,7 +343,7 @@ test('mail is filed from the toolbar, the menus, by shortcut and by dragging, on
     await expect(notice('Moved 1 message to Trash')).toBeVisible();
 
     await choose('Junk');
-    await chooseFromContextMenu('Move to Junk');
+    await chooseFromMenu(app, 'Move to Junk');
     await row(window, 'Junk').click({ button: 'right' });
     await expect(row(window, 'Junk')).toHaveCount(0);
 
@@ -705,6 +695,42 @@ test('the network returns, the Mac wakes up or the user asks, and the accounts c
   }
 });
 
+test('the network returns while the main window is closed, and all connect and send at once', async () => {
+  await upToDate(window);
+  const states = async () => {
+    const accounts = await engine(app, 'accounts', null);
+    return accounts.map(({ status }) => status.state);
+  };
+  const outbox = async () =>
+    (await engine(app, 'outbox', null)).map(({ state, nextAt }) => ({ state, nextAt }));
+  /** What the system says about the addresses of this computer, from now on. */
+  const has = (...addresses: string[]) =>
+    app.evaluate((_, addresses) => {
+      const os = process.getBuiltinModule('node:os');
+      const en0 = addresses.map((address) => ({ address, internal: false }));
+      Object.assign(os, { networkInterfaces: () => ({ en0 }) });
+    }, addresses);
+  // The app goes on without a main window. Away from a Mac it needs another one for that.
+  await openSelfTest(app);
+  await has('fe80::1');
+  await setServer(app, 'demo-gmail', false);
+  await window.close();
+  await expect.poll(states, { timeout: 15_000 }).toContain('offline');
+  await engine(app, 'testSend', { message: outgoingMail('demo-gmail'), undoFor: 0 });
+  // After its second try a message waits for half a minute, and an account about as long.
+  await expect
+    .poll(async () => (await outbox()).map(({ nextAt }) => (nextAt ?? 0) - Date.now() > 20_000), {
+      timeout: 20_000,
+    })
+    .toEqual([true]);
+  await setServer(app, 'demo-gmail', true);
+  await has('fe80::1', '192.0.2.7');
+  await expect.poll(states, { timeout: 4_000 }).toEqual(['up-to-date', 'up-to-date']);
+  await expect
+    .poll(async () => (await outbox()).map(({ state }) => state), { timeout: 4_000 })
+    .toEqual(['confirmed']);
+});
+
 test('the panes keep the widths they were given, and the sidebar can be hidden', async () => {
   await upToDate(window);
   const divider = (name: string) => window.getByRole('separator', { name });
@@ -778,7 +804,7 @@ test('the sidebar can be used with the keyboard alone', async () => {
   await expect(holder).toHaveAttribute('aria-expanded', 'false');
   await hasFocus(window.getByRole('tree'));
   await press(app, '1', command);
-  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Inbox');
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('All Inboxes');
 });
 
 test('hostile names are shown as text and do not disturb the row', async () => {
@@ -837,86 +863,16 @@ test('hostile names are shown as text and do not disturb the row', async () => {
   expect(await window.title()).toBe(title);
 });
 
-/** Puts a folder of this size into the cache of the app, which is not running. */
-function writeBigInbox(count: number): void {
-  const database = openCache(join(userData, 'demo', 'cache.db'));
-  const cache = new Cache(database);
-  const inbox = cache.folders('demo-gmail').find(({ path }) => path === 'INBOX');
-  if (!inbox?.state) throw new Error('There is no Inbox to fill');
-  const newest = Date.now();
-  const messages = Array.from({ length: count }, (_, index) => ({
-    uid: index + 1,
-    flags: index % 3 === 0 ? [] : ['\\Seen'],
-    gmailId: String(1_000_000 + index),
-    date: newest - (count - index) * 600_000,
-    headers: {
-      size: 2_000,
-      hasAttachments: index % 5 === 0,
-      subject: `Mail ${index + 1}`,
-      from: [{ name: `Person ${index % 97}`, address: `person-${index % 97}@example.com` }],
-      to: [{ name: 'Kim Example', address: 'kim@example.com' }],
-      cc: [],
-      bcc: [],
-      replyTo: [],
-      sentAt: null,
-      messageId: `<big-${index}@example.com>`,
-      inReplyTo: null,
-      references: [],
-    },
-  }));
-  const state = { ...inbox.state, uidNext: count + 1, total: count, unread: Math.ceil(count / 3) };
-  cache.replaceFolder('demo-gmail', inbox.id, messages, state);
-  database.close();
-}
-
 test('no row in sight stays empty for more than 200 ms in a folder of 50,000 messages', async () => {
   await upToDate(window);
   await app.close();
-  writeBigInbox(50_000);
+  writeBigInbox(userData, 'demo-gmail', 50_000);
   await launch('--demo-servers-off');
+  await showSingleMessages(app, window);
   await expect(row(window, 'Mail 50000')).toBeVisible();
 
-  // Looks at every frame which places in the list are in sight, and how long each has had no
-  // finished row. The time between two frames counts too, so a window that hangs is noticed.
-  await window.evaluate(`(() => {
-    const list = document.getElementById('messages');
-    const height = list.querySelector('.row').offsetHeight;
-    const seen = { emptyFor: 0, frame: 0, frames: 0, places: 0 };
-    globalThis.seen = seen;
-    let emptySince = new Map();
-    let last = performance.now();
-    const look = () => {
-      const now = performance.now();
-      const { scrollTop, clientHeight } = list;
-      const filled = new Set();
-      for (const one of list.querySelectorAll('.row')) {
-        if (one.querySelector('.subject')) filled.add(Number(one.getAttribute('aria-posinset')) - 1);
-      }
-      const still = new Map();
-      const end = Math.min(50_000, Math.ceil((scrollTop + clientHeight) / height));
-      for (let place = Math.floor(scrollTop / height); place < end; place += 1) {
-        seen.places += 1;
-        const since = emptySince.get(place) ?? last;
-        if (emptySince.has(place)) seen.emptyFor = Math.max(seen.emptyFor, now - since);
-        if (!filled.has(place)) still.set(place, since);
-      }
-      emptySince = still;
-      seen.frame = Math.max(seen.frame, now - last);
-      seen.frames += 1;
-      last = now;
-      requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
-  })()`);
-  const report = async (what: string) => {
-    const seen = await window.evaluate<{ emptyFor: number; frame: number; frames: number }>(
-      `(() => { const now = { ...seen }; Object.assign(seen, { emptyFor: 0, frame: 0, frames: 0 }); return now; })()`,
-    );
-    const text = `empty for ${Math.round(seen.emptyFor)} ms at most, longest frame ${Math.round(seen.frame)} ms`;
-    console.log(`${what}: ${text}, ${seen.frames} frames, at ${await scrollTop()}`);
-    expect(seen.frames).toBeGreaterThan(20);
-    expect(seen.emptyFor).toBeLessThan(200);
-  };
+  await watchRows(window, 50_000);
+  const report = (what: string) => reportEmptyRows(window, what);
   // Long enough for a computer that draws only 30 frames in a second.
   await window.waitForTimeout(1_000);
   await report('At rest');

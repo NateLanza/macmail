@@ -1,8 +1,16 @@
 import type { ImapFlow, MailboxObject } from 'imapflow';
-import type { Cache, CachedFolder, FolderMessage, FolderState, Place } from '../cache/cache.ts';
+import type { AccountKind } from '../../shared/settings.ts';
+import type {
+  Cache,
+  CachedFolder,
+  FolderInfo,
+  FolderMessage,
+  FolderState,
+  Place,
+} from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock } from '../clock.ts';
-import type { AccountKind, DownloadBudget } from './budget.ts';
+import type { DownloadBudget } from './budget.ts';
 import { assertConnected, isRefusal } from './connection.ts';
 import type { FolderLister } from './lister.ts';
 import { headerQuery, identityQuery, toFolderMessage, toHeaders } from './messages.ts';
@@ -55,12 +63,18 @@ export class Downloader {
   /** Places where the server had no body to give, so that they are not asked for in a circle. */
   readonly #emptyPlaces = new Set<string>();
   #hasRemoved = true;
+  /** The new mail in the Inbox that nobody has asked for yet, by ids. */
+  #arrivals: number[] = [];
+  /** The newest message in the cache when the last two checks began, the later one first. */
+  #began: [number, number];
   /** A change was made on the server since it said what it has. */
   #isOutdated = false;
 
   constructor(options: Options) {
     this.#options = options;
     this.#cache = options.cache;
+    const last = this.#cache.lastMessageId();
+    this.#began = [last, last];
   }
 
   /** How many headers and bodies are still to be downloaded in the background. */
@@ -70,16 +84,30 @@ export class Downloader {
     return count;
   }
 
+  /** What has come into the Inbox since this was last called. */
+  takeArrivals(): number[] {
+    return this.#arrivals.splice(0);
+  }
+
   /** Brings the folder list up to date and returns the folders' states, by path. */
   async listFolders(lister: FolderLister): Promise<Map<string, FolderState>> {
-    const { account, onChanged } = this.#options;
     const { folders, states } = await lister.list();
-    const changed = this.#cache.saveFolders(account, folders);
-    if (changed.length > 0) {
-      this.#hasRemoved = true;
-      onChanged(changed);
-    }
+    this.#saveFolders(folders);
     return states;
+  }
+
+  /** After the server has deleted it. */
+  forgetFolder(path: string): void {
+    const folders = this.#cache.folders(this.#options.account);
+    this.#saveFolders(folders.filter((folder) => folder.path !== path));
+  }
+
+  #saveFolders(folders: readonly FolderInfo[]): void {
+    const { account, onChanged } = this.#options;
+    const changed = this.#cache.saveFolders(account, folders);
+    if (changed.length === 0) return;
+    this.#hasRemoved = true;
+    onChanged(changed);
   }
 
   /** Bodies are looked for again where the messages are now. */
@@ -95,6 +123,7 @@ export class Downloader {
   async check(client: ImapFlow, lister: FolderLister): Promise<boolean> {
     const { account, changes, onChanged } = this.#options;
     this.#isOutdated = false;
+    this.#began = [this.#cache.lastMessageId(), this.#began[0]];
     const done = changes.done(account);
     const states = await this.listFolders(lister);
     const cached = this.#cache.folders(account);
@@ -142,6 +171,20 @@ export class Downloader {
         (await this.#downloadHeaders(client, 'older')) ||
         (await this.#downloadBodies(client))
       );
+    } finally {
+      this.#countBytes(client);
+    }
+  }
+
+  /** Downloads the headers of these messages now, ahead of their turn. */
+  async downloadThese(client: ImapFlow, path: string, uids: readonly number[]): Promise<void> {
+    const folder = this.#cache.folders(this.#options.account).find((one) => one.path === path);
+    if (!folder || uids.length === 0) return;
+    try {
+      const mailbox = await client.mailboxOpen(path, { readOnly: true });
+      const uidValidity = folder.state?.uidValidity ?? Number(mailbox.uidValidity);
+      await this.#saveHeaders(client, folder.id, path, uidValidity, uids);
+      this.#options.onChanged([path]);
     } finally {
       this.#countBytes(client);
     }
@@ -223,6 +266,10 @@ export class Downloader {
       for (const batch of batches(arrivals)) {
         await this.#saveHeaders(client, folder.id, folder.path, now.uidValidity, batch);
         isChanged = true;
+        if (folder.role === 'inbox') {
+          const ids = [...this.#cache.messagesAt(folder.id, batch).values()].map(({ id }) => id);
+          this.#arrivals.push(...this.#cache.comeIn(ids, ...this.#began));
+        }
         await this.#break(client);
         // Without saving the state, so that the next check looks here again.
         if (this.#isOutdated) return isChanged;
@@ -336,6 +383,7 @@ export class Downloader {
       return fetched.map((message) => ({
         ...toFolderMessage(message),
         gmailId: this.#gmailId(message.emailId),
+        threadId: this.#gmailId(message.threadId),
         headers: toHeaders(message),
       }));
     };

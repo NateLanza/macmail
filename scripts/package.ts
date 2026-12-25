@@ -47,6 +47,8 @@ const [packed] = await packager({
   appBundleId: product.bundleId,
   appVersion: manifest.version,
   appCategoryType: 'public.app-category.productivity',
+  // macOS offers only programs that name the scheme here as the mail program.
+  protocols: [{ name: 'Mail Address', schemes: ['mailto'] }],
   asar: true,
   overwrite: true,
   quiet: true,

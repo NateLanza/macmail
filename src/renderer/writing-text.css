@@ -1,0 +1,59 @@
+/* What is written is on white whatever the system's setting is, as others will see it. The font is
+   the one that writtenHtml.ts puts around the text. */
+
+:root {
+  color-scheme: only light;
+  background: white;
+  color: black;
+}
+
+body {
+  margin: 0;
+}
+
+#text {
+  min-height: 100vh;
+  padding: 14px 16px 24px;
+  outline: none;
+  box-sizing: border-box;
+  font:
+    14px / 1.4 Helvetica,
+    Arial,
+    sans-serif;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+#text blockquote {
+  margin: 0 0 0 8px;
+  padding-left: 12px;
+  border-left: 2px solid #c8c8cc;
+}
+
+/* A quote cannot reach out of its place, whatever its own styles say. */
+#text blockquote[data-quote] {
+  position: relative;
+  overflow-x: auto;
+  contain: paint;
+  overflow-wrap: anywhere;
+}
+
+#text td {
+  min-width: 8px;
+  padding: 2px 4px;
+}
+
+#text [data-quote] td {
+  min-width: 0;
+  padding: revert-layer;
+}
+
+[data-remote-picture] {
+  outline: 1px dashed #999;
+  outline-offset: -1px;
+}
+
+img[data-remote-picture] {
+  min-width: 12px;
+  min-height: 12px;
+}

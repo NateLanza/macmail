@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { Address, FolderRole, MailFolder } from '../../shared/mail.ts';
+import { conversationKeys, dropEmptyConversations, joinConversation } from './conversations.ts';
 import { flagText, isDeleted, layOver, recount } from './overlay.ts';
 import { transaction } from './schema.ts';
 
@@ -35,6 +36,8 @@ export interface Headers {
   messageId: string | null;
   inReplyTo: string | null;
   references: string[];
+  /** Whether it went to many, as a mailing list does. */
+  isBulk?: boolean;
 }
 
 export interface FolderMessage {
@@ -42,6 +45,8 @@ export interface FolderMessage {
   flags: Iterable<string>;
   /** X-GM-MSGID, null for other providers. */
   gmailId: string | null;
+  /** X-GM-THRID, when the server gives it. */
+  threadId?: string | null;
   date: number;
   /** Left out for a Gmail message that is in the cache already. */
   headers?: Headers;
@@ -130,6 +135,31 @@ export class Cache {
     return [...gone, ...changed.map(({ path }) => path)];
   }
 
+  /** After the server has renamed a folder, with those below it. Their messages stay as they are. */
+  renameFolder(account: string, path: string, newPath: string): void {
+    const folder = this.folders(account).find((one) => one.path === path);
+    if (!folder) return;
+    const { delimiter } = folder;
+    // The first characters are compared, because LIKE would read signs in a name as wildcards.
+    const rename = (table: string, column: string) =>
+      this.#database
+        .prepare(`
+          UPDATE ${table} SET ${column} = ?1 || substr(${column}, length(?2) + 1)
+          WHERE account = ?3 AND (
+            ${column} = ?2 OR (?4 <> '' AND substr(${column}, 1, length(?2) + length(?4)) = ?2 || ?4)
+          )`)
+        .run(newPath, path, account, delimiter);
+    transaction(this.#database, () => {
+      rename('folders', 'path');
+      // Those that the server has made and no check has seen yet.
+      rename('changes', 'path');
+      rename('changes', 'target');
+      this.#database
+        .prepare('UPDATE folders SET name = ? WHERE account = ? AND path = ?')
+        .run(newPath.split(delimiter || '\0').at(-1) ?? newPath, account, newPath);
+    });
+  }
+
   /** To be called when the folder's messages in the cache are those of that state. */
   saveState(folderId: number, state: FolderState): void {
     transaction(this.#database, () => this.#saveState(folderId, state));
@@ -157,6 +187,58 @@ export class Cache {
       .prepare('SELECT uid FROM placements WHERE folder_id = ? ORDER BY uid')
       .all(folderId)
       .map((row) => Number(row.uid));
+  }
+
+  /** Those of the messages with these numbers that the cache has, by number. */
+  messagesAt(folderId: number, uids: readonly number[]): Map<number, { id: number; date: number }> {
+    return new Map(
+      this.#database
+        .prepare(`
+          SELECT uid, message_id, date FROM placements
+          WHERE folder_id = ? AND uid IN (SELECT value FROM json_each(?))`)
+        .all(folderId, JSON.stringify(uids))
+        .map((row) => [Number(row.uid), { id: Number(row.message_id), date: Number(row.date) }]),
+    );
+  }
+
+  /** Ids only grow, so every message that is saved later has a greater one. */
+  lastMessageId(): number {
+    return Number(this.#database.prepare('SELECT MAX(id) AS id FROM messages').get()?.id ?? 0);
+  }
+
+  /**
+   * Of the messages that a check has seen in the Inbox for the first time, those that have come in.
+   * The others were moved there: they were in the cache before `start` of the check, or, for a
+   * server that gives its messages no name, are the copy of another one. Gmail can show a message
+   * in All Mail a check earlier than in the Inbox, so there it counts from `earlier` on.
+   */
+  comeIn(ids: readonly number[], start: number, earlier: number): number[] {
+    const find = this.#database.prepare(`
+      SELECT 1 FROM messages
+      WHERE id = ?1 AND (id > ?2 OR (gmail_id IS NOT NULL AND is_changed = 0 AND id > ?3))
+        AND NOT EXISTS (
+          SELECT 1 FROM messages AS other
+          WHERE other.account = messages.account AND other.date = messages.date
+            AND other.id <> messages.id AND other.gmail_id IS NULL
+            AND other.header_id = messages.header_id
+            -- What the user writes to this address of their own is new.
+            AND NOT EXISTS (
+              SELECT 1 FROM placements JOIN folders ON folders.id = folder_id
+              WHERE message_id = other.id AND role = 'sent'
+            )
+        )`);
+    return ids.filter((id) => find.get(id, start, earlier));
+  }
+
+  /** Whether a search here finds all that the server could find in the folder. */
+  isWhole(folder: CachedFolder): boolean {
+    const row = this.#database
+      .prepare(`
+        SELECT COUNT(*) AS there, COUNT(bodies.message_id) AS readable
+        FROM placements LEFT JOIN bodies ON bodies.message_id = placements.message_id
+        WHERE folder_id = ?`)
+      .get(folder.id);
+    return row?.there === row?.readable && Number(row?.there) === folder.state?.total;
   }
 
   /** Which of these Gmail messages the cache has, from any folder. */
@@ -210,8 +292,8 @@ export class Cache {
     const addMessage = this.#database.prepare(`
       INSERT INTO messages (
         account, gmail_id, date, size, has_attachments, subject, sender, recipients, cc, bcc,
-        reply_to, sent_at, header_id, in_reply_to, reference_ids
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        reply_to, sent_at, header_id, in_reply_to, reference_ids, is_bulk
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     // The server's count had it already, and what the user sees of it is counted elsewhere.
     const countHidden = this.#database.prepare(`
       UPDATE folders SET total_shift = total_shift - 1, unread_shift = unread_shift - ?
@@ -220,7 +302,7 @@ export class Cache {
       `INSERT INTO placements (folder_id, uid, message_id, date, flags, is_hidden)
        SELECT ?, ?, id, date, ?, ? FROM messages WHERE id = ?`,
     );
-    for (const { uid, flags, gmailId, date, headers } of messages) {
+    for (const { uid, flags, gmailId, threadId = null, date, headers } of messages) {
       const text = flagText(flags);
       if (updateFlags.run(text, isDeleted(text), folderId, uid).changes) continue;
       const known =
@@ -253,8 +335,11 @@ export class Cache {
         headers.messageId,
         headers.inReplyTo,
         headers.references.join(' '),
+        Number(headers.isBulk ?? false),
       );
       addPlace.run(folderId, uid, text, isDeleted(text), lastInsertRowid);
+      const keys = conversationKeys({ ...headers, threadId });
+      joinConversation(this.#database, account, Number(lastInsertRowid), keys);
     }
     layOver(this.#database);
   }
@@ -290,12 +375,13 @@ export class Cache {
    * A message with a change under way is kept, because the user still sees it.
    */
   dropHomeless(account: string): void {
-    this.#database
+    const { changes } = this.#database
       .prepare(`
         DELETE FROM messages
         WHERE account = ? AND is_changed = 0
           AND NOT EXISTS (SELECT 1 FROM placements WHERE message_id = messages.id)`)
       .run(account);
+    if (changes > 0) dropEmptyConversations(this.#database, account);
   }
 
   /**

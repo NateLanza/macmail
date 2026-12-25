@@ -1,5 +1,6 @@
 /** Helpers for the whole-app tests. */
 import { join } from 'node:path';
+import type { Notification } from 'electron';
 import {
   _electron,
   type ElectronApplication,
@@ -8,8 +9,11 @@ import {
   type Page,
 } from 'playwright/test';
 import { otherClient } from '../../src/engine/testing.ts';
-import type { Bridge } from '../../src/shared/bridge.ts';
-import type { DemoServer } from '../../src/shared/engineCalls.ts';
+import type { EngineClient } from '../../src/main/engineClient.ts';
+import type { Bridge, SettingsBridge } from '../../src/shared/bridge.ts';
+import type { DemoServer, EngineMethod, EngineRequests } from '../../src/shared/engineCalls.ts';
+import type { ListRow } from '../../src/shared/lists.ts';
+import type { NewAccount } from '../../src/shared/settings.ts';
 
 export const root = join(import.meta.dirname, '..', '..');
 
@@ -20,6 +24,14 @@ declare global {
   var macmail: Bridge;
   /** Only in builds with test hooks, in the main process. */
   var setDemoServer: (account: string, isRunning: boolean) => Promise<DemoServer>;
+  var testEngine: Pick<EngineClient, 'request'>;
+  /** Every notification of the system that was shown. */
+  var testNotices: Notification[];
+  var testMailNotices: Notification[];
+  /** Every message that was printed, as a PDF in base64. */
+  var testPrints: string[];
+  /** The number at the icon in the Dock. */
+  var testBadge: number;
 }
 
 export function launchApp(userData: string, ...args: string[]): Promise<ElectronApplication> {
@@ -57,12 +69,65 @@ export async function openSelfTest(app: ElectronApplication): Promise<Page> {
   return opened;
 }
 
+export async function openSettings(app: ElectronApplication): Promise<Page> {
+  const opened = app.waitForEvent('window');
+  await chooseMenuItem(app, 'Settings…');
+  const settings = await opened;
+  await settings.waitForLoadState();
+  return settings;
+}
+
+/** What the settings window can ask for. */
+export const askSettings = <T, V>(
+  settings: Page,
+  work: (macmail: SettingsBridge, value: V) => Promise<T>,
+  value: V,
+): Promise<T> => settings.evaluate(`(${work})(macmail, ${JSON.stringify(value)})`) as Promise<T>;
+
+/** Adds an account of the user without its form, and waits until it is there. Returns its id. */
+export async function addOwnAccount(
+  app: ElectronApplication,
+  window: Page,
+  account: NewAccount,
+  password: string,
+): Promise<string> {
+  const settings = await openSettings(app);
+  const problems = await askSettings(
+    settings,
+    (macmail, { account, password }) => macmail.addAccount(account, password),
+    { account, password },
+  );
+  expect(problems).toEqual([]);
+  await settings.close();
+  let id = '';
+  await expect
+    .poll(async () => {
+      const all = await window.evaluate(() => macmail.accounts());
+      const found = all.find(({ address }) => address === account.address);
+      id = found?.id ?? '';
+      return found?.status.state;
+    })
+    .toBe('up-to-date');
+  return id;
+}
+
 /** Starts or stops the fake server of an account, and says how to reach it. */
 export const setServer = (app: ElectronApplication, account: DemoAccount, isRunning = true) =>
   app.evaluate((_, [id, isOn]) => globalThis.setDemoServer(id, isOn), [
     account,
     isRunning,
   ] as const);
+
+/** Asks the engine itself, also for what only tests can ask. */
+export const engine = <M extends EngineMethod>(
+  app: ElectronApplication,
+  method: M,
+  params: EngineRequests[M]['params'],
+): Promise<EngineRequests[M]['result']> =>
+  app.evaluate((_, [method, params]) => globalThis.testEngine.request(method, params), [
+    method,
+    params,
+  ] as const) as Promise<EngineRequests[M]['result']>;
 
 /** Does something as another mail program of the same account. */
 export async function asOtherProgram<T>(
@@ -81,13 +146,57 @@ export async function asOtherProgram<T>(
 export const deliver = (app: ElectronApplication, account: DemoAccount, raw: string) =>
   asOtherProgram(app, account, (client) => client.append('INBOX', Buffer.from(raw)));
 
-/** The subjects of a folder as a window sees them, newest first. */
-export const subjects = (window: Page, account: DemoAccount, folder: string) =>
+/** Puts messages into any folder of the server, as they would have come at that time. */
+export const appendTo = (
+  app: ElectronApplication,
+  account: DemoAccount,
+  path: string,
+  mails: readonly string[],
+  { flags = [], date = Date.now() }: { flags?: string[]; date?: number } = {},
+) =>
+  asOtherProgram(app, account, async (client) => {
+    for (const mail of mails) await client.append(path, Buffer.from(mail), flags, new Date(date));
+  });
+
+/** What the server has in a folder. */
+export const onServer = (app: ElectronApplication, account: DemoAccount, path: string) =>
+  asOtherProgram(app, account, async (client) => {
+    await client.mailboxOpen(path);
+    const found: { subject: string; flags: string[] }[] = [];
+    for await (const { envelope, flags } of client.fetch('1:*', { envelope: true, flags: true })) {
+      found.push({ subject: envelope?.subject ?? '', flags: [...(flags ?? [])] });
+    }
+    return found;
+  });
+
+/**
+ * Chooses from the next small menu that opens, such as that of a message. A test cannot reach the
+ * system's menu, so it does not open.
+ */
+export const chooseFromMenu = (app: ElectronApplication, label: string) =>
+  app.evaluate(({ Menu }, label) => {
+    const { popup } = Menu.prototype;
+    Menu.prototype.popup = function (options) {
+      Menu.prototype.popup = popup;
+      const item = this.items.find((one) => one.label === label);
+      if (item?.enabled) item.click();
+      options?.callback?.();
+    };
+  }, label);
+
+/** The messages of a folder as a window sees them, a row for each, newest first. */
+export const messagesIn = (window: Page, account: string, folder: string): Promise<ListRow[]> =>
   window.evaluate(
-    async ([id, path]) =>
-      (await macmail.page(id, path, 0, 1_000)).messages.map(({ subject }) => subject),
+    async ([account, folder]) => {
+      const query = { account, folder, text: null, isEverywhere: false, isByConversation: false };
+      const ids = await macmail.list({ ...query, filters: [], found: [], kept: [] });
+      return macmail.rows(ids.map((id) => [id].flat()));
+    },
     [account, folder] as const,
   );
+
+export const subjects = async (window: Page, account: DemoAccount, folder: string) =>
+  (await messagesIn(window, account, folder)).map(({ subject }) => subject);
 
 export async function upToDate(window: Page): Promise<void> {
   await expect
@@ -104,13 +213,8 @@ export async function idOf(window: Page, account: DemoAccount, subject: string):
   let id: number | undefined;
   await expect
     .poll(async () => {
-      id = await window.evaluate(
-        async ([account, subject]) =>
-          (await macmail.page(account, 'INBOX', 0, 1_000)).messages.find(
-            (one) => one.subject === subject,
-          )?.id,
-        [account, subject] as const,
-      );
+      const all = await messagesIn(window, account, 'INBOX');
+      id = all.find((one) => one.subject === subject)?.id;
       return id;
     })
     .toBeDefined();
@@ -142,6 +246,20 @@ export async function openFolder(window: Page, account: DemoAccount, name: strin
   await expect(window.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
 }
 
+/** Turns `Organize by Conversation` on or off. */
+export async function organize(app: ElectronApplication, isOn: boolean): Promise<void> {
+  const isChecked = () =>
+    app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('organize')?.checked);
+  if ((await isChecked()) !== isOn) await chooseMenuItem(app, 'Organize by Conversation');
+  await expect.poll(isChecked).toBe(isOn);
+}
+
+/** The main window for a test about single messages: the Inbox of one account, a row for each. */
+export async function showSingleMessages(app: ElectronApplication, window: Page): Promise<void> {
+  await openFolder(window, 'demo-gmail', 'Inbox');
+  await organize(app, false);
+}
+
 /**
  * Presses keys the way the system does: the page hears them first, and then the menu bar. A Mac does
  * not pass keys that no keyboard made on to the menu bar, so there this chooses the item itself.
@@ -158,25 +276,38 @@ export async function press(
       if (!contents) throw new Error('No window has the keyboard');
       if (isMac) {
         await contents.executeJavaScript(`globalThis.isTaken = new Promise((resolve) => {
-          addEventListener('keydown', (event) => resolve(event.defaultPrevented), { once: true });
-          // Keys that are pressed inside a frame are not heard here.
+          // Before anybody else, because whoever takes a key can keep it from the others.
+          const heard = (event) => setTimeout(() => resolve(event.defaultPrevented));
+          const options = { once: true, capture: true };
+          addEventListener('keydown', heard, options);
+          // Keys that are pressed in the frame in which mail is written are heard only there.
+          for (const { contentDocument: inside } of document.querySelectorAll('iframe')) {
+            inside?.defaultView.addEventListener('keydown', heard, options);
+          }
+          // Keys that are pressed inside a message are not heard here.
           setTimeout(() => resolve(false), 300);
         }); undefined`);
       }
       contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...modifiers] });
       contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...modifiers] });
       if (!isMac || (await contents.executeJavaScript('isTaken'))) return;
-      const names: Record<string, string> = { cmdorctrl: command, ctrl: 'control' };
+      const names = new Map([
+        ['cmdorctrl', command],
+        ['commandorcontrol', command],
+        ['ctrl', 'control'],
+      ]);
       const inOrder = (keys: string[]) =>
         keys
-          .map((key) => names[key.toLowerCase()] ?? key.toLowerCase())
+          .map((key) => names.get(key.toLowerCase()) ?? key.toLowerCase())
           .sort()
           .join();
       const wanted = inOrder([...modifiers, keyCode]);
       const items = Menu.getApplicationMenu()?.items.flatMap(({ submenu }) => submenu?.items ?? []);
       const item = items?.find((one) => inOrder(one.accelerator?.split('+') ?? []) === wanted);
       if (!item?.enabled) throw new Error(`Nothing takes ${wanted}`);
-      item.click({ triggeredByAccelerator: true });
+      // What is the system's own there does nothing when it is chosen like this.
+      if (item.role === 'paste') contents.paste();
+      else item.click({ triggeredByAccelerator: true });
     },
     { keyCode, modifiers, isMac, command },
   );
@@ -184,3 +315,24 @@ export async function press(
 
 /** The Command key on a Mac, and the Control key elsewhere. */
 export const command = process.platform === 'darwin' ? 'meta' : 'control';
+
+/** The keys that move the cursor in a text. On a Mac, Home and End only scroll. */
+export const cursorTo =
+  process.platform === 'darwin'
+    ? ({ lineEnd: 'Meta+ArrowRight', start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' } as const)
+    : ({ lineEnd: 'End', start: 'Control+Home', end: 'Control+End' } as const);
+
+/** Resolves when there is a new one. */
+export async function killEngine(app: ElectronApplication): Promise<void> {
+  const processId = () =>
+    app.evaluate(
+      ({ app }) => app.getAppMetrics().find(({ name }) => name === 'MacMail engine')?.pid,
+    );
+  const before = await processId();
+  if (before === undefined) throw new Error('The engine is not running');
+  process.kill(before, 'SIGKILL');
+  // After some stops in a row the app waits longer and longer before it starts another.
+  await expect
+    .poll(async () => ![before, undefined].includes(await processId()), { timeout: 30_000 })
+    .toBe(true);
+}

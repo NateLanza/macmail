@@ -1,5 +1,8 @@
 /** What windows know about mail, as plain data that can be sent between processes. */
 
+import type { DraftChange } from './drafts.ts';
+import type { OutboxMessage } from './outbox.ts';
+
 export const folderRoles = [
   'inbox',
   'all',
@@ -59,6 +62,8 @@ export interface MessageSummary {
   hasAttachments: boolean;
   /** In bytes, attachments included. */
   size: number;
+  /** What became of it, when this app has sent it. */
+  sending?: OutboxMessage;
 }
 
 export interface MessagePage {
@@ -109,6 +114,24 @@ export interface MessageDetails extends MessageSummary {
   downloaded: boolean;
 }
 
+/** A message that has come into the Inbox of an account. */
+export interface NewMessage {
+  id: number;
+  account: string;
+  from: Address[];
+  subject: string;
+}
+
+/** Messages that came in at a time and are unread, newest first. */
+export interface NewMail {
+  messages: NewMessage[];
+  /** They came while the app was closed or had no connection. */
+  isAfterGap: boolean;
+}
+
+/** What to go to for a notification: its message, or the newest that it is about. */
+export type NewMailTarget = Pick<NewMessage, 'id' | 'account'>;
+
 /** What a user can do with messages in the folder they are looking at. */
 export type MailAction =
   | {
@@ -141,6 +164,8 @@ export interface Account {
   /** What the user calls it. */
   name: string;
   address: string;
+  /** All that the user writes from, in small letters and spelled as they are in sent mail. */
+  aliases?: string[];
   status: AccountStatus;
 }
 
@@ -194,6 +219,7 @@ export type MailEvent =
   | ({ type: 'changed' } & ChangedEvent)
   | ({ type: 'status' } & StatusEvent)
   | ({ type: 'change-failed' } & ChangeFailedEvent)
+  | ({ type: 'draft' } & DraftChange)
   /**
    * Everything has to be read again: the background process was started anew, or the demo mail was
    * reset. After a reset an id can stand for another message, so `sameIds` is false and what a

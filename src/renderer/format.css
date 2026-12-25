@@ -1,0 +1,93 @@
+/* The toolbar above a text that is written, and its question for a link. */
+
+.format {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+
+.format .buttons {
+  display: flex;
+  gap: 1px;
+  align-items: center;
+}
+
+.format button {
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 2px 5px;
+}
+
+.format button[aria-pressed="true"] {
+  background: var(--idle);
+  color: var(--mark);
+}
+
+.format select {
+  height: 26px;
+  font: inherit;
+  color: inherit;
+}
+
+.choice-of-words select {
+  width: 100%;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas);
+}
+
+.choice-of-words.font {
+  width: 128px;
+}
+
+.choice-of-words + .choice-of-words {
+  margin-inline-start: 4px;
+}
+
+/* The drawing is what is seen, and the menu of the system lies over it. */
+.choice-of {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+}
+
+.choice-of:hover {
+  background: var(--hover);
+}
+
+.choice-of:has(select:focus-visible) {
+  outline: 2px solid var(--mark);
+}
+
+.choice-of select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+
+.choice-of option {
+  background: var(--canvas);
+  color: var(--text);
+}
+
+.ink {
+  position: absolute;
+  inset: auto 6px 3px;
+  height: 3px;
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px light-dark(#0000001f, #ffffff66);
+}
+
+.answers .other-answer {
+  margin-inline-end: auto;
+}

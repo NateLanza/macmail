@@ -17,6 +17,7 @@ const shop: Person = { name: 'Paper & Thread', address: 'orders@paper-thread.exa
 const library: Person = { name: 'Town Library', address: 'desk@library.example' };
 const weekly: Person = { name: 'Harbour Weekly', address: 'news@harbour.example' };
 const digest: Person = { name: 'Type Digest', address: 'digest@type.example' };
+const prints: Person = { name: 'Small Press Prints', address: 'news@small-press.example' };
 const hosting: Person = { name: 'Cloudberry Hosting', address: 'billing@cloudberry.example' };
 const prize: Person = { name: 'PRIZE OFFICE', address: 'winner@lucky.test' };
 
@@ -259,6 +260,20 @@ export const gmailConversations: readonly Conversation[] = [
     'Borrowed punctuation',
   ]),
 ];
+
+/** Its pictures are on the web server at this address, and not in the message. */
+export const picturesFrom = (address: string): Conversation =>
+  one('New prints this month', {
+    from: prints,
+    hoursAgo: 60,
+    text: 'Three new prints are in the shop: a poster, a set of cards and a banner.',
+    html:
+      `<img src="${address}/banner.png" width="600" height="160" alt="">` +
+      '<h2>Three new prints</h2><p>A poster, a set of cards and a banner. All of them are ' +
+      'printed by hand.</p>' +
+      `<p><img src="${address}/poster.png" width="180" height="240" alt="The poster"> ` +
+      `<img src="${address}/cards.png" width="180" height="240" alt="The cards"></p>`,
+  });
 
 export const zohoConversations: readonly Conversation[] = [
   {

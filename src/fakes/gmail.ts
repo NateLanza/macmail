@@ -1,6 +1,8 @@
 import type { StorageNamespace } from 'imapkit';
+import { gmailReports } from './bounceReports.ts';
 import { gmailDemoMail, gmailUser } from './demoMail.ts';
 import { allMail, gmailRules, spam, starred, trash } from './gmailRules.ts';
+import { gmailThreads } from './gmailThreads.ts';
 import {
   type FakeMessage,
   type FakeOptions,
@@ -67,12 +69,18 @@ function buildState(mail: readonly FakeMessage[]): FakeState {
   return { storage, lastMessageId: id.toString() };
 }
 
+export interface GmailOptions extends FakeOptions {
+  /** Whether it puts its own Message-ID in place of the mail program's, and keeps the old one. */
+  replacesId?: boolean;
+}
+
 /**
  * A mail server on this computer that behaves like Gmail. Labels a mail program could change with
  * X-GM-LABELS are not modelled: only copying, moving and deleting change them.
  */
-export async function startGmailFake(options: FakeOptions): Promise<FakeServer> {
-  const state = options.state ?? buildState(options.mail ?? gmailDemoMail(options.now()));
+export async function startGmailFake(options: GmailOptions): Promise<FakeServer> {
+  const mail = options.mail ?? gmailDemoMail(options.now(), options.pictures);
+  const state = options.state ?? buildState(mail);
   const plugins = [
     'UNSELECT',
     'NAMESPACE',
@@ -90,8 +98,11 @@ export async function startGmailFake(options: FakeOptions): Promise<FakeServer> 
     'SASL-IR',
     'AUTH=PLAIN',
     gmailRules,
+    gmailThreads,
   ];
-  const { server, fake } = await startServer(gmailUser.address, plugins, state, options);
+  const { replacesId = false } = options;
+  const sending = { copiesTo: '[Gmail]/Sent Mail', replacesId, writeReports: gmailReports };
+  const { server, fake } = await startServer(gmailUser.address, plugins, state, options, sending);
   const ids = server.storeState('x-gm-ext-1', () => ({ highest: firstMessageId }));
   return {
     ...fake,

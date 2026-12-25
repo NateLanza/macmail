@@ -15,7 +15,8 @@ import {
 } from './overlay.ts';
 import { transaction } from './schema.ts';
 
-export type ActionName = MailAction['type'] | 'undo';
+/** An errand is what the app itself does to a message, such as marking it as answered. */
+export type ActionName = MailAction['type'] | 'undo' | 'errand';
 
 /** What makes a message the same one, whatever its number. */
 export interface Identity {
@@ -25,6 +26,12 @@ export interface Identity {
   headerId: string | null;
   size: number;
   date: number;
+}
+
+/** Enough to find a message again after the cache was made anew. */
+export interface MessageReference extends Identity {
+  /** Where it was. It can have been moved since. */
+  path: string;
 }
 
 /** A message as the user sees it, with the changes that wait. */
@@ -94,6 +101,46 @@ export class ChangeList {
       paths: new Set(places.map(({ path }) => String(path))),
       flags: readFlags(places[0]?.flags),
     };
+  }
+
+  /**
+   * The message that this was, if the cache has it. Of several that are alike, such as copies in
+   * two folders, the one that is still where it was.
+   */
+  find(account: string, message: MessageReference): SeenMessage | undefined {
+    const { gmailId, headerId, size, date, path } = message;
+    const rows =
+      gmailId !== null
+        ? this.#database
+            .prepare('SELECT id FROM messages WHERE account = ? AND gmail_id = ?')
+            .all(account, gmailId)
+        : this.#database
+            .prepare(`
+              SELECT id FROM messages
+              WHERE account = ?1 AND gmail_id IS NULL AND header_id IS ?2 AND size = ?3
+                AND (header_id IS NOT NULL OR date = ?4)
+              ORDER BY date = ?4 DESC, id`)
+            .all(account, headerId, size, date);
+    const seen = rows.flatMap(({ id }) => this.look(Number(id)) ?? []);
+    return seen.find(({ paths }) => paths.has(path)) ?? seen[0];
+  }
+
+  /** Whether the server has not confirmed all that was asked for about the message. */
+  isWaiting(messageId: number): boolean {
+    const row = this.#database
+      .prepare('SELECT 1 FROM changes WHERE message_id = ? AND is_done = 0 LIMIT 1')
+      .get(messageId);
+    return row !== undefined;
+  }
+
+  /** Whether changes wait that take place in one of these folders or bring something there. */
+  isWaitingIn(account: string, paths: readonly string[]): boolean {
+    const row = this.#database
+      .prepare(`
+        SELECT 1 FROM changes, json_each(?2) AS wanted
+        WHERE account = ?1 AND is_done = 0 AND wanted.value IN (changes.path, target) LIMIT 1`)
+      .get(account, JSON.stringify(paths));
+    return row !== undefined;
   }
 
   /** Returns the ids of the new changes, in the same order. */
@@ -381,7 +428,7 @@ export class ChangeList {
 
   /** What a move leaves behind is a message of its own. The one that moved keeps its id. */
   #duplicate(messageId: number): number | bigint {
-    return this.#database
+    const { lastInsertRowid } = this.#database
       .prepare(`
         INSERT INTO messages (
           account, gmail_id, date, size, has_attachments, subject, sender, recipients, cc, bcc,
@@ -391,7 +438,13 @@ export class ChangeList {
           account, NULL, date, size, has_attachments, subject, sender, recipients, cc, bcc,
           reply_to, sent_at, header_id, in_reply_to, reference_ids
         FROM messages WHERE id = ?`)
-      .run(messageId).lastInsertRowid;
+      .run(messageId);
+    this.#database
+      .prepare(`
+        INSERT INTO conversation_members (message_id, conversation_id)
+        SELECT ?, conversation_id FROM conversation_members WHERE message_id = ?`)
+      .run(lastInsertRowid, messageId);
+    return lastInsertRowid;
   }
 
   #write(account: string, work: () => void): string[] {

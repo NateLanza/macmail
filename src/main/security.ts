@@ -8,7 +8,7 @@ import {
   session,
   type WebContents,
 } from 'electron';
-import { eventChannels } from '../shared/bridge.ts';
+import { eventChannels, measuringFrame, pages, writingFrame } from '../shared/bridge.ts';
 import { openLinksOutside } from './links.ts';
 import { type MessagePages, messageOrigin } from './messagePages.ts';
 
@@ -20,17 +20,57 @@ const contentTypes: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
 };
 
-const contentSecurityPolicy = [
-  "default-src 'none'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self'",
-  // The frame that shows a message. Its own policy is in messagePages.ts.
-  `frame-src ${messageOrigin}`,
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join('; ');
+const policyFor = (frames: string) =>
+  [
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self'",
+    `frame-src ${frames}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+
+const contentSecurityPolicy = policyFor("'none'");
+
+const measuringFrameAddress = `${windowOrigin}/${measuringFrame}`;
+const writingFrameAddress = `${windowOrigin}/${writingFrame}`;
+/** The pages that have a text to write. In the settings that is a signature. */
+const withText: readonly string[] = [pages.writing, pages.settings];
+
+/**
+ * The text that is being written is edited in a frame of its own. The page around it does all the
+ * work, so nothing in the frame can run: neither by this policy, nor by the `sandbox` in it. The
+ * style sheets of a quote and the pictures of the message are allowed there, and nowhere else.
+ */
+const policies: Record<string, string> = {
+  // The message is put together in documents that no window shows, and they have this policy too.
+  ...Object.fromEntries(
+    withText.map((page) => [
+      page,
+      `${policyFor(writingFrameAddress)}; style-src-attr 'unsafe-inline'`,
+    ]),
+  ),
+  [writingFrame]: closedFrame('data: blob:'),
+  // The frame that shows a message has its own policy in messagePages.ts. The other one shows
+  // nothing: the page lays the same message out in it to see how high that is.
+  [pages.main]: policyFor(`${messageOrigin} ${measuringFrameAddress}`),
+  [measuringFrame]: closedFrame('data:'),
+};
+
+/** For a frame that the page around it can reach into, and in which nothing runs. */
+function closedFrame(pictures: string): string {
+  return [
+    "default-src 'none'",
+    "style-src 'self' 'unsafe-inline'",
+    `img-src ${pictures}`,
+    "base-uri 'none'",
+    "form-action 'none'",
+    `frame-ancestors ${windowOrigin}`,
+    'sandbox allow-same-origin',
+  ].join('; ');
+}
 
 /** Must run before the app is ready. */
 export function registerWindowScheme(): void {
@@ -54,9 +94,13 @@ export function closeChromiumNetwork(): void {
  * come from `app://macmail`, a message comes from `app://message` into its frame, and every other
  * address is refused in the main process, whatever a page asks for.
  */
-export function protectWindows(windowFiles: string, messages: MessagePages): void {
+export function protectWindows(
+  windowFiles: string,
+  messages: MessagePages,
+  onMailLink: (link: string) => void,
+): void {
   protectSession(session.defaultSession, windowFiles, messages);
-  app.on('web-contents-created', (_, contents) => protectContents(contents, messages));
+  app.on('web-contents-created', (_, contents) => protectContents(contents, messages, onMailLink));
 }
 
 function protectSession(target: Session, windowFiles: string, messages: MessagePages): void {
@@ -65,7 +109,11 @@ function protectSession(target: Session, windowFiles: string, messages: MessageP
     return url.host === 'message' ? messages.answer(request.url) : serve(url, windowFiles);
   });
   target.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isWindowAddress(details.url) && !isMessageFrame(details, messages) });
+    const isPrint =
+      details.resourceType === 'mainFrame' &&
+      messages.isPrintedIn(details.webContentsId, details.url);
+    const isRight = isWindowAddress(details.url) || isMessageFrame(details, messages) || isPrint;
+    callback({ cancel: !isRight });
   });
   target.on('will-download', (event) => event.preventDefault());
   // macOS brings its own spelling checker. Elsewhere Electron downloads a dictionary from a Google
@@ -86,7 +134,11 @@ function isMessageFrame(details: OnBeforeRequestListenerDetails, messages: Messa
   );
 }
 
-function protectContents(contents: WebContents, messages: MessagePages): void {
+function protectContents(
+  contents: WebContents,
+  messages: MessagePages,
+  onMailLink: (link: string) => void,
+): void {
   // WebRTC sends UDP packets without resolving an address first, so the network rule above does
   // not stop them. This setting does, in every frame of the page.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -97,10 +149,22 @@ function protectContents(contents: WebContents, messages: MessagePages): void {
   contents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return;
     const isByWindow = event.initiator != null && event.initiator.parent === null;
-    if (!isByWindow || !messages.isShownIn(contents.id, event.url)) event.preventDefault();
+    const page = contents.getURL();
+    const isText =
+      event.url === writingFrameAddress &&
+      withText.some((name) => page === `${windowOrigin}/${name}`);
+    const isMeasuring =
+      event.url === measuringFrameAddress && page === `${windowOrigin}/${pages.main}`;
+    if (!isByWindow || !(isText || isMeasuring || messages.isShownIn(contents.id, event.url))) {
+      event.preventDefault();
+    }
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  openLinksOutside(contents, (address) => contents.send(eventChannels.onLinkTarget, address));
+  openLinksOutside(
+    contents,
+    (target) => contents.send(eventChannels.onLinkTarget, target),
+    onMailLink,
+  );
   const { id } = contents;
   contents.once('destroyed', () => messages.forget(id));
 }
@@ -116,7 +180,10 @@ async function serve(url: URL, windowFiles: string): Promise<Response> {
   if (url.host !== 'macmail' || !type || !/^[\w-]+(\.[\w-]+)+$/.test(name)) return notFound();
   try {
     return new Response(new Uint8Array(await readFile(join(windowFiles, name))), {
-      headers: { 'content-type': type, 'content-security-policy': contentSecurityPolicy },
+      headers: {
+        'content-type': type,
+        'content-security-policy': policies[name] ?? contentSecurityPolicy,
+      },
     });
   } catch {
     return notFound();

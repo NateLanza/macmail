@@ -1,120 +1,6 @@
-:root {
-  color-scheme: light dark;
-
-  --canvas: light-dark(#ffffff, #1e1e20);
-  --side: light-dark(#f2f2f4, #28282b);
-  --line: light-dark(#d9d9de, #3c3c40);
-  --text: light-dark(#1d1d1f, #f2f2f4);
-  --soft: light-dark(#59595e, #b0b0b7);
-  --hover: light-dark(#e6e6ea, #38383c);
-  /* What is selected while the keyboard is elsewhere. */
-  --idle: light-dark(#dcdce0, #3f3f44);
-  --flag: light-dark(#b84a00, #ffa53d);
-  --danger: light-dark(#b3150a, #ff8a80);
-  /* Any color can be the system's, so its lightness is held where white text can be read on it, and
-     where a mark or a line of it can be seen on the canvas. */
-  --own-accent: var(--system-accent, AccentColor);
-  --accent: oklch(from var(--own-accent) min(l, 0.52) c h);
-  --mark: light-dark(
-    oklch(from var(--own-accent) min(l, 0.55) c h),
-    oklch(from var(--own-accent) max(l, 0.7) c h)
-  );
-  --on-accent: #ffffff;
-  --bar: 52px;
-
-  font:
-    13px / 1.4 system-ui,
-    sans-serif;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  overflow: hidden;
-  background: var(--canvas);
-  color: var(--text);
-  cursor: default;
-  user-select: none;
-}
-
-h1,
-h2,
-p,
-ul,
-pre {
-  margin: 0;
-  padding: 0;
-}
-
-:focus-visible {
-  outline: 2px solid var(--mark);
-}
-
-button,
-input {
-  font: inherit;
-  color: inherit;
-}
-
-button {
-  flex: none;
-  padding: 2px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--canvas);
-}
-
-button:where(.quiet, .buttons *) {
-  padding: 2px 6px;
-  border-color: transparent;
-  background: none;
-}
-
-button:where(:hover) {
-  background: var(--hover);
-}
-
-button:where([aria-disabled="true"]) {
-  background: none;
-  opacity: 0.4;
-}
-
-.icon {
-  flex: none;
-  width: var(--icon, 16px);
-  height: var(--icon, 16px);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.is-hidden {
-  visibility: hidden;
-}
-
-.for-screen-readers {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-
-/* For what is mostly over before anyone could read it. */
-.is-late {
-  animation: appear 0s 0.5s both;
-}
-
-@keyframes appear {
-  from {
-    visibility: hidden;
-  }
-}
+@import "./base.css";
+@import "./conversation.css";
+@import "./outbox.css";
 
 /* The panes */
 
@@ -128,6 +14,7 @@ button:where([aria-disabled="true"]) {
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  container: content / inline-size;
 }
 
 .panes {
@@ -207,6 +94,12 @@ button:where([aria-disabled="true"]) {
   --icon: 14px;
 }
 
+button.account-status {
+  margin-inline-start: -6px;
+  padding: 0 6px;
+  color: var(--danger);
+}
+
 progress {
   display: block;
   width: 100%;
@@ -215,7 +108,7 @@ progress {
   accent-color: var(--mark);
 }
 
-[role="group"] + [role="group"] > .account {
+[role="group"]:not(:first-child) > .account {
   padding-top: 16px;
 }
 
@@ -339,6 +232,21 @@ progress {
   padding: 5px 6px;
 }
 
+/* In a small window all buttons stay, closer to each other. */
+@container content (width < 780px) {
+  .toolbar {
+    gap: 5px;
+  }
+
+  .buttons {
+    gap: 0;
+  }
+
+  .buttons button {
+    padding-inline: 2px;
+  }
+}
+
 .is-checking .icon-check {
   animation: turn 0.8s linear infinite;
 }
@@ -380,26 +288,6 @@ progress {
   pointer-events: none;
 }
 
-input[type="search"],
-input[type="text"] {
-  width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--canvas);
-  appearance: none;
-}
-
-input[type="search"] {
-  padding-inline: 27px 6px;
-}
-
-input::placeholder {
-  color: var(--soft);
-  opacity: 1;
-}
-
 /* What went wrong */
 
 .banner p {
@@ -410,10 +298,6 @@ input::placeholder {
   border-bottom: 1px solid var(--line);
 }
 
-.icon-warning {
-  color: var(--danger);
-}
-
 .banner p > span {
   flex: 1;
   overflow-wrap: anywhere;
@@ -422,6 +306,60 @@ input::placeholder {
 .problems {
   max-height: 102px;
   overflow: hidden auto;
+}
+
+/* What of the list is shown */
+
+.filters {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  /* Whole pixels, so that the list below shows whole rows. */
+  line-height: 16px;
+}
+
+.filters [role="group"] {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: -6px;
+}
+
+.filters [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.filters p {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--soft);
+}
+
+.show-all {
+  flex: none;
+  align-self: start;
+  margin-inline-end: -6px;
+  padding-block: 0;
+  color: var(--mark);
+}
+
+/* What the servers have beyond the results of a search */
+
+.server-search {
+  flex: none;
+  max-height: 40%;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  overflow: hidden auto;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+}
+
+.server-search button {
+  color: var(--text);
 }
 
 /* The list */
@@ -581,6 +519,20 @@ input::placeholder {
 
 .is-unread .who {
   font-weight: 700;
+}
+
+.thread-count {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--idle);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.row.is-selected .thread-count {
+  outline: 1px solid var(--soft);
 }
 
 .row time {
@@ -746,15 +698,79 @@ input::placeholder {
 }
 
 .remote {
+  display: flex;
   flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
   padding: 5px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--soft);
 }
 
+.remote-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.remote button {
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
 .message {
+  position: relative;
   flex: 1;
   min-height: 0;
+}
+
+.message-frame,
+.measuring-frame {
+  border: none;
+  zoom: var(--zoom);
+}
+
+.message-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* For a moment, so that a bar that is not needed goes. `measuring.ts` says why. */
+.message.is-settling {
+  overflow: hidden;
+}
+
+.message.is-settling .message-frame {
+  height: calc(150% + 200px);
+}
+
+/* The message is laid out in it as in the other frame, so that its height can be measured. */
+.measuring-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100px;
+  visibility: hidden;
+}
+
+.paper,
+.scroll-bar-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100px;
+  overflow: scroll;
+  visibility: hidden;
+}
+
+.paper {
+  overflow: hidden;
+  --zoom: 1;
 }
 
 .headers,
@@ -813,15 +829,26 @@ input::placeholder {
   left: 0;
   z-index: 2;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
   pointer-events: none;
+}
+
+/* The place itself has no width for them to take a part of. */
+.notice-place > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  max-width: 80%;
 }
 
 .notice {
   display: flex;
   gap: 12px;
   align-items: center;
-  max-width: 80%;
+  max-width: 100%;
   padding: 6px 8px 6px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -835,55 +862,7 @@ input::placeholder {
   text-overflow: ellipsis;
 }
 
-/* Questions */
-
-dialog {
-  width: 380px;
-  max-width: 90vw;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--side);
-  color: var(--text);
-  box-shadow: 0 8px 30px rgb(0 0 0 / 0.3);
-}
-
-dialog::backdrop {
-  background: rgb(0 0 0 / 0.2);
-}
-
-.dialog-title {
-  margin-bottom: 6px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-dialog .error {
-  margin-top: 8px;
-  color: var(--danger);
-}
-
-.answers {
-  display: flex;
-  gap: 8px;
-  justify-content: end;
-  margin-top: 18px;
-}
-
-.answers button {
-  min-width: 76px;
-  padding: 4px 14px;
-}
-
-.answers .main-answer {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.answers .dangerous {
-  color: var(--danger);
-}
+/* Choosing a folder */
 
 .choices {
   position: relative;
@@ -917,4 +896,70 @@ dialog .error {
   color: var(--on-accent);
   --mark: var(--on-accent);
   --soft: var(--on-accent);
+}
+
+/* The name of a folder */
+
+.name-folder label {
+  display: block;
+  margin-top: 10px;
+  color: var(--soft);
+}
+
+.name-folder input {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.name-folder select {
+  display: block;
+  margin-top: 2px;
+  width: 100%;
+  height: 28px;
+}
+
+/* Drafts that the server does not have yet */
+
+.drafts-here {
+  flex: none;
+  max-height: 40%;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--line);
+  overflow: hidden auto;
+}
+
+.drafts-here h2 {
+  padding: 0 8px 4px;
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.drafts-here ul {
+  list-style: none;
+}
+
+.drafts-here button {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  text-align: start;
+}
+
+.drafts-here bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drafts-here .who {
+  flex: 0 1 auto;
+  max-width: 50%;
+  font-weight: 600;
+}
+
+.drafts-here .subject {
+  flex: 1;
+  color: var(--soft);
 }

@@ -1,19 +1,21 @@
 /**
  * Builds the main process, the engine, the preload script and the windows' pages into `dist/`. With
- * `--test-hooks`, the whole-app tests can switch the demo servers off and on. The packed app is
- * built without it, and then the code for it is not in the app at all.
+ * `--test-hooks`, the whole-app tests can switch the demo servers off and on, and load a script
+ * into a window that lets them use parts of the page's code. The packed app is built without it,
+ * and then the code for it is not in the app at all.
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import react from '@vitejs/plugin-react';
-import { build, type InlineConfig } from 'vite';
+import { build, type InlineConfig, type Plugin } from 'vite';
 import manifest from '../package.json' with { type: 'json' };
-import { pages } from '../src/shared/bridge.ts';
+import { measuringFrame, pages, writingFrame } from '../src/shared/bridge.ts';
 import { wronglyBundled } from './licenses.ts';
 
 const root = join(import.meta.dirname, '..');
 const dist = join(root, 'dist');
+const withTestHooks = process.argv.includes('--test-hooks');
 
 function git(...args: string[]): string {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -32,7 +34,7 @@ function nodeBundle(name: 'main' | 'engine', entry: string): InlineConfig {
     logLevel: 'warn',
     define: {
       BUILD_VERSION: JSON.stringify(versionLabel()),
-      TEST_HOOKS: JSON.stringify(process.argv.includes('--test-hooks')),
+      TEST_HOOKS: JSON.stringify(withTestHooks),
     },
     ssr: { noExternal: true, external: ['electron'], target: 'node' },
     build: {
@@ -59,6 +61,36 @@ const preload: InlineConfig = {
   },
 };
 
+/** What Squire asks the page for, which `src/renderer/frameScope.ts` gives it. */
+const squireScope =
+  'document, window, Element, HTMLElement, HTMLAnchorElement, HTMLDivElement, HTMLInputElement, ' +
+  'HTMLLIElement, HTMLOListElement, CharacterData, Text, DocumentFragment, Event';
+
+/**
+ * Squire edits the document of the page that it runs in. The text of a message is in a frame where
+ * no script runs, so the editor has to work from the page around it. This makes a function of its
+ * module, which is given the document of the frame.
+ */
+const squireForFrames: Plugin = {
+  name: 'squire-for-frames',
+  transform(code, id) {
+    if (!id.endsWith('squire-rte/dist/squire-raw.mjs')) return undefined;
+    const [body = '', end] = code.split('var Squire_default = Squire;');
+    // Anything else would be another version of Squire, which somebody has to look at first.
+    if (
+      !end ||
+      /^\s*import\b/m.test(body) ||
+      !/^\s*export \{\s*Squire_default as default\s*\};\s*$/.test(end)
+    ) {
+      throw new Error('Squire is not built as it was, so it cannot be wrapped');
+    }
+    return {
+      code: `export default ({ ${squireScope} }) => {\n${body}\nreturn { Squire, removeZWS };\n};`,
+      map: null,
+    };
+  },
+};
+
 /** The style files that ended up in the app. The bundler does not name those a style imports. */
 const styleFiles = new Set<string>();
 
@@ -67,7 +99,7 @@ const windowPages: InlineConfig = {
   base: './',
   configFile: false,
   logLevel: 'warn',
-  plugins: [react()],
+  plugins: [react(), squireForFrames],
   css: {
     postcss: {
       plugins: [
@@ -91,13 +123,33 @@ const windowPages: InlineConfig = {
     target: 'chrome150',
     modulePreload: false,
     rolldownOptions: {
-      input: Object.values(pages).map((page) => join(root, 'src/renderer', page)),
+      input: [...Object.values(pages), writingFrame, measuringFrame].map((page) =>
+        join(root, 'src/renderer', page),
+      ),
       // One flat folder: the window's address handler serves plain file names only.
       output: {
         entryFileNames: '[name].js',
         chunkFileNames: '[name]-[hash].js',
         assetFileNames: '[name][extname]',
       },
+    },
+  },
+};
+
+/** Built by itself, so that the pages are the same files with and without it. */
+const testHooks: InlineConfig = {
+  root,
+  configFile: false,
+  logLevel: 'warn',
+  plugins: [squireForFrames],
+  build: {
+    outDir: join(dist, 'renderer'),
+    emptyOutDir: false,
+    target: 'chrome150',
+    modulePreload: false,
+    rolldownOptions: {
+      input: join(root, 'src/renderer/testHooks.ts'),
+      output: { entryFileNames: 'testHooks.js' },
     },
   },
 };
@@ -109,6 +161,8 @@ const outputs = await Promise.all([
   build(preload),
   build(windowPages),
 ]);
+// After the pages, whose build empties the folder.
+if (withTestHooks) await build(testHooks);
 
 // The license check trusts the lockfile to say what ships, so what is bundled has to agree.
 const modules = outputs.flat().flatMap((result) => {

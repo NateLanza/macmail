@@ -1,6 +1,6 @@
 /**
- * Checks the packed app: it is built for Apple Silicon, unpacking gives back the same files, and it
- * has none of the code that lets the whole-app tests switch the demo servers off.
+ * Checks the packed app: it is built for Apple Silicon and opens mail links, unpacking gives back
+ * the same files, and it has none of the code that only the whole-app tests use.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -61,12 +61,24 @@ try {
   }
   const program = join(unpacked, `${product.name}.app`, 'Contents', 'MacOS', product.name);
   if (!isAppleSilicon(program)) throw new Error('The program is not built for Apple Silicon');
+  const about = readFileSync(
+    join(unpacked, `${product.name}.app`, 'Contents', 'Info.plist'),
+    'utf8',
+  );
+  if (!/<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>mailto<\/string>/.test(about)) {
+    throw new Error('The app does not say that it opens mail links');
+  }
   const code = readFileSync(
     join(unpacked, `${product.name}.app`, 'Contents', 'Resources', 'app.asar'),
   );
   // The first name shows that this looks in the right place.
   if (!code.includes('resetDemo')) throw new Error('The code of the app was not found');
-  for (const name of ['setDemoServer', 'demo-servers-off', 'servers-off']) {
+  const forTests = [
+    ...['setDemoServer', 'demo-servers-off', 'servers-off', 'testHooks'],
+    ...['testSend', 'testFaults', 'testTaken', 'testSkip', 'SkippingClock'],
+    ...['testEngine', 'testNotices', 'testMailNotices', 'testPrints', 'testBadge'],
+  ];
+  for (const name of forTests) {
     if (code.includes(name)) throw new Error(`The app has code for tests in it: ${name}`);
   }
   const links = before.filter((line) => line.includes(' link ')).length;

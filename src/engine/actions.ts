@@ -79,6 +79,11 @@ export class Actions {
     return { id: undoId, paths };
   }
 
+  /** Nothing that was done in the account until now can be undone any more. */
+  forget(account: string): void {
+    for (const [id, done] of this.#done) if (done.account === account) this.#done.delete(id);
+  }
+
   /**
    * Takes back what one action changed and nothing else. Undefined when that cannot be done: it
    * was undone before, is too long ago, or was a deletion forever.
@@ -184,7 +189,7 @@ function planner(
  * On Gmail a flag belongs to the message, and All Mail is the one place that another label's
  * coming and going does not take it out of.
  */
-function placeForFlags({ gmailId, paths }: SeenMessage, path: string, roles: Roles): string {
+export function placeForFlags({ gmailId, paths }: SeenMessage, path: string, roles: Roles): string {
   const all = roles.get('all');
   if (gmailId !== null && all !== undefined && paths.has(all)) return all;
   return paths.has(path) ? path : ([...paths][0] ?? path);
