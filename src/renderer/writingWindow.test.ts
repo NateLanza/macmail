@@ -176,7 +176,9 @@ test('closing waits for what is being saved, and says whether all of it is', asy
   await pass(0);
   expect(other.calls.at(-1)).toBe('finishSaving false');
   expect(other.state()).toMatchObject({ isBusy: false });
-  expect(other.state().problem).toContain('stays open until its draft is saved. The disk is full.');
+  expect(other.state().problem).toContain(
+    'kept open, because its draft is not saved. The disk is full.',
+  );
   expect(failures.size).toBe(0);
   expect(state().problem).toBe('');
 });
@@ -424,7 +426,7 @@ test('the notice that a window stays open goes when the draft is saved', async (
   type('new');
   tell({ type: 'save', isClosing: true });
   await pass(0);
-  expect(state().problem).toMatch(/^This window stays open until its draft is saved\./);
+  expect(state().problem).toMatch(/^This window was kept open, because its draft is not saved\./);
   failures.clear();
   await pass(3_000);
   expect(state()).toMatchObject({ problem: '', unsaved: '' });

@@ -25,7 +25,10 @@ interface Options {
 }
 
 /** What a new engine process is told. This is the only way for a password out of the main process. */
-export async function engineSetup(file: SettingsFile, userData: string): Promise<EngineSetup> {
+export async function engineSetup(
+  file: SettingsFile,
+  userData: string,
+): Promise<Omit<EngineSetup, 'openDrafts'>> {
   const { showsDemo } = file.settings;
   const accounts = showsDemo
     ? null

@@ -35,7 +35,7 @@ export class Drafts extends EventEmitter<Events> {
 
   /**
    * Makes an empty draft for a window that opens now. If nothing is saved until the window is
-   * closed, or until `forgetUnchanged`, the draft is thrown away.
+   * closed, or until the next start, the draft is thrown away.
    */
   make(account: string): Draft {
     const from = chooseFrom(this.addresses(account), []);
@@ -49,11 +49,11 @@ export class Drafts extends EventEmitter<Events> {
   }
 
   /**
-   * Throws away what nobody has changed. For the start of the app, when no draft has a window, and
-   * not for the start of this process, which can be another one while the windows stay.
+   * To be called at the start. Throws away what nobody has changed, apart from these, which have a
+   * window: this process can be another one while the windows stay.
    */
-  forgetUnchanged(): void {
-    this.#store.forgetUnchanged();
+  forgetUnchanged(open: readonly number[]): void {
+    this.#store.forgetUnchanged(open);
   }
 
   /** Without a window. Undefined when it is gone. */

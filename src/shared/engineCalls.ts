@@ -62,6 +62,8 @@ export interface EngineSetup {
   /** Null for the demo. */
   accounts: AccountSetup[] | null;
   settings: EngineSettings;
+  /** Those that have a window, which can outlive the process before. */
+  openDrafts: number[];
 }
 
 export interface EngineRequests {
@@ -102,8 +104,6 @@ export interface EngineRequests {
   /** One attachment, or all of them. */
   attachments: { params: { id: number; index: number | null }; result: AttachmentFile[] };
   drafts: { params: null; result: DraftSummary[] };
-  /** When the app starts: throws away the drafts that nobody has changed. */
-  forgetUnchangedDrafts: { params: null; result: null };
   makeDraft: { params: { account: string }; result: Draft };
   /** Starts one from a message. */
   answer: { params: { kind: AnswerKind; id: number }; result: StartedDraft };

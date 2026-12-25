@@ -214,7 +214,8 @@ function setUpWithAccounts() {
       setup: async () => {
         count += 1;
         const settings = { checkEvery: 30, allowsDeletingForever: false };
-        return { directory: `mail ${count}`, accounts: null, settings } satisfies EngineSetup;
+        const directory = `mail ${count}`;
+        return { directory, accounts: null, settings, openDrafts: [] } satisfies EngineSetup;
       },
       onChecked: (line) => told.push(line),
     },

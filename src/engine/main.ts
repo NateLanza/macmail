@@ -78,8 +78,9 @@ function apply(engine: MailEngine, isDemo: boolean): void {
 }
 
 async function start(isNew = false): Promise<Demo | OwnAccounts> {
-  const { directory, accounts } = await begun;
+  const { directory, accounts, openDrafts } = await begun;
   const onEngine = (engine: MailEngine) => {
+    engine.outbox.drafts.forgetUnchanged(openDrafts);
     listen(engine);
     apply(engine, !accounts);
   };
@@ -198,10 +199,6 @@ const handlers: Handlers = {
   source: async ({ id }) => readSource(await (await engine()).body(id)),
   attachments: async ({ id, index }) => readAttachments(await (await engine()).body(id), index),
   drafts: async () => (await drafts()).list().filter(isUsers),
-  forgetUnchangedDrafts: async () => {
-    (await drafts()).forgetUnchanged();
-    return null;
-  },
   makeDraft: async ({ account }) => (await drafts()).make(account),
   answer: async ({ kind, id }) => (await engine()).answer(kind, id),
   openDraft: async ({ id }) => (await engine()).openDraft(id),

@@ -55,9 +55,13 @@ const userData = app.getPath('userData');
 // The self-test needs no accounts, and must not touch the file of a user who has some.
 const settings = reportPath ? undefined : new SettingsFile(userData, vault);
 const engine = new EngineClient(startEngine, tellWindows, {
-  ...(settings && { setup: () => engineSetup(settings, userData) }),
-  onChecked: (line) =>
-    windows.get(pages.settings)?.webContents.send(eventChannels.onCheckLine, line),
+  ...(settings && {
+    setup: async () => ({
+      ...(await engineSetup(settings, userData)),
+      openDrafts: writing.openDrafts(),
+    }),
+  }),
+  onChecked: (line) => openPage(pages.settings)?.webContents.send(eventChannels.onCheckLine, line),
   onOutbox: (event) => sending.heard(event),
   onAlert: (alert, message) => {
     const notice = sending.alert(alert, message);
@@ -70,7 +74,7 @@ const writing = new WritingWindows({
 });
 const sending = new Sending({
   engine,
-  mainWindow: () => windows.get(pages.main),
+  mainWindow: () => openPage(pages.main),
   openMainWindow,
   writing,
 });
@@ -111,7 +115,7 @@ function tellWindows(event: MailEvent): void {
 }
 
 function tellSettings(event: SettingsEvent): void {
-  windows.get(pages.settings)?.webContents.send(eventChannels.onSettingsEvent, event);
+  openPage(pages.settings)?.webContents.send(eventChannels.onSettingsEvent, event);
 }
 
 async function check(id: CheckId, limits: SelfTestLimits): Promise<CheckResult> {
@@ -125,18 +129,26 @@ function finishedResults(): CheckResult[] {
 }
 
 /** Opens a page in a window. Undefined when it has one, which comes forward. */
+/** A window is gone for a moment before it says that it is closed, and using it then throws. */
+function openPage(page: string): BrowserWindow | undefined {
+  const window = windows.get(page);
+  return window?.isDestroyed() ? undefined : window;
+}
+
 function openWindow(
   page: string,
   options: Electron.BrowserWindowConstructorOptions,
 ): BrowserWindow | undefined {
-  const open = windows.get(page);
+  const open = openPage(page);
   if (open) {
     bringForward(open);
     return undefined;
   }
   const window = makeWindow(page, options);
   windows.set(page, window);
-  window.once('closed', () => windows.delete(page));
+  window.once('closed', () => {
+    if (windows.get(page) === window) windows.delete(page);
+  });
   return window;
 }
 
@@ -207,7 +219,7 @@ const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height:
 
 function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();
-  const main = windows.get(pages.main);
+  const main = openPage(pages.main);
   if (main && (window === main || fromAnywhere.some((one) => one === name))) {
     if (window !== main) openMainWindow();
     main.webContents.send(eventChannels.onCommand, { name, isByShortcut });

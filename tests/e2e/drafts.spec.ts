@@ -2,17 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
 import { writingCallNames } from '../../src/shared/bridge.ts';
 import type { DraftSummary } from '../../src/shared/drafts.ts';
 import type { Settings } from '../../src/shared/settings.ts';
 import {
+  askSettings,
   asOtherProgram,
   chooseMenuItem,
   deliver,
   idOf,
   killEngine,
   openFolder,
+  openSettings,
   row,
   setServer,
 } from './app.ts';
@@ -64,6 +67,9 @@ const drafts = (): Promise<DraftSummary[]> => window.evaluate(() => macmail.draf
 /** The text of the only draft, as it is on the disk. */
 const savedText = async (page: Page) =>
   (await ask(page, (macmail) => macmail.startWriting())).draft.fields.text;
+
+const reply = () =>
+  writer(app, () => window.getByRole('button', { name: 'Reply', exact: true }).click());
 
 const windowOf = (part: string) => app.windows().find((one) => one.url().includes(part));
 
@@ -220,7 +226,7 @@ test('a draft that cannot be saved keeps its window, and says so', async () => {
   );
   await close(app, page);
   await expect(page.getByRole('alert')).toContainText(
-    'This window stays open until its draft is saved. The disk is full.',
+    'This window was kept open, because its draft is not saved. The disk is full.',
   );
   await expect(text(page)).toHaveText('Precious');
   // And one can go on.
@@ -694,19 +700,76 @@ test('quitting saves what is open, and the engine may stop while one writes', as
 });
 
 test('a reply that nobody has changed yet outlives a stop of the engine', async () => {
-  await window.getByRole('option').first().click();
-  const page = await writer(app, () =>
-    window.getByRole('button', { name: 'Reply', exact: true }).click(),
-  );
+  await row(window, 'Quiz night moves to Thursday').click();
+  const page = await reply();
   const [before] = await drafts();
-  const subject = await field(page, 'Subject').inputValue();
   await killEngine(app);
-  // The next engine answers this.
   await expect.poll(async () => (await drafts().catch(() => []))[0]?.id).toBe(before?.id);
   await text(page).click();
   await page.keyboard.type('Late');
   await expect.poll(() => savedText(page).catch(() => '')).toContain('Late');
-  // It is still the same draft, which knows what it answers.
-  expect(await drafts()).toMatchObject([{ id: before?.id, subject }]);
   await expect(page.getByRole('alert')).toHaveText('');
+  // It is still the draft that knows what it answers.
+  await send(page);
+  const answered = () =>
+    asOtherProgram(app, 'demo-gmail', async (client) => {
+      await client.mailboxOpen('INBOX');
+      const found = await client.search({ answered: true, subject: 'Quiz night' });
+      return found ? found.length : 0;
+    });
+  await expect.poll(answered, { timeout: 30_000 }).toBe(1);
+});
+
+test.describe('a reply that nobody has changed is not left behind', () => {
+  const engineId = () =>
+    app.evaluate(({ app }) => {
+      const engine = app.getAppMetrics().find(({ name }) => name === 'MacMail engine');
+      return engine?.pid ?? 0;
+    });
+  const left = () => drafts().catch(() => undefined);
+
+  test('when the engine stops as its window closes', async () => {
+    await row(window, 'Quiz night moves to Thursday').click();
+    const page = await reply();
+    expect(await drafts()).toHaveLength(1);
+    const engine = await engineId();
+    process.kill(engine, 'SIGSTOP');
+    await close(app, page);
+    // Now the window waits for the engine to close the draft.
+    await pause(500);
+    process.kill(engine, 'SIGKILL');
+    await expect.poll(left, { timeout: 15_000 }).toEqual([]);
+  });
+
+  test('when its window closes before there is another engine', async () => {
+    await row(window, 'Quiz night moves to Thursday').click();
+    const page = await reply();
+    // After a few stops the app waits before it starts the engine again.
+    for (let count = 0; count < 3; count += 1) await killEngine(app);
+    process.kill(await engineId(), 'SIGKILL');
+    await expect.poll(engineId).toBe(0);
+    await close(app, page);
+    await expect.poll(left, { timeout: 30_000 }).toEqual([]);
+  });
+
+  test('when it was asked for while the accounts change', async () => {
+    const settings = await openSettings(app);
+    const show = (showsDemo: boolean) =>
+      askSettings(settings, (macmail, change) => macmail.changeSettings(change), { showsDemo });
+    await row(window, 'Quiz night moves to Thursday').click();
+    const page = await writer(app, () => window.evaluate(() => macmail.newMessage('demo-gmail')));
+    // This page is slow to save, so the change takes a moment.
+    const isSlow = page.evaluate(() => {
+      const end = Date.now() + 2_500;
+      while (Date.now() < end) {}
+    });
+    const isOver = isSlow.catch(() => {});
+    const changed = show(false);
+    await pause(500);
+    await window.getByRole('button', { name: 'Reply', exact: true }).click();
+    await changed;
+    await isOver;
+    await show(true);
+    await expect.poll(left, { timeout: 15_000 }).toEqual([]);
+  });
 });

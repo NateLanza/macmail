@@ -85,9 +85,13 @@ export class DraftStore {
     this.#database = database;
   }
 
-  /** To be called when no draft has a window. */
-  forgetUnchanged(): void {
-    this.#run(`DELETE FROM drafts WHERE ${isDraft} AND version = 0`);
+  /** Spares those that have a window. */
+  forgetUnchanged(open: readonly number[]): void {
+    this.#run(
+      `DELETE FROM drafts WHERE ${isDraft} AND version = 0
+        AND id NOT IN (SELECT value FROM json_each(?))`,
+      JSON.stringify(open),
+    );
   }
 
   /** What the user writes from with an account, the usual address first. */

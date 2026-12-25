@@ -30,6 +30,8 @@ interface Writer {
   ending: Promise<void> | undefined;
   /** It is saving, and closes when that has worked. */
   isClosing: boolean;
+  /** Everything is saved and the window goes, so it needs its draft no more. */
+  isLeavingDraft: boolean;
   /** Somebody asked for the draft while its window was closing. */
   isWantedAgain: boolean;
   /** Those who wait for the page's answers to `save`, in the order in which it was asked. */
@@ -82,9 +84,8 @@ export class WritingWindows {
     await this.open((await this.#engine.request('openDraft', { id: message })).id);
   }
 
-  /** When the app starts. After a crash there are drafts that had a window, and get one again. */
+  /** After a crash: the drafts that had a window. */
   async openAgain(): Promise<void> {
-    await this.#engine.request('forgetUnchangedDrafts', null);
     const drafts = await this.#engine.request('drafts', null);
     for (const { id, isOpen } of drafts.toReversed()) if (isOpen) await this.open(id);
   }
@@ -138,6 +139,12 @@ export class WritingWindows {
   /** What the user has to look after. */
   showUnsaved(): void {
     for (const { window } of this.#unsaved()) bringForward(window);
+  }
+
+  /** The drafts that a window needs. */
+  openDrafts(): number[] {
+    const needing = [...this.#writers.values()].filter(({ isLeavingDraft }) => !isLeavingDraft);
+    return needing.map(({ draft }) => draft);
   }
 
   isWriting(window: BrowserWindow | null): boolean {
@@ -228,7 +235,9 @@ export class WritingWindows {
 
   async #show(draft: number, answer: Answer | null): Promise<void> {
     while (this.#held) await this.#held.promise;
-    const known = [...this.#writers.values()].find((one) => one.draft === draft);
+    const known = [...this.#writers.values()].find(
+      (one) => one.draft === draft && !one.window.isDestroyed(),
+    );
     if (known) {
       known.isWantedAgain = known.isClosing;
       bringForward(known.window);
@@ -252,6 +261,7 @@ export class WritingWindows {
       isReady: false,
       ending: undefined,
       isClosing: false,
+      isLeavingDraft: false,
       isWantedAgain: false,
       asked: [],
       brokeDownAt: Number.NEGATIVE_INFINITY,
@@ -316,9 +326,13 @@ export class WritingWindows {
     if (writer.isWantedAgain) await this.open(writer.draft);
   }
 
-  /** When this fails, the draft is still saved, and gets its window again at the next start. */
-  async #closeDraft({ draft }: Writer): Promise<void> {
-    await this.#engine.request('closeDraft', { id: draft }).catch(() => {});
+  /**
+   * This fails only when the engine stops. What was written is saved, and has a window again at the
+   * next start of the app. A draft that nobody has changed is thrown away by the next engine.
+   */
+  async #closeDraft(writer: Writer): Promise<void> {
+    writer.isLeavingDraft = true;
+    await this.#engine.request('closeDraft', { id: writer.draft }).catch(() => {});
   }
 
   /** The window goes only after the draft has gone, so whatever fails, the text is there. */

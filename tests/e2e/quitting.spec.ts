@@ -160,7 +160,9 @@ test('a window that cannot save is asked about, and Keep MacMail Open changes no
   // Nothing can be written while the question is open, because it would be lost without a word.
   await expect(other.locator('main')).toHaveAttribute('inert');
   await press(app, 1);
-  await expect(page.getByRole('alert')).toContainText('so this window stays open.');
+  await expect(page.getByRole('alert')).toContainText(
+    'This window was kept open, because its draft is not saved.',
+  );
   await expect(text(page)).toHaveText('The words of Precious, and more');
   await expect(other.locator('main')).not.toHaveAttribute('inert');
   expect(writers()).toHaveLength(2);

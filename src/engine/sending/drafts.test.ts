@@ -689,8 +689,9 @@ test('one that nobody saved is thrown away, and the others say whether they had 
   bench.engine.outbox.removeAllListeners();
   return bench.restart().then(() => {
     // Only the engine is another one. The window of this draft can still be there.
+    drafts().forgetUnchanged([unchanged.id]);
     expect(listed(unchanged.id)).toMatchObject({ isOpen: true });
-    drafts().forgetUnchanged();
+    drafts().forgetUnchanged([]);
     expect(drafts().list()).toMatchObject([
       { id: open, subject: 'Open', isOpen: true, isCopied: false },
       { id: closed, subject: 'Closed', isOpen: false, isCopied: false },
