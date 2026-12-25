@@ -1,6 +1,6 @@
 /**
  * Checks the packed app: it is built for Apple Silicon, unpacking gives back the same files, and it
- * has none of the code that lets the whole-app tests switch the demo servers off.
+ * has none of the code that only the whole-app tests use.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -66,7 +66,7 @@ try {
   );
   // The first name shows that this looks in the right place.
   if (!code.includes('resetDemo')) throw new Error('The code of the app was not found');
-  for (const name of ['setDemoServer', 'demo-servers-off', 'servers-off']) {
+  for (const name of ['setDemoServer', 'demo-servers-off', 'servers-off', 'testHooks']) {
     if (code.includes(name)) throw new Error(`The app has code for tests in it: ${name}`);
   }
   const links = before.filter((line) => line.includes(' link ')).length;

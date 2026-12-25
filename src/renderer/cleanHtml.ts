@@ -65,7 +65,7 @@ export function cleanHtml(html: string, pictures: ReadonlyMap<string, string>): 
     if (isMarked) element.setAttribute('data-remote-picture', '');
 
     const link = element.getAttribute('href');
-    if (link !== null && !isOutsideLink(link)) element.removeAttribute('href');
+    if (link !== null && !outsideLink(link)) element.removeAttribute('href');
   });
 
   return {
@@ -84,6 +84,9 @@ const isStyleSheet = (link: Element) =>
   /\bstylesheet\b/i.test(link.getAttribute('rel') ?? '') &&
   isRemote(link.getAttribute('href') ?? '');
 
-/** Relative addresses lead nowhere in a mail. */
-const isOutsideLink = (address: string) =>
-  URL.canParse(address) && ['http:', 'https:', 'mailto:'].includes(new URL(address).protocol);
+/** The address in full if a mail may lead there. Relative addresses lead nowhere in a mail. */
+export function outsideLink(address: string): string | undefined {
+  if (!URL.canParse(address)) return undefined;
+  const { protocol, href } = new URL(address);
+  return ['http:', 'https:', 'mailto:'].includes(protocol) ? href : undefined;
+}

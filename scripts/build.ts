@@ -1,7 +1,8 @@
 /**
  * Builds the main process, the engine, the preload script and the windows' pages into `dist/`. With
- * `--test-hooks`, the whole-app tests can switch the demo servers off and on. The packed app is
- * built without it, and then the code for it is not in the app at all.
+ * `--test-hooks`, the whole-app tests can switch the demo servers off and on, and load a script
+ * into a window that lets them use parts of the page's code. The packed app is built without it,
+ * and then the code for it is not in the app at all.
  */
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
@@ -14,6 +15,7 @@ import { wronglyBundled } from './licenses.ts';
 
 const root = join(import.meta.dirname, '..');
 const dist = join(root, 'dist');
+const withTestHooks = process.argv.includes('--test-hooks');
 
 function git(...args: string[]): string {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -32,7 +34,7 @@ function nodeBundle(name: 'main' | 'engine', entry: string): InlineConfig {
     logLevel: 'warn',
     define: {
       BUILD_VERSION: JSON.stringify(versionLabel()),
-      TEST_HOOKS: JSON.stringify(process.argv.includes('--test-hooks')),
+      TEST_HOOKS: JSON.stringify(withTestHooks),
     },
     ssr: { noExternal: true, external: ['electron'], target: 'node' },
     build: {
@@ -102,6 +104,23 @@ const windowPages: InlineConfig = {
   },
 };
 
+/** Built by itself, so that the pages are the same files with and without it. */
+const testHooks: InlineConfig = {
+  root,
+  configFile: false,
+  logLevel: 'warn',
+  build: {
+    outDir: join(dist, 'renderer'),
+    emptyOutDir: false,
+    target: 'chrome150',
+    modulePreload: false,
+    rolldownOptions: {
+      input: join(root, 'src/renderer/testHooks.ts'),
+      output: { entryFileNames: 'testHooks.js' },
+    },
+  },
+};
+
 rmSync(dist, { recursive: true, force: true });
 const outputs = await Promise.all([
   build(nodeBundle('main', 'src/main/main.ts')),
@@ -109,6 +128,8 @@ const outputs = await Promise.all([
   build(preload),
   build(windowPages),
 ]);
+// After the pages, whose build empties the folder.
+if (withTestHooks) await build(testHooks);
 
 // The license check trusts the lockfile to say what ships, so what is bundled has to agree.
 const modules = outputs.flat().flatMap((result) => {

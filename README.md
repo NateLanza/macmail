@@ -42,6 +42,8 @@ A message is shown in a frame of its own, from `app://message`, where no script 
 
 What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
 
+What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`: `readPasted.ts` reads the copied HTML into lines, lists, quotes and tables, `pastedStyles.ts` finds what the text looks like, and only what the choices in `src/shared/pasting.ts` allow is written again. No window uses it yet.
+
 The demo keeps everything in the folder `demo` of the app's data. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
 
 Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.
