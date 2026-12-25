@@ -12,6 +12,7 @@ export const accountCheckSteps = {
   push: 'New mail is announced at once',
   'message-id': 'Message-ID is unchanged',
   'sent-copy': 'Copy in Sent',
+  draft: 'Save, change and delete a draft',
   attachment: 'Attachment is unchanged',
   flag: 'Flag and remove the flag',
   read: 'Mark as read and as unread',

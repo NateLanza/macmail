@@ -17,8 +17,11 @@ export interface SmtpFault {
   at: SmtpPoint;
   /** Only for this recipient, and after `recipient` only for a message to it. */
   of?: string;
-  /** Closes the connection, says nothing for good, or says this instead of yes: `450 Later`. */
-  does: 'drop' | 'silence' | `${4 | 5}${number} ${string}`;
+  /**
+   * Closes the connection, says nothing for good, waits for `goOn`, or says this instead of yes:
+   * `450 Later`.
+   */
+  does: 'drop' | 'silence' | 'wait' | `${4 | 5}${number} ${string}`;
   /** Only at `end`: the message is taken all the same. */
   accepts?: boolean;
 }
@@ -86,6 +89,7 @@ export class FakeSmtp {
   onPoint: ((point: SmtpPoint, to: string[]) => void) | undefined;
   readonly #server: SMTPServer;
   readonly #sockets = new Set<{ remotePort?: number | undefined; destroy(): void }>();
+  #waiting: (() => void)[] = [];
   #always: SmtpFault[] = [];
   #next: SmtpFault[][] = [];
   readonly #plans = new Map<string, SmtpFault[]>();
@@ -186,6 +190,11 @@ export class FakeSmtp {
     this.#always = faults;
   }
 
+  /** Ends the waiting of every connection that a fault has made wait. */
+  goOn(): void {
+    for (const goOn of this.#waiting.splice(0)) goOn();
+  }
+
   async stop(): Promise<void> {
     const closed = new Promise<void>((resolve) => this.#server.close(() => resolve()));
     for (const socket of this.#sockets) socket.destroy();
@@ -207,6 +216,7 @@ export class FakeSmtp {
     this.onPoint?.(at, to);
     const fault = this.#fault(at, session, to);
     if (!fault) goOn(null);
+    else if (fault.does === 'wait') this.#waiting.push(() => goOn(null));
     else if (fault.does === 'drop') {
       const isIts = ({ remotePort }: { remotePort?: number | undefined }) =>
         remotePort === session.remotePort;

@@ -1,3 +1,4 @@
+import type { SmtpFault } from '../fakes/smtp.ts';
 import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallErrorCode } from './callError.ts';
 import type {
@@ -12,6 +13,15 @@ import type {
   SearchQuery,
   SearchResults,
 } from './mail.ts';
+import type {
+  DemoServerMode,
+  OutboxAction,
+  OutboxAlert,
+  OutboxEvent,
+  OutboxHistory,
+  OutboxMessage,
+  OutgoingMessage,
+} from './outbox.ts';
 import type { NewAccount, OwnAccount, Settings, SignInProblem } from './settings.ts';
 
 /** Messages between the main process and the engine process. */
@@ -87,10 +97,31 @@ export interface EngineRequests {
   /** One attachment, or all of them. */
   attachments: { params: { id: number; index: number | null }; result: AttachmentFile[] };
   resetDemo: { params: null; result: null };
+
+  /** What is not sent, what needs the user, and what was sent in the last 30 days. */
+  outbox: { params: null; result: OutboxMessage[] };
+  sendingHistory: { params: { id: number }; result: OutboxHistory | null };
+  /** Resolves with the id of the draft that `edit` makes. */
+  actOnSending: { params: { id: number; action: OutboxAction }; result: number | null };
+  /**
+   * Starts nothing new and waits for what is being sent, up to the limit in milliseconds. Resolves
+   * with what is still not sent.
+   */
+  finishSending: { params: { limit: number }; result: OutboxMessage[] };
+  resumeSending: { params: null; result: null };
+  changeDemoServers: { params: { mode: DemoServerMode }; result: null };
   /** Saves everything and closes the databases. The engine answers nothing after this. */
   stop: { params: null; result: null };
   /** Only in builds for the whole-app tests: starts or stops a demo account's server. */
   setDemoServer: { params: { account: string; isRunning: boolean }; result: DemoServer };
+  /** The same for these: hands in a message as a window for writing does. */
+  testSend: { params: { message: OutgoingMessage; undoFor: number }; result: number };
+  /** Makes something go wrong with the next messages, one fault for each connection. */
+  testFaults: { params: { account: string; faults: SmtpFault[][] }; result: null };
+  /** What a demo account's server took. */
+  testTaken: { params: { account: string }; result: { to: string[]; source: string }[] };
+  /** Moves the clock of the engine forward. */
+  testSkip: { params: { milliseconds: number }; result: null };
 }
 
 export type EngineMethod = keyof EngineRequests;
@@ -103,4 +134,9 @@ export type EngineReply =
   | { id: number; ok: true; result: EngineRequests[EngineMethod]['result'] }
   | { id: number; ok: false; error: string; code?: CallErrorCode; role?: FolderRole };
 
-export type EngineNotice = { event: MailEvent } | { checked: AccountCheckLine };
+export type EngineNotice =
+  | { event: MailEvent }
+  | { checked: AccountCheckLine }
+  | { outbox: OutboxEvent }
+  /** Once each time that the user has to know something about a message. */
+  | { alert: OutboxAlert; message: OutboxMessage };

@@ -16,6 +16,12 @@ const drawings = {
     </>
   ),
   sent: <path d="M17 3 2.5 9l5.5 2.5L11 17zM17 3 8 11.5" />,
+  outbox: (
+    <>
+      <path d="M3 11.5h4l1 2h4l1-2h4v4.5H3z" />
+      <path d="M10 10V3M7.2 5.6 10 2.8l2.8 2.8" />
+    </>
+  ),
   archive: (
     <>
       <path d="M2.5 4h15v3.5h-15z" />

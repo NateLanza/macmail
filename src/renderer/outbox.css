@@ -1,0 +1,243 @@
+/* What the main window says about messages that are sent. */
+
+.sending-notices .notice {
+  min-height: 36px;
+  padding-inline-end: 14px;
+}
+
+.sending-notices .notice:has(button) {
+  padding-inline-end: 8px;
+}
+
+.countdown {
+  min-width: 26px;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The Outbox */
+
+.outbox {
+  margin-top: 4px;
+  padding-inline-start: 18px;
+}
+
+.folder.outbox.is-urgent > .icon,
+.outbox.is-urgent .count {
+  color: var(--danger);
+}
+
+.outbox.is-urgent {
+  font-weight: 600;
+}
+
+.folders:focus .folder.outbox.is-shown > .icon,
+.folders:focus .outbox.is-shown .count {
+  color: var(--on-accent);
+}
+
+.outbox-part h2 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 12px 5px;
+  border-bottom: 1px solid var(--line);
+  background: var(--canvas);
+  color: var(--soft);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.outbox-row {
+  display: grid;
+  gap: 1px;
+  padding: 7px 12px;
+  /* There can be hundreds. */
+  content-visibility: auto;
+  contain-intrinsic-height: auto 70px;
+}
+
+.outbox-row + .outbox-row,
+.outbox-part + .outbox-part {
+  border-top: 1px solid var(--line);
+}
+
+.outbox-part:last-child .outbox-row:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.outbox-row.is-selected {
+  background: var(--idle);
+}
+
+.list:focus .outbox-row.is-selected {
+  background: var(--accent);
+  color: var(--on-accent);
+  --soft: var(--on-accent);
+  --danger: var(--on-accent);
+}
+
+.outbox-row time {
+  flex: none;
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.outbox-state {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  color: var(--soft);
+  font-size: 12px;
+  --icon: 13px;
+}
+
+.outbox-state > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.is-bad,
+.bounce {
+  color: var(--danger);
+}
+
+.bounce {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  align-items: center;
+  max-width: 70%;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.list:focus .row.is-selected {
+  --danger: var(--on-accent);
+}
+
+.outbox-message {
+  flex: 1;
+  min-height: 0;
+  padding: 14px 18px 60px;
+  overflow: hidden auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: auto;
+}
+
+.outbox-message h2 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.outbox-message h3 {
+  margin: 20px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.soft,
+.history time {
+  color: var(--soft);
+}
+
+.what-happened {
+  margin-top: 14px;
+  font-size: 14px;
+}
+
+.server-words {
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.what-happened + .server-words {
+  margin-top: 4px;
+}
+
+.choices-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  list-style: none;
+}
+
+/* One below the other, when each says what can go wrong. */
+.choices-now:has(li > span) {
+  flex-direction: column;
+}
+
+.choices-now li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.choices-now span {
+  color: var(--soft);
+}
+
+.outbox-recipients {
+  list-style: none;
+}
+
+.outbox-recipients li {
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.outbox-recipient {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.outbox-recipient > span {
+  flex: none;
+}
+
+.history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  user-select: text;
+}
+
+.history li {
+  display: grid;
+  grid-template-columns: 178px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.history time {
+  font-variant-numeric: tabular-nums;
+}
+
+.history-dialog {
+  width: 560px;
+}
+
+.history-dialog .history {
+  max-height: 50vh;
+  overflow: hidden auto;
+}
+
+.bounce-line {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--danger);
+}

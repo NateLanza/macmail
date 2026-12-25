@@ -66,7 +66,12 @@ try {
   );
   // The first name shows that this looks in the right place.
   if (!code.includes('resetDemo')) throw new Error('The code of the app was not found');
-  for (const name of ['setDemoServer', 'demo-servers-off', 'servers-off', 'testHooks']) {
+  const forTests = [
+    ...['setDemoServer', 'demo-servers-off', 'servers-off', 'testHooks'],
+    ...['testSend', 'testFaults', 'testTaken', 'testSkip', 'SkippingClock'],
+    ...['testEngine', 'testNotices', 'testOpenedDrafts'],
+  ];
+  for (const name of forTests) {
     if (code.includes(name)) throw new Error(`The app has code for tests in it: ${name}`);
   }
   const links = before.filter((line) => line.includes(' link ')).length;

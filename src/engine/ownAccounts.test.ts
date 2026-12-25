@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { FakeServer } from '../fakes/server.ts';
 import { startZohoFake } from '../fakes/zoho.ts';
 import type { AccountSetup } from '../shared/engineCalls.ts';
@@ -94,9 +95,96 @@ test('an account with unsent messages is not removed and goes on', async () => {
     message: expect.stringContaining('1 message'),
   });
   expect(own.engine.folders('kim').length).toBeGreaterThan(3);
-  own.engine.outbox.takeBack(id);
+  const { outbox } = own.engine;
+  outbox.drafts.discard(outbox.takeBack(id));
   await own.remove('kim');
   expect(own.accounts()).toEqual([]);
+});
+
+/** How many rows each table of the outbox has. */
+function rowCounts(): Record<string, number> {
+  const database = new DatabaseSync(join(directory, 'outbox.db'), { readOnly: true });
+  const tables = ['messages', 'recipients', 'attempts', 'contents', 'files', 'drafts'];
+  const counts = [...tables, 'draft_files', 'errands', 'accounts'].map((table) => {
+    const row = database.prepare(`SELECT count(*) AS count FROM ${table}`).get();
+    return [table, Number(row?.count)] as const;
+  });
+  database.close();
+  return Object.fromEntries(counts);
+}
+
+test('an account with a draft that is only here is not removed, and later nothing is left', async () => {
+  await own.save(kim);
+  await until(() => state() === 'up-to-date');
+  const { outbox } = own.engine;
+  const sent = await outbox.send(outgoingMail('kim'));
+  await until(() => outbox.history(sent)?.message.state === 'confirmed');
+  const file = { name: 'a.txt', type: '', content: new Uint8Array(3), contentId: null };
+  const taken = await outbox.send(
+    outgoingMail('kim', { subject: 'A draft', files: [file] }),
+    clock.now() + 60_000,
+  );
+  const draft = outbox.takeBack(taken);
+  await expect(own.remove('kim')).rejects.toMatchObject({
+    code: 'uncopied-drafts',
+    message: expect.stringContaining('1 draft of it is only on this Mac so far'),
+  });
+  // It goes on as before.
+  await until(() => state() === 'up-to-date');
+  outbox.drafts.close(draft);
+  await until(() => outbox.drafts.uncopied('kim') === 0);
+  expect(outbox.drafts.list()).toHaveLength(1);
+  await own.remove('kim');
+  expect(own.accounts()).toEqual([]);
+  expect(outbox.drafts.list()).toEqual([]);
+  const nothing = { contents: 0, files: 0, drafts: 0, draft_files: 0, errands: 0, accounts: 0 };
+  expect(rowCounts()).toEqual({ ...nothing, messages: 1, recipients: 1, attempts: 1 });
+  expect(outbox.history(sent)?.attempts).toHaveLength(1);
+  // The copy on the server is the user's, and stays.
+  const copies = fake.control.listMessages('Drafts', { raw: true }).map(({ raw }) => String(raw));
+  expect(copies.filter((raw) => raw.includes('Subject: A draft'))).toHaveLength(1);
+});
+
+test('a draft that comes in while its account is being removed is kept, and so is the account', async () => {
+  await own.save(kim);
+  await until(() => state() === 'up-to-date');
+  const { engine } = own;
+  const stop = engine.stopAccount.bind(engine);
+  vi.spyOn(engine, 'stopAccount').mockImplementationOnce(async (id) => {
+    await stop(id);
+    const { id: draft, fields } = engine.outbox.drafts.make('kim');
+    engine.outbox.drafts.save(draft, { ...fields, subject: 'Just now' });
+  });
+  await expect(own.remove('kim')).rejects.toMatchObject({ code: 'uncopied-drafts' });
+  expect(own.accounts().map(({ id }) => id)).toEqual(['kim']);
+  expect(engine.outbox.drafts.list()).toMatchObject([{ subject: 'Just now' }]);
+  await until(() => state() === 'up-to-date');
+});
+
+const kimsFriend = { name: 'Sam', address: 'sam@example.com' };
+
+test('nothing is taken in for an account that is going away', async () => {
+  await own.save(kim);
+  await until(() => state() === 'up-to-date');
+  const { outbox } = own.engine;
+  const draft = outbox.drafts.make('kim');
+  outbox.drafts.save(draft.id, { ...draft.fields, to: [kimsFriend], subject: 'Half' });
+  // Both make the message for a moment, and in that the account stops.
+  const sendings = [outbox.send(outgoingMail('kim')), outbox.sendDraft(draft.id)];
+  const stopped = own.engine.stopAccount('kim');
+  const refused = { status: 'rejected', reason: { code: 'account-not-running' } };
+  expect(await Promise.allSettled(sendings)).toMatchObject([refused, refused]);
+  await stopped;
+  expect(outbox.list()).toEqual([]);
+  expect(outbox.drafts.list().map(({ subject }) => subject)).toEqual(['Half']);
+
+  outbox.forgetAccount('kim');
+  const gone = expect.objectContaining({ code: 'no-such-account' });
+  expect(() => outbox.drafts.make('kim')).toThrow(gone);
+  expect(outbox.drafts.list()).toEqual([]);
+  // The settings could not be saved, so it is started again.
+  await own.save({ ...kim, password: 'another' });
+  expect(outbox.drafts.make('kim').id).toBeGreaterThan(0);
 });
 
 test('the accounts of an earlier start keep their mail while there is no server', async () => {

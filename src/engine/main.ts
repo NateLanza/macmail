@@ -9,14 +9,17 @@ import type {
   EngineSetup,
 } from '../shared/engineCalls.ts';
 import type { MailEvent } from '../shared/mail.ts';
+import type { OutboxAlert, OutboxEvent, OutboxMessage } from '../shared/outbox.ts';
 import { AccountCheck } from './accountCheck.ts';
 import { checkDisk } from './checkDisk.ts';
-import { realClock } from './clock.ts';
+import { type Clock, realClock } from './clock.ts';
 import { Demo } from './demo.ts';
 import type { MailEngine } from './mailEngine.ts';
 import { OwnAccounts, toSettings } from './ownAccounts.ts';
 import { readAttachments, readMessage, readSource } from './readableMessage.ts';
 import { findSignInProblems } from './signInCheck.ts';
+import { SkippingClock } from './skippingClock.ts';
+import { isTestSubject } from './testMessage.ts';
 
 declare const BUILD_VERSION: string;
 /** True only in builds for the whole-app tests. */
@@ -24,12 +27,37 @@ declare const TEST_HOOKS: boolean;
 
 const areServersOn = !(TEST_HOOKS && process.argv.includes('servers-off'));
 
+const skipping = TEST_HOOKS ? new SkippingClock() : undefined;
+const clock: Clock = skipping ?? realClock;
+
 const tell = (event: MailEvent) => process.parentPort.postMessage({ event } satisfies EngineNotice);
 
 function listen(engine: MailEngine): void {
   engine.on('changed', (event) => tell({ type: 'changed', ...event }));
   engine.on('status', (event) => tell({ type: 'status', ...event }));
   engine.on('change-failed', (event) => tell({ type: 'change-failed', ...event }));
+  listenToOutbox(engine);
+}
+
+/** The test message of the account check is not one of the user's. */
+const isUsers = ({ subject }: OutboxMessage) => !isTestSubject(subject);
+
+const tellOutbox = (outbox: OutboxEvent) =>
+  process.parentPort.postMessage({ outbox } satisfies EngineNotice);
+
+function listenToOutbox({ outbox }: MailEngine): void {
+  outbox.on('changed', (change) => {
+    if (!change.message || isUsers(change.message)) tellOutbox({ type: 'changed', ...change });
+  });
+  const alertOf = (alert: OutboxAlert) => (message: OutboxMessage) => {
+    if (isUsers(message)) {
+      process.parentPort.postMessage({ alert, message } satisfies EngineNotice);
+    }
+  };
+  outbox.on('late', alertOf('late'));
+  outbox.on('needs-attention', alertOf('needs-attention'));
+  outbox.on('needs-answer', alertOf('needs-answer'));
+  outbox.on('bounced', alertOf('bounced'));
 }
 
 /** What this process was told in the beginning. For the self-test that never comes. */
@@ -53,8 +81,15 @@ async function start(isNew = false): Promise<Demo | OwnAccounts> {
     apply(engine, !accounts);
   };
   try {
-    if (accounts) return new OwnAccounts({ directory, accounts, onEngine });
-    return await Demo.start({ directory, onEngine, isNew, areServersOn: areServersOn || isNew });
+    if (accounts) {
+      const own = new OwnAccounts({ directory, accounts, clock, onEngine });
+      tellOutbox({ type: 'demo-servers', mode: null });
+      return own;
+    }
+    const areOn = areServersOn || isNew;
+    const demo = await Demo.start({ directory, clock, onEngine, isNew, areServersOn: areOn });
+    tellOutbox({ type: 'demo-servers', mode: demo.mode });
+    return demo;
   } catch {
     // Without accounts nothing works. The next call from a window starts this process again.
     process.exit(1);
@@ -64,6 +99,12 @@ async function start(isNew = false): Promise<Demo | OwnAccounts> {
 let mail = start();
 
 const engine = async () => (await mail).engine;
+
+async function demo(): Promise<Demo> {
+  const running = await mail;
+  if (running instanceof Demo) return running;
+  throw new Error('The demo is not shown');
+}
 
 async function ownAccounts(): Promise<OwnAccounts> {
   const running = await mail;
@@ -100,7 +141,7 @@ const handlers: Handlers = {
     await (await ownAccounts()).remove(account);
     return null;
   },
-  trySignIn: (account) => findSignInProblems(toSettings(account, ''), realClock),
+  trySignIn: (account) => findSignInProblems(toSettings(account, ''), clock),
   checkAccount: async ({ account: id }) => {
     const running = await engine();
     const account = running.account(id);
@@ -109,7 +150,7 @@ const handlers: Handlers = {
     check = new AccountCheck({
       engine: running,
       account,
-      clock: realClock,
+      clock,
       version: BUILD_VERSION,
       onLine: (checked) => process.parentPort.postMessage({ checked } satisfies EngineNotice),
     });
@@ -159,6 +200,19 @@ const handlers: Handlers = {
     await mail;
     return null;
   },
+  outbox: async () => (await engine()).outbox.view().filter(isUsers),
+  sendingHistory: async ({ id }) => (await engine()).outbox.history(id) ?? null,
+  actOnSending: async ({ id, action }) => (await engine()).outbox.act(id, action),
+  finishSending: async ({ limit }) => (await engine()).outbox.finishSending(limit),
+  resumeSending: async () => {
+    (await engine()).outbox.resumeSending();
+    return null;
+  },
+  changeDemoServers: async ({ mode }) => {
+    await (await demo()).setMode(mode);
+    tellOutbox({ type: 'demo-servers', mode });
+    return null;
+  },
   stop: async () => {
     check?.stop();
     if (hasBegun) await (await mail).stop();
@@ -167,10 +221,24 @@ const handlers: Handlers = {
   ...(TEST_HOOKS
     ? {
         setDemoServer: async ({ account, isRunning }) => {
-          const running = await mail;
-          if (!(running instanceof Demo)) throw new Error('The demo is not shown');
-          const { host, port, user, password } = await running.switchServer(account, isRunning);
+          const server = await (await demo()).switchServer(account, isRunning);
+          const { host, port, user, password } = server;
           return { host, port, user, password };
+        },
+        testSend: async ({ message, undoFor }) =>
+          (await engine()).outbox.send(message, clock.now() + undoFor),
+        testFaults: async ({ account, faults }) => {
+          const { smtp } = await (await demo()).switchServer(account, true);
+          for (const one of faults) smtp.failNext(...one);
+          return null;
+        },
+        testTaken: async ({ account }) => {
+          const { smtp } = await (await demo()).switchServer(account, true);
+          return smtp.taken.map(({ to, source }) => ({ to, source: String(source) }));
+        },
+        testSkip: ({ milliseconds }) => {
+          skipping?.skip(milliseconds);
+          return null;
         },
       }
     : {}),

@@ -1,5 +1,6 @@
 /** Helpers for the whole-app tests. */
 import { join } from 'node:path';
+import type { Notification } from 'electron';
 import {
   _electron,
   type ElectronApplication,
@@ -8,8 +9,9 @@ import {
   type Page,
 } from 'playwright/test';
 import { otherClient } from '../../src/engine/testing.ts';
+import type { EngineClient } from '../../src/main/engineClient.ts';
 import type { Bridge } from '../../src/shared/bridge.ts';
-import type { DemoServer } from '../../src/shared/engineCalls.ts';
+import type { DemoServer, EngineMethod, EngineRequests } from '../../src/shared/engineCalls.ts';
 
 export const root = join(import.meta.dirname, '..', '..');
 
@@ -20,6 +22,11 @@ declare global {
   var macmail: Bridge;
   /** Only in builds with test hooks, in the main process. */
   var setDemoServer: (account: string, isRunning: boolean) => Promise<DemoServer>;
+  var testEngine: Pick<EngineClient, 'request'>;
+  /** Every notification of the system that was shown. */
+  var testNotices: Notification[];
+  /** Which drafts a window for writing was opened for. */
+  var testOpenedDrafts: number[];
 }
 
 export function launchApp(userData: string, ...args: string[]): Promise<ElectronApplication> {
@@ -63,6 +70,17 @@ export const setServer = (app: ElectronApplication, account: DemoAccount, isRunn
     account,
     isRunning,
   ] as const);
+
+/** Asks the engine itself, also for what only tests can ask. */
+export const engine = <M extends EngineMethod>(
+  app: ElectronApplication,
+  method: M,
+  params: EngineRequests[M]['params'],
+): Promise<EngineRequests[M]['result']> =>
+  app.evaluate((_, [method, params]) => globalThis.testEngine.request(method, params), [
+    method,
+    params,
+  ] as const) as Promise<EngineRequests[M]['result']>;
 
 /** Does something as another mail program of the same account. */
 export async function asOtherProgram<T>(

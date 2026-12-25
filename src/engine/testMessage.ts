@@ -1,13 +1,40 @@
 import { randomBytes } from 'node:crypto';
+import type { DraftFields } from '../shared/drafts.ts';
 import type { OutboxMessage } from '../shared/outbox.ts';
 
 const beginning = 'MacMail test message ';
+
+/** What the account check writes. Each is short enough to stay on one line of a mail. */
+export const testTexts = {
+  message: 'MacMail sent this message to test the account, and deletes it at the end of the test.',
+  draft: 'MacMail made this draft to test the account, and deletes it.',
+  changedDraft: 'MacMail changed this draft to test the account, and deletes it.',
+} as const;
 
 /** With a word that no other message has. */
 export const newTestSubject = () => beginning + randomBytes(16).toString('hex');
 
 export const isTestSubject = (subject: string) =>
   subject.startsWith(beginning) && /^[\da-f]{32}$/.test(subject.slice(beginning.length));
+
+/** Whether a draft was made by the account check, also of a message that it took back. */
+export const isTestDraft = ({ subject, text }: Pick<DraftFields, 'subject' | 'text'>) =>
+  isTestSubject(subject) && (Object.values(testTexts) as string[]).includes(text);
+
+/**
+ * The same for a message on a server, which may have changed all that tells the app's own drafts.
+ * The word in the subject is random, and what the draft says has to be there too.
+ */
+export function isTestDraftCopy(source: Uint8Array, subject: string): boolean {
+  const text = Buffer.from(source).toString('latin1');
+  const subjects = readTestHeaders(source).get('subject');
+  return (
+    isTestSubject(subject) &&
+    subjects?.length === 1 &&
+    subjects[0] === subject &&
+    [testTexts.draft, testTexts.changedDraft].some((one) => text.includes(one))
+  );
+}
 
 /** What is compared, by its name in lower case. */
 export const testHeaders = ['subject', 'message-id', 'x-google-original-message-id'];

@@ -167,6 +167,8 @@ export const outboxSteps = [
     message TEXT NOT NULL
   ) STRICT;
   `,
+  // 0 from the moment a report was read until the user has looked at it.
+  'ALTER TABLE messages ADD COLUMN is_bounce_seen INTEGER NOT NULL DEFAULT 1',
 ];
 
 /**

@@ -5,6 +5,8 @@ import {
   callPrefix,
   eventChannels,
   mailCallNames,
+  type OutboxCalls,
+  outboxCallNames,
   pages,
   type SelfTestCalls,
   type SettingsBridge,
@@ -57,6 +59,8 @@ if (location.pathname === `/${pages.main}`) {
     onMailEvent: listen(eventChannels.onMailEvent),
     onCommand: listen(eventChannels.onCommand),
     onLinkTarget: listenToLinks,
+    ...(callers(outboxCallNames) as OutboxCalls),
+    onOutboxEvent: listen(eventChannels.onOutboxEvent),
   } satisfies Bridge);
 } else if (location.pathname === `/${pages.selfTest}`) {
   contextBridge.exposeInMainWorld('macmail', callers(selfTestCallNames) as SelfTestCalls);

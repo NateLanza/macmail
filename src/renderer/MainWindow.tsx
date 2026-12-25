@@ -15,6 +15,10 @@ import { type Layout, paneWidths } from './layout.ts';
 import { focusList, MessageList } from './MessageList.tsx';
 import { MessagePane } from './MessagePane.tsx';
 import { folderOf, type MailWindow } from './mailWindow.ts';
+import { OutboxList } from './OutboxList.tsx';
+import { OutboxPane } from './OutboxPane.tsx';
+import { type OutboxWindow, parts } from './outboxWindow.ts';
+import { DemoServersLine, SendingNotices } from './SendingNotices.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { messages, number, oneLine } from './words.ts';
@@ -34,7 +38,11 @@ function selectToStart(field: HTMLInputElement): void {
 }
 
 /** What the menu bar asks for. Where text can be edited, the Edit menu is about that text. */
-function answerCommand(mail: MailWindow, { name, isByShortcut }: ChosenCommand): void {
+function answerCommand(
+  mail: MailWindow,
+  outbox: OutboxWindow,
+  { name, isByShortcut }: ChosenCommand,
+): void {
   const { activeElement } = document;
   if (isTextEdit(name)) {
     const isInMessage = activeElement instanceof HTMLIFrameElement;
@@ -55,7 +63,9 @@ function answerCommand(mail: MailWindow, { name, isByShortcut }: ChosenCommand):
     if (field instanceof HTMLInputElement && !mail.use.getState().dialog) field.select();
     return;
   }
-  void mail.carryOut(name);
+  if (name === 'undo-send') outbox.undoLast();
+  else if (name === 'delete' && mail.use.getState().isOutboxShown) outbox.removeSelected();
+  else void mail.carryOut(name);
 }
 
 function useWindowWidth(): number {
@@ -81,24 +91,31 @@ function useToday(): number {
   return now;
 }
 
-export function MainWindow({ mail }: { mail: MailWindow }) {
+interface Windows {
+  mail: MailWindow;
+  outbox: OutboxWindow;
+}
+
+export function MainWindow({ mail, outbox }: Windows) {
   const layout = mail.use((state) => state.layout);
   const list = mail.use((state) => state.list);
   const hasNoAccounts = mail.use((state) => state.hasNoAccounts);
+  const isOutboxShown = mail.use((state) => state.isOutboxShown);
   const width = useWindowWidth();
   const now = useToday();
   const widths = paneWidths(layout, width);
 
   useEffect(() => {
-    const stops = [mail.start(), mail.macmail.onCommand((command) => answerCommand(mail, command))];
+    const answer = (command: ChosenCommand) => answerCommand(mail, outbox, command);
+    const stops = [mail.start(), mail.macmail.onCommand(answer)];
     addEventListener('online', mail.networkReturned);
     return () => {
       for (const stop of stops) stop();
       removeEventListener('online', mail.networkReturned);
     };
-  }, [mail]);
+  }, [mail, outbox]);
   // Another folder or a search is another list on the page, and the keyboard goes along with it.
-  const view = list?.view;
+  const view = isOutboxShown ? outbox : list?.view;
   const hadList = useRef(false);
   useLayoutEffect(() => {
     if (!view) return;
@@ -114,29 +131,35 @@ export function MainWindow({ mail }: { mail: MailWindow }) {
     >
       {layout.isSidebarShown && (
         <>
-          <Sidebar mail={mail} />
+          <Sidebar mail={mail} outbox={outbox} />
           <Divider mail={mail} pane="sidebar" label="Width of the sidebar" width={widths.sidebar} />
         </>
       )}
       <div className="content">
-        <Toolbar mail={mail} searchId={searchId} title={<Title mail={mail} />} />
+        <Toolbar mail={mail} searchId={searchId} title={<Title mail={mail} outbox={outbox} />} />
         <CheckReport mail={mail} />
-        <Banner mail={mail} />
-        {hasNoAccounts ? (
+        <Banner mail={mail} outbox={outbox} />
+        {hasNoAccounts && !isOutboxShown ? (
           <NoAccounts mail={mail} />
         ) : (
           <div className="panes">
             <section className="list-pane" aria-label="Message list">
-              {list?.view.search && <SearchScope mail={mail} />}
-              {list && <MessageList key={keyOf(list.view)} mail={mail} list={list} now={now} />}
+              {!isOutboxShown && list?.view.search && <SearchScope mail={mail} />}
+              {isOutboxShown && <OutboxList outbox={outbox} />}
+              {!isOutboxShown && list && (
+                <MessageList key={keyOf(list.view)} mail={mail} list={list} now={now} />
+              )}
             </section>
             <Divider mail={mail} pane="list" label="Width of the list" width={widths.list} />
-            <MessagePane mail={mail} />
+            {isOutboxShown ? <OutboxPane outbox={outbox} /> : <MessagePane {...{ mail, outbox }} />}
           </div>
         )}
       </div>
-      <Notice mail={mail} />
-      <Dialogs mail={mail} />
+      <div className="notice-place">
+        <SendingNotices mail={mail} outbox={outbox} />
+        <Notice mail={mail} />
+      </div>
+      <Dialogs mail={mail} outbox={outbox} />
     </div>
   );
 }
@@ -163,9 +186,19 @@ function keyOf(view: object): number {
   return key;
 }
 
-function Title({ mail }: { mail: MailWindow }) {
+function Title({ mail, outbox }: Windows) {
+  const isOutboxShown = mail.use((state) => state.isOutboxShown);
+  const unsent = outbox.use((state) => parts(state.messages).unsent.length);
   const folder = mail.use(folderOf);
   const list = mail.use((state) => state.list);
+  if (isOutboxShown) {
+    return (
+      <>
+        <h1>Outbox</h1>
+        <p>{unsent > 0 ? `${number(unsent)} not sent` : 'Everything is sent'}</p>
+      </>
+    );
+  }
   if (!list) return null;
   if (list.view.search) {
     return (
@@ -233,7 +266,7 @@ function CheckReport({ mail }: { mail: MailWindow }) {
 }
 
 /** What went wrong stands here until it is dismissed. It takes little room, and scrolls. */
-function Banner({ mail }: { mail: MailWindow }) {
+function Banner({ mail, outbox }: Windows) {
   const isAvailable = mail.use((state) => state.isAvailable);
   const problems = mail.use((state) => state.problems);
   return (
@@ -245,6 +278,7 @@ function Banner({ mail }: { mail: MailWindow }) {
             Mail is not available at the moment. MacMail is starting it again.
           </p>
         )}
+        <DemoServersLine outbox={outbox} />
       </div>
       <div role="alert" className="problems">
         {problems.map(({ key, count, text }, index) => (
@@ -284,7 +318,7 @@ function Notice({ mail }: { mail: MailWindow }) {
     return () => clearTimeout(timer);
   }, [mail, notice, isHeld]);
   return (
-    <div className="notice-place" role="status">
+    <div role="status">
       {notice && (
         // biome-ignore lint/a11y/noStaticElementInteractions: it only stays longer under the pointer.
         <div

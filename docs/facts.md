@@ -22,6 +22,7 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - `nodemailer` 11.1 writes the line that ends a message only when the stream that it reads the message from has ended. A record made in that stream before its end is on the disk before the line can leave, and when the record fails the line is never written. `smtp.test.ts` and `store.test.ts` in `src/engine/sending/` check this. (2026-12-25)
 - `nodemailer` tells the server the name of the computer in `EHLO` unless it is given a name. Its own limits of time use Node's timers and not a clock that tests can move. (2026-12-25)
 - The engine was killed 20 times at each of six points of sending, on a fake account that files sent copies. Every message that was saved arrived once, and none twice. The test, with 24 more kills on an account that files no copies, takes 30 to 45 seconds. (Linux, 2026-12-25)
+- When a message is taken back in the moment in which its time to undo ends, either the undo or the sending wins, and never both. Of 40 tries in the running app 19 were undone, and 17 were sent and the window said that it was too late. In the other 4 the button was gone already. `tests/e2e/outbox.spec.ts` tries it again at every run. (Linux, 2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
 - Away from a Mac, `safeStorage.isAsyncEncryptionAvailable()` says yes also when there is no keyring. Only `getSelectedStorageBackend()` tells: `basic_text` is a key that everybody knows. The async calls work with it without `setUsePlainTextEncryption`. (Linux, 2026-12-25)
 - `imapflow` 2.15 signs in without encryption when a server offers no STARTTLS, unless `doSTARTTLS` is true. Then it ends the connection before the password. (2026-12-25)
@@ -39,7 +40,9 @@ What has been measured or read, and what is still a guess. Dates are when it was
 
 - Whether macOS asks for Keychain access again after each update.
 - How long a fully flushed write takes on a Mac. The setup version reports it.
+- Whether macOS waits when the app holds back its quitting at a log-out or shutdown to finish a message, and for how long. The app takes about 13 seconds at most.
 - How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
   - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Thread ids and label commands (`X-GM-LABELS`) are left out.
   - Sending, for both: how long after its yes a server files the copy in Sent, and that a message whose connection is cut before the last line is thrown away.
+  - Drafts, for both: that the server keeps the Message-ID and the app's own header of a draft as they were written. The line "Save, change and delete a draft" of the account check tells.
   - Zoho: that it files sent copies by itself, the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.

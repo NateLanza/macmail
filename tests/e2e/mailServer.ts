@@ -38,6 +38,12 @@ export class OwnServer {
     this.smtpPort = this.#sending.port;
   }
 
+  /** The part that takes mail. It is another one after each start. */
+  get smtp(): FakeSmtp {
+    if (!this.#sending) throw new Error('The server is off');
+    return this.#sending;
+  }
+
   deliver(raw: string): void {
     this.#reading?.control.addMessage('INBOX', { raw, internaldate: new Date() });
   }

@@ -3,10 +3,13 @@ import { folderChoices } from './folders.ts';
 import { Icon } from './icons.tsx';
 import { focusList } from './MessageList.tsx';
 import type { Dialog, MailWindow } from './mailWindow.ts';
+import { HistoryDialog } from './OutboxPane.tsx';
+import type { OutboxWindow } from './outboxWindow.ts';
+import { deletingText } from './outboxWords.ts';
 import { Modal, Question } from './Question.tsx';
 import { accountName, inside, messages } from './words.ts';
 
-export function Dialogs({ mail }: { mail: MailWindow }) {
+export function Dialogs({ mail, outbox }: { mail: MailWindow; outbox: OutboxWindow }) {
   const dialog = mail.use((state) => state.dialog);
   const accounts = mail.use((state) => state.accounts);
   if (dialog?.kind === 'delete-forever') {
@@ -47,6 +50,22 @@ export function Dialogs({ mail }: { mail: MailWindow }) {
         afterClosing={focusList}
       />
     );
+  }
+  if (dialog?.kind === 'delete-unsent') {
+    return (
+      <Question
+        key="delete-unsent"
+        title="Delete this message?"
+        text={deletingText(dialog.message)}
+        yes="Delete"
+        isDangerous
+        answer={dialog.answer}
+        afterClosing={focusList}
+      />
+    );
+  }
+  if (dialog?.kind === 'sending-history') {
+    return <HistoryDialog id={dialog.id} outbox={outbox} onClose={mail.closeDialog} />;
   }
   if (dialog?.kind === 'move') return <MoveDialog mail={mail} dialog={dialog} />;
   return null;

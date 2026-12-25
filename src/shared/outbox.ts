@@ -88,6 +88,8 @@ export interface OutboxMessage {
   confirmedAt: number | null;
   /** When a report came back that does not say whom the message did not reach. */
   bouncedAt: number | null;
+  /** A report has come back that the user has not looked at. */
+  hasNewBounce: boolean;
 }
 
 /** How far an attempt came. After `handed-over` the server could have the message. */
@@ -125,3 +127,68 @@ export interface OutboxChange {
   /** Null when the message was taken back before anything was tried, so that nothing is left. */
   message: OutboxMessage | null;
 }
+
+/** For how long the Outbox shows what was sent. */
+export const sentShownFor = 30 * 24 * 60 * 60_000;
+
+/** What the user can do with a message in the outbox. */
+export const outboxActions = [
+  /** Also for one that could not be sent to everybody: the others are tried again. */
+  'send-now',
+  /** Takes it back and opens it as a draft. This is what undo does too. */
+  'edit',
+  'delete',
+  /** The two answers for one that may have arrived. */
+  'send-again',
+  'mark-as-sent',
+  /** The report about it was seen. */
+  'look',
+] as const;
+export type OutboxAction = (typeof outboxActions)[number];
+
+/** Not sent to everybody yet. Such a message stays in the outbox. */
+export const isUnsent = ({ state }: Pick<OutboxMessage, 'state'>) =>
+  !['accepted', 'confirmed', 'given-up'].includes(state);
+
+/** Without the user nothing more happens, or it did not arrive and the user may not know. */
+export const needsUser = (message: OutboxMessage) =>
+  message.state === 'needs-attention' || message.needsAnswer || message.hasNewBounce;
+
+/** Whether a report came back that it did not reach somebody. */
+export const hasBounced = ({ bouncedAt, recipients }: OutboxMessage) =>
+  bouncedAt !== null || recipients.some(({ bounce }) => bounce);
+
+/** Whom a report names. It can be nobody, although one came back. */
+export const undelivered = ({ recipients }: OutboxMessage) =>
+  recipients.filter(({ bounce }) => bounce);
+
+/** What the user is told once, also while no window is open. */
+export type OutboxAlert = 'late' | 'needs-attention' | 'needs-answer' | 'bounced';
+
+/** What windows hear without asking. */
+export type OutboxEvent =
+  | ({ type: 'changed' } & OutboxChange)
+  /** Bring this message into view. */
+  | { type: 'show'; id: number }
+  /** The app is about to quit and waits for what is being sent. */
+  | { type: 'finishing'; isFinishing: boolean }
+  | { type: 'demo-servers'; mode: DemoServerMode | null };
+
+/** All that a window has to know when it opens. */
+export interface OutboxView {
+  /** What is not sent, what needs the user, and what was sent in the last 30 days. */
+  messages: OutboxMessage[];
+  isFinishing: boolean;
+  /** Null when the demo is not shown. */
+  demoServers: DemoServerMode | null;
+}
+
+/** What the servers of the demo do with mail that is sent. */
+export const demoServerModes = {
+  working: 'Working',
+  offline: 'Offline',
+  refuse: 'Refuse Messages',
+  'no-answer': 'No Answer',
+  drop: 'Drop the Connection After a Message',
+} as const;
+export type DemoServerMode = keyof typeof demoServerModes;

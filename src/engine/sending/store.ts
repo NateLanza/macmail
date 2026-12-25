@@ -117,6 +117,17 @@ export class OutboxStore {
     return rows.map((row) => toMessage(row, this.#recipients(Number(row.id))));
   }
 
+  /** What was sent since then, also to a part of the recipients only, and all that is unseen. */
+  sentSince(time: number): OutboxMessage[] {
+    const rows = this.#all(
+      `SELECT * FROM messages
+      WHERE state IN ('accepted', 'confirmed', 'given-up')
+        AND (accepted_at >= ? OR is_bounce_seen = 0) ORDER BY id`,
+      time,
+    );
+    return rows.map((row) => toMessage(row, this.#recipients(Number(row.id))));
+  }
+
   history(id: number): OutboxHistory | undefined {
     const message = this.read(id);
     if (!message) return undefined;
@@ -165,9 +176,18 @@ export class OutboxStore {
         }
       }
       if (!isNew) return undefined;
-      this.#run('UPDATE messages SET is_bounce_told = 0 WHERE id = ?', id);
+      this.#run('UPDATE messages SET is_bounce_told = 0, is_bounce_seen = 0 WHERE id = ?', id);
       return id;
     });
+  }
+
+  /** The user has looked at what came back. */
+  look(id: number): boolean {
+    const { changes } = this.#run(
+      'UPDATE messages SET is_bounce_seen = 1 WHERE id = ? AND is_bounce_seen = 0',
+      id,
+    );
+    return changes === 1;
   }
 
   /** Those of which the user was not told that they came back. Each is given once. */
@@ -186,6 +206,18 @@ export class OutboxStore {
       messageId,
     );
     return row && Number(row.id);
+  }
+
+  /** The messages with these Message-IDs, by the ID asked for. */
+  sentAs(messageIds: readonly string[]): Map<string, OutboxMessage> {
+    const rows = this.#all(
+      `SELECT value AS asked, messages.* FROM json_each(?1)
+      JOIN messages ON header_id = value OR copy_header_id = value`,
+      JSON.stringify(messageIds),
+    );
+    return new Map(
+      rows.map((row) => [String(row.asked), toMessage(row, this.#recipients(Number(row.id)))]),
+    );
   }
 
   /** The oldest message that may go now. */
@@ -825,6 +857,7 @@ const toMessage = (row: Row, recipients: OutboxRecipient[]): OutboxMessage => ({
   acceptedAt: toNumber(row.accepted_at),
   confirmedAt: toNumber(row.confirmed_at),
   bouncedAt: toNumber(row.bounced_at),
+  hasNewBounce: row.is_bounce_seen === 0,
 });
 
 const toAttempt = (row: Row): OutboxAttempt => ({

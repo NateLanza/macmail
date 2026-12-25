@@ -6,6 +6,7 @@ import {
   clipboard,
   dialog,
   Menu,
+  type Notification,
   powerMonitor,
   utilityProcess,
 } from 'electron';
@@ -19,7 +20,7 @@ import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { menuTemplate, showDemoItems, showMenuState } from './menu.ts';
+import { demoServersItem, menuTemplate, showDemoItems, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import {
   closeChromiumNetwork,
@@ -28,9 +29,11 @@ import {
   windowOrigin,
 } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
+import { Sending } from './sending.ts';
 import { answerSettingsCalls, engineSetup } from './settingsCalls.ts';
 import { SettingsFile } from './settingsFile.ts';
 import { vault } from './vault.ts';
+import * as writing from './writingWindows.ts';
 
 declare const BUILD_VERSION: string;
 /** True only in builds for the whole-app tests, never in the packed app. */
@@ -48,7 +51,19 @@ const engine = new EngineClient(startEngine, tellWindows, {
   ...(settings && { setup: () => engineSetup(settings, userData) }),
   onChecked: (line) =>
     windows.get(pages.settings)?.webContents.send(eventChannels.onCheckLine, line),
+  onOutbox: (event) => sending.heard(event),
+  onAlert: (alert, message) => {
+    const notice = sending.alert(alert, message);
+    if (TEST_HOOKS) testNotices.push(notice);
+  },
 });
+const sending = new Sending({
+  engine,
+  mainWindow: () => windows.get(pages.main),
+  openMainWindow,
+});
+/** Every notification that was shown, for the tests. */
+const testNotices: Notification[] = [];
 const messages = new MessagePages();
 const previews = new Previews(join(userData, 'previews'));
 const results = new Map<CheckId, CheckResult>();
@@ -65,6 +80,7 @@ function startEngine() {
 }
 
 function tellWindows(event: MailEvent): void {
+  if (event.type === 'everything-changed' && !event.sameIds) sending.forgetIds();
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(eventChannels.onMailEvent, event);
   }
@@ -169,10 +185,15 @@ function openSettings(account: string | null = null): void {
 
 const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
 
+/** These are about all messages that are sent, also while the user writes the next one. */
+const fromAnywhere = ['undo-send', 'outbox'];
+
 function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();
-  if (window && window === windows.get(pages.main)) {
-    window.webContents.send(eventChannels.onCommand, { name, isByShortcut });
+  const main = windows.get(pages.main);
+  if (main && (window === main || fromAnywhere.includes(name))) {
+    if (window !== main) openMainWindow();
+    main.webContents.send(eventChannels.onCommand, { name, isByShortcut });
     return;
   }
   const edit = textEdits.find((one) => one === name);
@@ -207,6 +228,7 @@ async function reportAndQuit(path: string): Promise<void> {
 
 /** The demo and the user's own accounts never share a process or a folder. */
 async function showOtherAccounts(isDemo: boolean): Promise<void> {
+  await sending.finishBeforeChange(isDemo);
   showDemoItems(Menu.getApplicationMenu(), isDemo);
   await engine.replace(stopLimit);
 }
@@ -216,6 +238,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
   await Promise.allSettled([app.whenReady(), previews.removeAll()]);
   protectWindows(join(built, 'renderer'), messages);
   answerMailCalls(engine, messages, previews, openSettings);
+  sending.answerCalls();
   answerSettingsCalls({
     engine,
     file: settings,
@@ -230,12 +253,17 @@ async function openApp(settings: SettingsFile): Promise<void> {
   });
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
-      menuTemplate(process.platform, menuCommands, {
-        sendCommand,
-        resetDemo,
-        checkThisMac: openSelfTest,
-        openSettings: () => openSettings(),
-      }),
+      menuTemplate(
+        process.platform,
+        menuCommands,
+        {
+          sendCommand,
+          resetDemo,
+          checkThisMac: openSelfTest,
+          openSettings: () => openSettings(),
+        },
+        [demoServersItem((mode) => sending.chooseDemoServers(mode))],
+      ),
     ),
   );
   showDemoItems(Menu.getApplicationMenu(), settings.settings.showsDemo);
@@ -246,6 +274,14 @@ async function openApp(settings: SettingsFile): Promise<void> {
       engine.request('networkReturned', null).catch(() => {});
     });
   }
+  const quitSoon = (event: Electron.Event) => {
+    // The Mac waits for a moment, and then the app has to be gone.
+    event.preventDefault();
+    sending.hurry();
+    app.quit();
+  };
+  // The types leave out that there is an event.
+  powerMonitor.on('shutdown', quitSoon as () => void);
   openMainWindow();
   if (settings.problem) {
     void dialog.showMessageBox({
@@ -258,6 +294,21 @@ async function openApp(settings: SettingsFile): Promise<void> {
     if (!windows.has(pages.main)) openMainWindow();
   });
   app.on('second-instance', openMainWindow);
+}
+
+/** Nothing that is being sent is broken off, and the user hears what is not sent yet. */
+function finishBeforeQuitting(): void {
+  let state: 'open' | 'asking' | 'quitting' = 'open';
+  app.on('before-quit', (event) => {
+    if (state === 'quitting') return;
+    event.preventDefault();
+    if (state === 'asking') return;
+    state = 'asking';
+    void sending.mayQuit().then((isYes) => {
+      state = isYes ? 'quitting' : 'open';
+      if (isYes) app.quit();
+    });
+  });
 }
 
 function saveBeforeQuitting(): void {
@@ -282,8 +333,12 @@ if (!settings) {
     Object.assign(globalThis, {
       setDemoServer: (account: string, isRunning: boolean) =>
         engine.request('setDemoServer', { account, isRunning }),
+      testEngine: engine,
+      testNotices,
+      testOpenedDrafts: writing.opened,
     });
   }
+  finishBeforeQuitting();
   saveBeforeQuitting();
   void openApp(settings);
 } else {

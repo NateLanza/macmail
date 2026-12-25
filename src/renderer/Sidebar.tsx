@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useId, useState } from 'react';
 import type { Account } from '../shared/mail.ts';
+import { needsUser } from '../shared/outbox.ts';
 import {
   type FolderNode,
   folderCount,
@@ -11,13 +12,21 @@ import {
 } from './folders.ts';
 import { Icon, type IconName } from './icons.tsx';
 import type { MailWindow } from './mailWindow.ts';
+import { counted, type OutboxWindow } from './outboxWindow.ts';
 import { number, oneLine, statusDetails, statusText } from './words.ts';
 
-export function Sidebar({ mail }: { mail: MailWindow }) {
+/** No folder has this key, because theirs begin with an account. */
+const outboxKey = 'outbox';
+
+export function Sidebar({ mail, outbox }: { mail: MailWindow; outbox: OutboxWindow }) {
   const accounts = mail.use((state) => state.accounts);
   const folders = mail.use((state) => state.folders);
   const openFolders = mail.use((state) => state.layout.openFolders);
-  const shown = mail.use(({ list }) => list && folderKey(list.view.account, list.view.folder));
+  const isOutboxShown = mail.use((state) => state.isOutboxShown);
+  const hasOutbox = outbox.use(({ messages }) => counted(messages).length > 0);
+  const shown = mail.use(({ list }) =>
+    list && !isOutboxShown ? folderKey(list.view.account, list.view.folder) : undefined,
+  );
   /** Where the arrow keys are, when that is not the folder that is shown. */
   const [active, setActive] = useState<string>();
   const tree = useId();
@@ -26,11 +35,17 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
   const open = new Set(openFolders);
   const rows = visibleRows(accounts, folders, open);
   const at = rows.find(({ key }) => key === active) ?? rows.find(({ key }) => key === shown);
+  const isAtOutbox = hasOutbox && !at && (active === outboxKey || isOutboxShown);
 
   const setOpen = (key: string, isOpen: boolean) =>
     mail.setLayout({
       openFolders: isOpen ? [...openFolders, key] : openFolders.filter((one) => one !== key),
     });
+  const goToOutbox = () => {
+    setActive(outboxKey);
+    document.getElementById(idOf(outboxKey))?.scrollIntoView({ block: 'nearest' });
+    mail.showOutbox();
+  };
   const goTo = ({ account, node: { folder }, key }: SidebarRow) => {
     setActive(key);
     document.getElementById(idOf(key))?.scrollIntoView({ block: 'nearest' });
@@ -43,7 +58,8 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
     const hasFolders = at !== undefined && at.node.children.length > 0;
     const isOpen = at !== undefined && open.has(at.key);
     let next: SidebarRow | undefined;
-    if (event.key === 'ArrowDown') next = rows[index + 1];
+    if (event.key === 'ArrowUp' && index === 0 && hasOutbox) goToOutbox();
+    else if (event.key === 'ArrowDown') next = rows[index + 1];
     else if (event.key === 'ArrowUp') next = rows[index - 1];
     else if (event.key === 'ArrowRight' && hasFolders) {
       if (isOpen) next = rows[index + 1];
@@ -93,9 +109,19 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
         role="tree"
         aria-label="Folders"
         tabIndex={0}
-        aria-activedescendant={at && idOf(at.key)}
+        aria-activedescendant={isAtOutbox ? idOf(outboxKey) : at && idOf(at.key)}
         onKeyDown={onKeyDown}
       >
+        <OutboxItem
+          outbox={outbox}
+          id={idOf(outboxKey)}
+          isShown={isOutboxShown}
+          isActive={isAtOutbox}
+          onChoose={() => {
+            setActive(undefined);
+            mail.showOutbox();
+          }}
+        />
         {accounts.map((account) => (
           // biome-ignore lint/a11y/useSemanticElements: a field set is for forms, and not a part of a tree.
           <div key={account.id} role="group" aria-label={oneLine(account.name)}>
@@ -105,6 +131,46 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
         ))}
       </div>
     </nav>
+  );
+}
+
+interface OutboxItemProps {
+  outbox: OutboxWindow;
+  id: string;
+  isShown: boolean;
+  isActive: boolean;
+  onChoose(): void;
+}
+
+/** Above the accounts, while something is not sent or the user has to know something. */
+function OutboxItem({ outbox, id, isShown, isActive, onChoose }: OutboxItemProps) {
+  const messages = outbox.use((state) => state.messages);
+  const count = counted(messages).length;
+  if (count === 0) return null;
+  const isUrgent = messages.some(needsUser);
+  const classes = ['folder', 'outbox'];
+  if (isShown) classes.push('is-shown');
+  if (isActive) classes.push('is-active');
+  if (isUrgent) classes.push('is-urgent');
+  const name = `Outbox, ${number(count)}`;
+  return (
+    // biome-ignore lint/a11y/useFocusableInteractive: the tree has the focus and names its active item.
+    <div
+      role="treeitem"
+      id={id}
+      aria-label={isUrgent ? `${name}, needs your attention` : name}
+      aria-level={1}
+      aria-selected={isShown}
+    >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the item around it has the role, and the keys go to the tree. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
+      <div className={classes.join(' ')} onClick={onChoose}>
+        <Icon name="outbox" />
+        <span className="folder-name">Outbox</span>
+        {isUrgent && <Icon name="warning" />}
+        <span className="count">{number(count)}</span>
+      </div>
+    </div>
   );
 }
 

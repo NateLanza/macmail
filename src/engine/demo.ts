@@ -12,9 +12,10 @@ import { join } from 'node:path';
 import { validateStorage } from 'imapkit';
 import { startGmailFake } from '../fakes/gmail.ts';
 import type { FakeOptions, FakeServer, FakeState } from '../fakes/server.ts';
-import { PostOffice } from '../fakes/smtp.ts';
+import { PostOffice, type SmtpFault } from '../fakes/smtp.ts';
 import { startZohoFake } from '../fakes/zoho.ts';
 import type { Account } from '../shared/mail.ts';
+import { type DemoServerMode, demoServerModes } from '../shared/outbox.ts';
 import { type Clock, realClock } from './clock.ts';
 import { MailEngine } from './mailEngine.ts';
 
@@ -24,6 +25,16 @@ const accounts = [
 ] as const;
 
 type DemoAccount = (typeof accounts)[number];
+
+/** What goes wrong on every connection for sending. */
+const faults: Record<DemoServerMode, SmtpFault[]> = {
+  working: [],
+  offline: [],
+  refuse: [{ at: 'recipient', does: '550 5.7.1 This demo server refuses every message' }],
+  'no-answer': [{ at: 'greeting', does: 'silence' }],
+  // The case in which a message can get lost or come twice: it is there, and nobody says so.
+  drop: [{ at: 'end', does: 'drop', accepts: true }],
+};
 
 interface Options {
   /** Everything of the demo is in it, and nothing else. */
@@ -48,11 +59,19 @@ export class Demo {
   /** The state of each server that is off. */
   readonly #off = new Map<string, FakeState>();
   readonly #post = new PostOffice();
+  #mode: DemoServerMode;
+  #lastChange: Promise<void> = Promise.resolve();
 
   private constructor(options: Options, engine: MailEngine, servers: Map<string, FakeServer>) {
     this.#options = options;
     this.engine = engine;
     this.#servers = servers;
+    this.#mode = readMode(modePath(options.directory));
+  }
+
+  /** What its servers do now. It holds until it is changed or the demo is reset. */
+  get mode(): DemoServerMode {
+    return this.#mode;
   }
 
   static async start(options: Options): Promise<Demo> {
@@ -73,7 +92,7 @@ export class Demo {
       for (const [index, account] of accounts.entries()) {
         const state = states[index];
         await demo.#startServer(account, state ? { state } : {});
-        if (!areServersOn) await demo.#stopServer(account.id);
+        if (!areServersOn || demo.mode === 'offline') await demo.#stopServer(account.id);
       }
       onEngine?.(engine);
       for (const { id, kind } of accounts) {
@@ -99,10 +118,29 @@ export class Demo {
 
   /** The accounts first, so that a change on its way still finds its server. */
   async stop(): Promise<void> {
+    await this.#lastChange;
     await this.engine.stop();
     for (const { id } of accounts) {
       if (this.#servers.has(id) && !this.#off.has(id)) await this.#stopServer(id);
     }
+  }
+
+  setMode(mode: DemoServerMode): Promise<void> {
+    // One after the other, because a server cannot stop and start at a time.
+    const done = this.#lastChange.then(() => this.#setMode(mode));
+    this.#lastChange = done.catch(() => {});
+    return done;
+  }
+
+  async #setMode(mode: DemoServerMode): Promise<void> {
+    this.#mode = mode;
+    saveWhole(modePath(this.#options.directory), mode);
+    for (const { id } of accounts) {
+      const server = await this.switchServer(id, mode !== 'offline');
+      server.smtp.failAlways(...faults[mode]);
+    }
+    // Otherwise it would show only when the next try is due.
+    this.engine.networkReturned();
   }
 
   /** For tests: a server that is off refuses connections and keeps its mail. */
@@ -145,6 +183,7 @@ export class Demo {
       },
     });
     server = started;
+    started.smtp.failAlways(...faults[this.#mode]);
     this.#servers.set(id, started);
     trySaving(path, started.snapshot());
   }
@@ -165,6 +204,17 @@ export class Demo {
 }
 
 const statePath = (directory: string, id: string) => join(directory, `${id}.json`);
+const modePath = (directory: string) => join(directory, 'servers.txt');
+
+function readMode(path: string): DemoServerMode {
+  try {
+    const mode = readFileSync(path, 'utf8');
+    if (Object.hasOwn(demoServerModes, mode)) return mode as DemoServerMode;
+  } catch {
+    // It was never changed.
+  }
+  return 'working';
+}
 
 /** Undefined when there is none, or when it cannot be used. */
 function readState(path: string): FakeState | undefined {
@@ -177,13 +227,15 @@ function readState(path: string): FakeState | undefined {
   }
 }
 
-/** Whole or not at all. A disk without room must not stop the demo, and the next change tries again. */
-function trySaving(path: string, state: FakeState): void {
+const trySaving = (path: string, state: FakeState) => saveWhole(path, JSON.stringify(state));
+
+/** Or not at all. A disk without room must not stop the demo, and the next change tries again. */
+function saveWhole(path: string, content: string): void {
   const unfinished = `${path}.new`;
   try {
     const file = openSync(unfinished, 'w');
     try {
-      writeFileSync(file, JSON.stringify(state));
+      writeFileSync(file, content);
       fsyncSync(file);
     } finally {
       closeSync(file);

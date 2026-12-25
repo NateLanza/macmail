@@ -1,4 +1,5 @@
 @import "./base.css";
+@import "./outbox.css";
 
 /* The panes */
 
@@ -679,15 +680,26 @@ progress {
   left: 0;
   z-index: 2;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
   pointer-events: none;
+}
+
+/* The place itself has no width for them to take a part of. */
+.notice-place > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  max-width: 80%;
 }
 
 .notice {
   display: flex;
   gap: 12px;
   align-items: center;
-  max-width: 80%;
+  max-width: 100%;
   padding: 6px 8px 6px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;

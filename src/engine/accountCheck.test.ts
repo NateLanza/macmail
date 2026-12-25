@@ -17,6 +17,7 @@ import { AccountCheck } from './accountCheck.ts';
 import type { Clock } from './clock.ts';
 import type { AccountSettings } from './mailEngine.ts';
 import { Bench, outgoingMail, rawMail, startTime, until } from './testing.ts';
+import { testTexts } from './testMessage.ts';
 
 /** Real time, but faster, because the check asks servers again and again while it waits. */
 function fastClock(speed: number): Clock {
@@ -214,6 +215,102 @@ test('a server that refuses every move: the message stays, and the report says w
     lines.filter((line) => !isTest(line)),
   ]);
   expect(Object.fromEntries(others)).toEqual(before);
+}, 60_000);
+
+const draftId = /^Message-ID: <\S+@/im;
+const draftHeader = /^X-MacMail-Draft: .*\r\n/im;
+
+test.each([
+  ['gmail', 'replaced the Message-ID or the header', draftId, 'Message-ID: <new@'],
+  ['zoho', 'replaced the Message-ID or the header', draftId, 'Message-ID: <new@'],
+  ['gmail', 'dropped the header', draftHeader, ''],
+  ['zoho', 'dropped the header', draftHeader, ''],
+] as const)(
+  'a server where copies of drafts would multiply, and nothing is left there: %s %s',
+  async (kind, words, what, by) => {
+    const changesFiled = (raw: string) => (draftHeader.test(raw) ? raw.replace(what, by) : raw);
+    const changed = { ...options(), changesFiled };
+    const fake = await bench.fake(
+      kind === 'gmail' ? startGmailFake(changed) : startZohoFake({ ...changed, archive: true }),
+    );
+    await start(kind, fake);
+    bench.engine.allowsDeletingForever = false;
+    const before = contents(fake);
+    const report = await checkOf(kind).run();
+    expect(failing(report)).toEqual({
+      draft: expect.stringContaining(`failed: The server ${words}`),
+    });
+    expect(report.left).toBe(gone);
+    expect(contents(fake)).toEqual(before);
+    expect(bench.engine.outbox.drafts.list()).toEqual([]);
+  },
+  60_000,
+);
+
+test('the draft of a check that was stopped is deleted, and its words give nothing away', async () => {
+  const fake = await bench.fake(startGmailFake(options()));
+  await start('gmail', fake);
+  const before = contents(fake);
+  const check = checkOf('gmail', ({ step }) => {
+    // From here on the only drafts are those of the check.
+    if (step === 'sent-copy') bench.engine.outbox.drafts.on('changed', stop);
+  });
+  const stop = () => check.stop();
+  const report = await check.run();
+  expect(report.lines.find(({ step }) => step === 'draft')).toMatchObject({
+    result: 'not-run',
+    detail: 'The check was stopped.',
+  });
+  expect(report.left).toContain('The test message is still on the server');
+  expect(report.left).not.toContain('draft');
+  expect(before['/[Gmail]/Drafts']?.length).toBeGreaterThan(0);
+  expect(contents(fake)['/[Gmail]/Drafts']).toEqual(before['/[Gmail]/Drafts']);
+  expect(contents(fake)['/[Gmail]/Trash']).toEqual(before['/[Gmail]/Trash']);
+}, 60_000);
+
+test('only a draft that the check has made can be deleted as one', async () => {
+  const fake = await bench.fake(startZohoFake({ now: () => clock.now() }));
+  await start('zoho', fake, false);
+  const { engine } = bench;
+  const { drafts } = engine.outbox;
+  const subject = `MacMail test message ${'0a'.repeat(16)}`;
+  const { files: _, ...fields } = outgoingMail('zoho', { subject, text: 'My own words.' });
+  const notAllowed = { code: 'not-allowed' };
+  // The same subject, but not the words of the check. Neither goes at the next start.
+  const [own, plain] = [fields, { ...fields, subject: 'Lunch', text: testTexts.draft }].map(
+    (one) => drafts.add({ fields: one }).id,
+  );
+  for (const id of [own ?? 0, plain ?? 0]) {
+    drafts.addFile(id, { name: 'a.txt', type: '', content: Buffer.from('A'), contentId: null });
+    drafts.close(id);
+    expect(() => engine.deleteTestDraft(id)).toThrow(expect.objectContaining(notAllowed));
+  }
+  // One that was left over when the app stopped goes at the next start.
+  const left = drafts.add({ fields: { ...fields, text: '' } }).id;
+  drafts.save(left, { ...fields, text: testTexts.draft });
+  drafts.close(left);
+  await until(() => drafts.list().every(({ isCopied }) => isCopied));
+  await engine.stopAccount('zoho');
+  await start('zoho', fake, false);
+  expect(
+    drafts
+      .list()
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual([own, plain]);
+  const inDrafts = () => fake.control.listMessages('Drafts', { raw: true });
+  const ofCheck = () => inDrafts().filter(({ raw }) => String(raw).includes(testTexts.draft));
+  await until(() => ofCheck().length === 1);
+
+  // On the server the same holds: not even the subject is enough.
+  await engine.checkNow('zoho');
+  const copies = engine.page('zoho', 'Drafts', 0, 100).messages;
+  for (const one of copies.filter((copy) => [subject, 'Lunch'].includes(copy.subject))) {
+    await expect(engine.removeTestDraftCopy('Drafts', one.id, one.subject)).rejects.toMatchObject(
+      notAllowed,
+    );
+  }
+  expect(engine.page('zoho', 'Drafts', 0, 100).messages).toEqual(copies);
 }, 60_000);
 
 test('a message with the same subject from somebody else is left alone', async () => {

@@ -1,10 +1,7 @@
-import type {
-  Account,
-  AccountStatus,
-  Address,
-  ChangeFailedEvent,
-  MailAction,
-} from '../shared/mail.ts';
+import type { Account, AccountStatus, ChangeFailedEvent, MailAction } from '../shared/mail.ts';
+import { inside } from '../shared/text.ts';
+
+export { inside, nameOf, oneLine, subjectOf } from '../shared/text.ts';
 
 const dayNumber = (time: number) => {
   const date = new Date(time);
@@ -42,22 +39,6 @@ export const number = (count: number) => count.toLocaleString();
 
 export const messages = (count: number) =>
   count === 1 ? '1 message' : `${number(count)} messages`;
-
-/** A long text would take time to lay out and is cut off in a line anyway. */
-export const oneLine = (text: string) => text.slice(0, 500).replace(/[\s\p{Cc}]+/gu, ' ');
-
-export const subjectOf = (subject: string) => (subject.trim() ? oneLine(subject) : '(No Subject)');
-
-export const nameOf = ({ name, address }: Address) => oneLine(name.trim() || address);
-
-/**
- * For a name inside a sentence of ours. Signs that change the writing direction end with the name,
- * so that they do not turn the rest of the sentence around.
- */
-export const inside = (name: string) =>
-  /[\u0590-\u08ff\u200e\u200f\u202a-\u202e\u2066-\u2069\ufb1d-\ufefc]/.test(name)
-    ? `\u2068${oneLine(name)}\u2069`
-    : oneLine(name);
 
 /** What was done, for the notice. `folder` is the name of the folder of a move. */
 export function whatWasDone(action: MailAction['type'], count: number, folder: string): string {

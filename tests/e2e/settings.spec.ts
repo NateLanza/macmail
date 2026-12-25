@@ -607,7 +607,7 @@ test('the account check shows its lines, and its report can be copied', async ()
   await expect(settings.getByText('sends one test message')).toBeVisible();
   await button('Start the Check').click();
   await expect(button('Copy Report')).toBeVisible({ timeout: 100_000 });
-  await expect(settings.getByRole('listitem')).toHaveCount(19);
+  await expect(settings.getByRole('listitem')).toHaveCount(20);
   // The demo's servers cannot encrypt. Everything else works.
   await expect(settings.getByRole('listitem').filter({ hasText: 'Failed' })).toHaveCount(1);
   await expect(settings.getByText('Nothing of the test is left on the server.')).toBeVisible();

@@ -15,6 +15,7 @@ import type {
   MessageSummary,
   ReadableMessage,
 } from '../shared/mail.ts';
+import type { OutboxMessage } from '../shared/outbox.ts';
 import { folderName, placeOf } from './folders.ts';
 import { type Layout, readLayout, saveLayout } from './layout.ts';
 import * as selections from './selection.ts';
@@ -70,7 +71,10 @@ export type Dialog =
       error: string;
       answer(isYes: boolean): void;
     }
-  | { kind: 'move'; account: string; ids: readonly number[] };
+  | { kind: 'move'; account: string; ids: readonly number[] }
+  | { kind: 'delete-unsent'; message: OutboxMessage; answer(isYes: boolean): void }
+  /** By the id that the message has in the Outbox. */
+  | { kind: 'sending-history'; id: number };
 
 export interface Problem {
   key: string;
@@ -105,6 +109,10 @@ export interface State {
   /** The message whose menu is open. */
   pointed: number | undefined;
   layout: Layout;
+  /** The Outbox stands in place of the list and the open message, which stay as they are. */
+  isOutboxShown: boolean;
+  /** A message waits for its time to undo. */
+  canUndoSend: boolean;
 }
 
 export type MailWindow = ReturnType<typeof createMailWindow>;
@@ -169,6 +177,10 @@ export function firstInbox(
   return undefined;
 }
 
+/** What a command is for. While the Outbox is shown, nobody sees what is selected in the list. */
+export const selectedIds = ({ list, isOutboxShown }: Pick<State, 'list' | 'isOutboxShown'>) =>
+  isOutboxShown ? [] : [...(list?.selected ?? [])];
+
 /** The folder all listed messages are in, or undefined for a search in every folder. */
 export function folderOf({ list, folders }: Pick<State, 'list' | 'folders'>) {
   if (!list || list.view.search?.isEverywhere) return undefined;
@@ -187,12 +199,13 @@ const notArchived: readonly FolderRole[] = ['archive', 'drafts', 'sent', 'junk',
 
 /** What can be done with these messages now, and which commands do the opposite. */
 export function menuState(state: State, ids: readonly number[]): MenuState {
-  const { list, open, layout } = state;
+  const { list, open, layout, isOutboxShown, canUndoSend } = state;
   const enabled: CommandName[] = ['undo', 'redo', 'delete', 'select-all'];
-  enabled.push('search', 'sidebar', 'check', 'inbox');
+  enabled.push('search', 'sidebar', 'check', 'inbox', 'outbox');
+  if (canUndoSend) enabled.push('undo-send');
   const other: CommandName[] = [];
   if (!layout.isSidebarShown) other.push('sidebar');
-  if (open) {
+  if (open && !isOutboxShown) {
     enabled.push('headers', 'source');
     if (open.hasAllHeaders) other.push('headers');
     if (open.isSource) other.push('source');
@@ -207,6 +220,7 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
     if (rows.length > 0 && rows.every(({ unread }) => !unread)) other.push('read');
     if (rows.length > 0 && rows.every(({ flagged }) => flagged)) other.push('flag');
     if (role === 'junk') other.push('junk');
+    if (ids.length === 1 && rows[0]?.sending) enabled.push('sending-history');
   }
   return { enabled, other };
 }
@@ -232,6 +246,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     dragged: undefined,
     pointed: undefined,
     layout: readLayout(storage),
+    isOutboxShown: false,
+    canUndoSend: false,
   }));
   const { getState: get, setState: set } = use;
 
@@ -281,12 +297,16 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   // Accounts and folders
 
+  /** The statuses that were told while the accounts are read. They are newer than what is read. */
+  const told = new Map<string, AccountStatus>();
   const loadAll = oneAtATime(async () => {
+    told.clear();
     try {
-      const accounts = await macmail.accounts();
+      const read = await macmail.accounts();
       const folders = await Promise.all(
-        accounts.map(async ({ id }) => [id, await macmail.folders(id)] as const),
+        read.map(async ({ id }) => [id, await macmail.folders(id)] as const),
       );
+      const accounts = read.map((one) => ({ ...one, status: told.get(one.id) ?? one.status }));
       set({
         accounts,
         hasNoAccounts: accounts.length === 0,
@@ -329,6 +349,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   }
 
   function setStatus(id: string, status: AccountStatus): void {
+    told.set(id, status);
     const accounts = get().accounts.map((one) => (one.id === id ? { ...one, status } : one));
     set({ accounts });
     if (!current) settleView();
@@ -372,6 +393,12 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     set({ list: { ...list, isRead: false, reveal: undefined }, searchText: '' });
     selectionChanged();
     void view.refresh();
+  }
+
+  /** The user wants to see it. */
+  function goToFolder(account: string, folder: string): void {
+    showOutbox(false);
+    openFolder(account, folder);
   }
 
   async function readList(view: View): Promise<void> {
@@ -523,6 +550,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   function setSearchText(searchText: string): void {
     clearTimeout(searchTimer);
     set({ searchText });
+    if (searchText.trim()) showOutbox(false);
     if (searchText.trim()) searchTimer = setTimeout(startSearch, typingPause);
     else showFolderAgain();
   }
@@ -556,6 +584,10 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     fresh.clear();
     selectionChanged();
     void current?.refresh();
+  }
+
+  function showOutbox(isOutboxShown = true): void {
+    set({ isOutboxShown });
   }
 
   // The open message
@@ -812,8 +844,6 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     }
   }
 
-  const selectedIds = () => [...(get().list?.selected ?? [])];
-
   /** Does what a menu, a button or a key asks for, with the selected messages or with others. */
   async function carryOut(name: CommandName, chosen?: readonly number[]): Promise<void> {
     if (get().dialog) return;
@@ -821,16 +851,18 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       case 'sidebar':
         return setLayout({ isSidebarShown: !get().layout.isSidebarShown });
       case 'headers':
-        return toggleHeaders();
+        return get().isOutboxShown ? undefined : toggleHeaders();
       case 'source':
-        return toggleSource();
+        return get().isOutboxShown ? undefined : toggleSource();
       case 'check':
         void checkNow();
         return;
       case 'inbox':
         return openInbox();
+      case 'outbox':
+        return showOutbox();
       default:
-        return inOrder(() => carryOutInOrder(name, chosen ?? selectedIds()));
+        return inOrder(() => carryOutInOrder(name, chosen ?? selectedIds(get())));
     }
   }
 
@@ -843,7 +875,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       case 'undo':
         return undo();
       case 'select-all':
-        return selectAll();
+        return state.isOutboxShown ? undefined : selectAll();
       case 'read':
         return file({ type: isOther ? 'unread' : 'read' }, ids);
       case 'flag':
@@ -858,6 +890,11 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       }
       case 'delete-forever':
         return file({ type: 'delete-forever' }, ids);
+      case 'sending-history': {
+        const sending = ids.flatMap((id) => state.list?.rows.get(id)?.sending ?? [])[0];
+        if (sending) set({ dialog: { kind: 'sending-history', id: sending.id } });
+        return;
+      }
       case 'move': {
         const [account] = state.list ? accountsOf(state.list, ids) : [];
         if (account !== undefined) set({ dialog: { kind: 'move', account, ids } });
@@ -869,7 +906,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     const { accounts, folders, list } = get();
     const account = accounts.find(({ id }) => id === list?.view.account);
     const inbox = account && firstInbox([account], folders);
-    if (inbox) openFolder(inbox.account, inbox.folder);
+    if (inbox) goToFolder(inbox.account, inbox.folder);
   }
 
   /** Into the flagged messages goes what gets a flag, and it stays where it is too. */
@@ -952,6 +989,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     const { dialog } = get();
     if (dialog && 'answer' in dialog) dialog.answer(false);
     set({ dialog: undefined, notice: undefined, problems: [], dragged: undefined });
+    showOutbox(false);
     closeList();
     void loadAll();
   }
@@ -969,7 +1007,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   function start(): () => void {
     let told = '';
     const tellMenu = () => {
-      const state = menuState(get(), selectedIds());
+      const state = menuState(get(), selectedIds(get()));
       const text = JSON.stringify(state);
       if (text === told) return;
       told = text;
@@ -987,7 +1025,9 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     use,
     macmail,
     start,
-    openFolder,
+    openFolder: goToFolder,
+    showOutbox,
+    say: (text: string) => set({ notice: { text, canUndo: false } }),
     showRows,
     select,
     setSearchText,

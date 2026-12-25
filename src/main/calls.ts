@@ -134,7 +134,9 @@ export const settingsArguments: Arguments<SettingsCalls> = {
 };
 
 type Call = (...values: never[]) => Promise<unknown>;
-type Arguments<C> = { [N in keyof C]: C[N] extends Call ? z.ZodType<Parameters<C[N]>> : never };
+export type Arguments<C> = {
+  [N in keyof C]: C[N] extends Call ? z.ZodType<Parameters<C[N]>> : never;
+};
 /** The same calls, told which window asks. */
 type Work<C> = {
   [N in keyof C]: C[N] extends Call

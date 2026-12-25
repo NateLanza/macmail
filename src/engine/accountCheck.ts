@@ -16,13 +16,21 @@ import {
 } from '../shared/mail.ts';
 import type { OutboxMessage } from '../shared/outbox.ts';
 import type { SignInProblemKind } from '../shared/settings.ts';
+import { NotRunError, StepError } from './checkStep.ts';
 import type { Clock } from './clock.ts';
+import { DraftCheck } from './draftCheck.ts';
 import type { MailEngine } from './mailEngine.ts';
 import { readAttachments } from './readableMessage.ts';
 import { signInToRead, signInToSend } from './signInCheck.ts';
 import type { AccountSettings } from './sync/accountSync.ts';
 import { watchInbox } from './sync/inboxWatcher.ts';
-import { isTestCopy, newTestSubject, readTestHeaders, testHeaders } from './testMessage.ts';
+import {
+  isTestCopy,
+  newTestSubject,
+  readTestHeaders,
+  testHeaders,
+  testTexts,
+} from './testMessage.ts';
 
 /** In milliseconds, on the engine's clock. */
 const limits = {
@@ -105,12 +113,6 @@ interface Copy {
   isIdKept: boolean;
 }
 
-/** Its words are for the report. */
-class StepError extends Error {}
-
-/** Ends a step that cannot be tried. */
-class NotRunError extends Error {}
-
 const isStopped = 'The check was stopped.';
 
 interface Options {
@@ -143,6 +145,7 @@ export class AccountCheck {
   /** Its id in the cache. */
   #id: number | undefined;
   #news = 0;
+  #draft: DraftCheck | undefined;
 
   constructor(options: Options) {
     this.#options = options;
@@ -172,6 +175,7 @@ export class AccountCheck {
       await this.#step('push', () => this.#hearNews(pushing));
       await this.#step('message-id', () => this.#compareId());
       await this.#step('sent-copy', () => this.#findSentCopy());
+      await this.#step('draft', () => this.#tryDraft());
       await this.#step('attachment', () => this.#compareAttachment());
       await this.#step('flag', () => this.#turnOnAndOff('\\Flagged', 'flag', 'unflag'));
       await this.#step('read', () => this.#turnOnAndOff('\\Seen', 'read', 'unread'));
@@ -303,7 +307,7 @@ export class AccountCheck {
       bcc: [],
       subject: newTestSubject(),
       html: null,
-      text: 'MacMail sent this message to test the account, and deletes it at the end of the test.',
+      text: testTexts.message,
       inReplyTo: null,
       references: [],
       files: [
@@ -375,6 +379,24 @@ export class AccountCheck {
     if (copies.length > 1) throw new StepError('There is more than one.');
     const isByServer = confirmedAt - (acceptedAt ?? 0) < ownCopyAfter;
     return isByServer ? 'Filed by the server.' : 'Filed by MacMail, because the server files none.';
+  }
+
+  async #tryDraft(): Promise<undefined> {
+    const { engine, account } = this.#options;
+    this.#reader();
+    const draft = new DraftCheck({
+      ...{ engine, account, places: this.#places(), drafts: this.#path('drafts') },
+      reader: () => this.#reader(),
+      until: (limit, isTrue) => this.#until(limit, isTrue),
+    });
+    this.#draft = draft;
+    try {
+      await draft.run();
+    } finally {
+      draft.forget();
+      // When this does not work or was stopped, the report says what is left.
+      await draft.removeRest().catch(() => {});
+    }
   }
 
   async #compareAttachment(): Promise<undefined> {
@@ -457,6 +479,34 @@ export class AccountCheck {
   }
 
   async #describeRest(): Promise<string> {
+    const draft = await this.#describeRestOfDraft();
+    if (draft && this.#outboxId === undefined) return draft;
+    return [await this.#describeRestOfMessage(), draft].filter(Boolean).join(' ');
+  }
+
+  /** Empty when nothing is left. */
+  async #describeRestOfDraft(): Promise<string> {
+    const { clock } = this.#options;
+    const draft = this.#draft;
+    if (!draft) return '';
+    const words = 'Its subject begins with “MacMail test message”.';
+    try {
+      // After a stop the app is still deleting it.
+      const end = clock.now() + limits.last;
+      let rest = await this.#within(limits.last, draft.rest());
+      while (rest.length > 0 && clock.now() < end) {
+        await new Promise<void>((resolve) => clock.after(lookEvery, resolve));
+        rest = await this.#within(limits.last, draft.rest());
+      }
+      if (rest.length === 0) return '';
+      const names = new Set(rest.map(({ role }) => (role ? roleNames[role] : 'another folder')));
+      return `The test draft is still on the server, in: ${[...names].join(', ')}. You can delete it there. ${words}`;
+    } catch {
+      return `The test draft may still be on the server. ${words}`;
+    }
+  }
+
+  async #describeRestOfMessage(): Promise<string> {
     if (this.#outboxId === undefined) return 'Nothing was sent, so nothing is left on the server.';
     if (this.#isStopped) this.#takeBack();
     try {
@@ -480,12 +530,13 @@ export class AccountCheck {
   }
 
   #takeBack(): void {
-    const { outbox } = this.#options.engine;
+    const { engine } = this.#options;
+    const { outbox } = engine;
     const { id, state } = this.#inOutbox() ?? {};
     if (id === undefined || state === 'accepted' || state === 'confirmed') return;
     try {
       if (state === 'unclear') outbox.giveUp(id);
-      else outbox.takeBack(id);
+      else engine.deleteTestDraft(outbox.takeBack(id));
     } catch {
       // It is being sent at this moment.
     }

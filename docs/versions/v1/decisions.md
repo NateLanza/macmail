@@ -127,3 +127,20 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: in the demo the account check says that encryption failed, because the fake servers have none. The line is true, and the check has no exceptions.
 - 2026-12-25, stage 2: the sample of what a paste becomes stands on white in dark mode too, because its colors were chosen for that. Its picture is a frame with a text, because the page may load none.
 - 2026-12-25, stage 2: the STARTTLS and "none" rules for reading and sending are one function and one type, and the `ID` command says only the name of the app.
+- 2026-12-25, stage 2: before quitting, the app waits up to 30 seconds for a message that is being sent, and the user can skip that. When the Mac logs out or shuts down it waits 5 seconds and asks nothing. With 2 seconds for saving drafts and the time to stop the engine, that is about 13 seconds at most.
+- 2026-12-25, stage 2: when the engine stops while the app wants to quit, the next one is asked once more. After that the app quits without a list, because everything is on the drive.
+- 2026-12-25, stage 2: the dialog when quitting names only what goes out by itself later. What needs attention or an answer has been told already.
+- 2026-12-25, stage 2: "Undo" is offered when a message waits a minute or less. A longer wait is send later, and the Outbox has it.
+- 2026-12-25, stage 2: the window says for 5 seconds that a message was sent, and for 8 seconds that the first try failed. The Outbox says the rest.
+- 2026-12-25, stage 2: "Undo Send" and "Go to Outbox" work in the main window also when another window is in front, because that is the one in which the user has just written.
+- 2026-12-25, stage 2: the number at the Outbox counts what is not sent and what needs the user. A report that a message did not arrive counts until its message was open in the window in front.
+- 2026-12-25, stage 2: "Delete" in the Outbox moves the message to Trash as a draft when nobody can have it. When somebody can, it is given up and its history says who has it, because a draft in Trash would look unsent.
+- 2026-12-25, stage 2: while the app still looks whether an unclear message arrived, the Outbox has no buttons for it. An answer of the app is better than a guess of the user.
+- 2026-12-25, stage 2: a server's words are shown in quotes and cut after 300 characters, so that nobody takes them for the app's. Notifications have none of them, because others can see the screen.
+- 2026-12-25, stage 2: the choice under "Demo Servers" is a file in the demo's folder. So it holds after a restart, and resetting the demo removes it.
+- 2026-12-25, stage 2: changing between the demo and the own accounts waits for what is being sent like quitting. When own messages still wait, the app says that they go out when the own accounts are shown again.
+- 2026-12-25, stage 2: an account is not removed while a draft of it has no copy on the server that is as new as the one here. The user can discard the draft or connect the account.
+- 2026-12-25, stage 2: after a message or a draft was made ready for the outbox, the engine looks again whether the account is still there. Making it takes a moment in which the account can be removed.
+- 2026-12-25, stage 2: the account check knows its test draft by the random word in its subject and by its text, and deletes it for good. The user's own drafts always go to Trash. One that a crash leaves behind is deleted at the next start.
+- 2026-12-25, stage 2: the test message of the account check is not in the Outbox and raises no notification. The report says what became of it.
+- 2026-12-25, stage 2: what an account or a message is told to be while a window reads the list wins over the list, which can be older.
