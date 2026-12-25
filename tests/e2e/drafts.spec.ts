@@ -721,6 +721,27 @@ test('a reply that nobody has changed yet outlives a stop of the engine', async 
   await expect.poll(answered, { timeout: 30_000 }).toBe(1);
 });
 
+test('nothing can be typed until the window has its draft', async () => {
+  const opened = app.waitForEvent('window');
+  // The engine stands still from the moment in which the window is made.
+  const engine = await app.evaluate(({ app }) => {
+    const engine = app.getAppMetrics().find(({ name }) => name === 'MacMail engine');
+    if (!engine) throw new Error('There is no engine');
+    app.once('browser-window-created', () => process.kill(engine.pid, 'SIGSTOP'));
+    return engine.pid;
+  });
+  await window.evaluate(() => macmail.newMessage('demo-gmail'));
+  const page = await opened;
+  try {
+    await expect(page.locator('main')).toHaveAttribute('inert');
+  } finally {
+    process.kill(engine, 'SIGCONT');
+  }
+  await ready(page);
+  await expect(page.locator('main')).not.toHaveAttribute('inert');
+  await expect(field(page, 'To')).toBeFocused();
+});
+
 test.describe('a reply that nobody has changed is not left behind', () => {
   const engineId = () =>
     app.evaluate(({ app }) => {

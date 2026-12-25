@@ -261,7 +261,7 @@ test('a draft that waits for the answer opens after it, also when the engine has
   await killEngine(app);
   await press(app, 1);
   await asked;
-  const next = await opened;
+  const next = await ready(await opened);
   await address(next, 'Next', 'kim@example.com');
   await send(next);
   await expect.poll(() => taken('Next')).toBe(1);

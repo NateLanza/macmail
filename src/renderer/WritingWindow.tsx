@@ -15,6 +15,8 @@ import { type ListedFile, recipientKinds, type WritingWindow as Writing } from '
 export function WritingWindow({ writing }: { writing: Writing }) {
   const isReady = writing.use((state) => state.accounts !== undefined);
   const isBusy = writing.use((state) => state.isBusy || state.isClosing);
+  // What is typed before the draft is there would be written over by it.
+  const isWaiting = !isReady || isBusy;
   const hasQuestion = writing.use((state) => state.question !== undefined);
   const subject = writing.use((state) => state.subject);
   const isDone = useRef(true);
@@ -41,20 +43,20 @@ export function WritingWindow({ writing }: { writing: Writing }) {
     return () => removeEventListener('keydown', pressed);
   }, [writing]);
 
-  // While the window is busy, nothing in it can have the keyboard.
+  // Meanwhile nothing in the window can have the keyboard.
   useEffect(() => {
-    if (!isBusy && !isDone.current && document.activeElement === document.body) {
+    if (!isWaiting && !isDone.current && document.activeElement === document.body) {
       writing.focusText();
     }
-    isDone.current = !isBusy;
-  }, [isBusy, writing]);
+    isDone.current = !isWaiting;
+  }, [isWaiting, writing]);
 
   return (
     <>
       <main
         className="writing"
-        inert={isBusy || hasQuestion}
-        aria-busy={!isReady || isBusy}
+        inert={isWaiting || hasQuestion}
+        aria-busy={isWaiting}
         onDragOver={(event) => {
           if (hasFiles(event)) event.preventDefault();
         }}
