@@ -39,16 +39,19 @@ export function openLinksOutside(
     }
     return { action: 'deny' };
   });
-  let target = '';
+  let hasLink = false;
+  let mouse = { x: -1, y: -1 };
   contents.on('update-target-url', (_, url) => {
-    target = outsideAddress(url) ?? '';
-    onTarget(target);
+    const address = outsideAddress(url) ?? '';
+    hasLink = address !== '';
+    onTarget({ address, ...mouse });
   });
   contents.on('before-mouse-event', (_, { type, globalX, globalY }) => {
-    if (type !== 'mouseMove' || !target) return;
+    if (type !== 'mouseMove' || globalX === undefined || globalY === undefined) return;
     // `x` and `y` count from the corner of the frame that the mouse is in.
     const inside = BrowserWindow.fromWebContents(contents)?.getContentBounds();
-    if (!inside || globalX === undefined || globalY === undefined) return;
-    onTarget({ x: globalX - inside.x, y: globalY - inside.y });
+    if (!inside) return;
+    mouse = { x: globalX - inside.x, y: globalY - inside.y };
+    if (hasLink) onTarget({ address: null, ...mouse });
   });
 }

@@ -12,7 +12,6 @@ import { isAddress } from '../shared/address.ts';
 import {
   type CallAnswer,
   callPrefix,
-  eventChannels,
   type MailCalls,
   pages,
   type SelfTestCalls,
@@ -321,11 +320,7 @@ export function answerMailCalls(options: MailCallOptions): void {
     },
     readMessage: (_, id) => engine.request('readMessage', { id }),
     source: (_, id) => engine.request('source', { id }),
-    showMessage: async ({ webContents }, kind, html) => {
-      // The link under the pointer is gone with the message before.
-      webContents.send(eventChannels.onLinkTarget, '');
-      return messages.show(webContents.id, kind, html);
-    },
+    showMessage: async ({ webContents }, kind, html) => messages.show(webContents.id, kind, html),
     loadPictures: (_, id, addresses, isAsked) =>
       engine.request('loadPictures', { id, addresses, isAsked }),
     allowPicturesFrom: (_, address) => options.allowPicturesFrom(address),

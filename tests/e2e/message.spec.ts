@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { deliver, idOf, launchApp, openSelfTest, row, rows } from './app.ts';
+import { command, deliver, idOf, launchApp, openSelfTest, press, row, rows } from './app.ts';
 import { hostile, type Sample } from './hostile.ts';
 
 let userData: string;
@@ -176,7 +176,9 @@ async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<bool
   const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
   const place = await window.locator('.message iframe').boundingBox();
   const events = await seen.jsonValue();
-  console.log('Nothing came of the mouse:', { events, frames: await Promise.all(frames), place });
+  // GitHub shows such a line as a warning beside the run.
+  const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
+  console.log(`\n::warning title=Nothing came of the mouse::${what}`);
   await searchField().hover();
   await act();
 }
@@ -371,6 +373,45 @@ test('the address of a link shows as long as the mouse is on it, and no longer',
   await window.keyboard.press('ArrowUp');
   await expect(row(window, 'Without')).toHaveAttribute('aria-selected', 'true');
   await expect(link).toHaveText('');
+
+  // No message is there any more.
+  await (await show('More', mail('More', `<p><a href="${address}">Here</a></p>`)))
+    .locator('a')
+    .hover();
+  await expect(link).toHaveText(address);
+  await press(app, 'a', command);
+  await expect(window.locator('.message-frame')).toHaveCount(0);
+  await expect(link).toHaveText('');
+});
+
+test('in a conversation the address of a link stays while another message is opened', async () => {
+  await launch();
+  const address = 'https://real.example/path';
+  const part = (at: number) =>
+    mail('Together', `<p><a href="${address}/${at}">Here</a></p>`).replace(
+      'Subject:',
+      `Message-ID: <${at}@example.com>\r\nReferences: <1@example.com>\r\nSubject:`,
+    );
+  for (const at of [1, 2]) await deliver(app, 'demo-gmail', part(at));
+  await expect(row(window, 'Together').locator('.thread-count')).toHaveText('2 messages');
+  await row(window, 'Together').click();
+  const frames = window.locator('.message-frame');
+  await expect(frames).toHaveCount(2);
+  await window.getByRole('button', { name: 'Fold this message' }).last().focus();
+  await window.keyboard.press('Enter');
+  await expect(frames).toHaveCount(1);
+
+  await frames.first().contentFrame().locator('a').hover();
+  const link = window.locator('.link');
+  await expect(link).toHaveText(`${address}/1`);
+  await window.keyboard.press('Enter');
+  await expect(frames).toHaveCount(2);
+  await expect(frames.last().contentFrame().locator('a')).toBeVisible();
+  await expect(link).toHaveText(`${address}/1`);
+  await searchField().hover();
+  await expect(link).toHaveText('');
+  await frames.last().contentFrame().locator('a').hover();
+  await expect(link).toHaveText(`${address}/2`);
 });
 
 test('a link opens outside once for each real click, and its true address shows', async () => {

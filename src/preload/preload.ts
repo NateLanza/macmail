@@ -42,19 +42,37 @@ function listen<T>(channel: string): (listener: (value: T) => void) => () => voi
 
 /**
  * Chromium says when the mouse comes to a link or leaves it inside the message. It says nothing when
- * the mouse goes straight from a link to the page around the message, or comes back from there. So
- * while there is a link, the main process also says where the mouse is, and the address shows only
- * when that is in the message.
+ * the mouse goes straight from a link to the page around the message, or comes back from there, or
+ * when the message goes away. So while there is a link, the main process also says where the mouse
+ * is, and the address shows only when that is in the frame of the link, and while there is this frame.
  */
 const listenToLinks: Bridge['onLinkTarget'] = (listener) => {
   let link = '';
-  return listen<LinkTarget>(eventChannels.onLinkTarget)((target) => {
-    if (typeof target === 'string') link = target;
-    const isOutside =
-      typeof target !== 'string' &&
-      !(document.elementFromPoint(target.x, target.y) instanceof HTMLIFrameElement);
-    listener(isOutside ? '' : link);
+  let frame: Element | null = null;
+  const removals = new MutationObserver(() => {
+    if (!frame?.isConnected) forget();
   });
+  const forget = () => {
+    link = '';
+    frame = null;
+    removals.disconnect();
+    listener('');
+  };
+  const stop = listen<LinkTarget>(eventChannels.onLinkTarget)(({ address, x, y }) => {
+    const under = document.elementFromPoint(x, y);
+    if (address === '') forget();
+    else if (address !== null) {
+      // The keyboard can come to a link too, and then its frame has it.
+      frame = under instanceof HTMLIFrameElement ? under : document.activeElement;
+      link = address;
+      removals.observe(document, { childList: true, subtree: true });
+      listener(link);
+    } else if (link) listener(under === frame ? link : '');
+  });
+  return () => {
+    stop();
+    removals.disconnect();
+  };
 };
 
 if (location.pathname === `/${pages.main}`) {

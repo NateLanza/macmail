@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 /**
  * Opens a database whose every commit is on the drive before the call returns, so that a crash or
- * a power cut cannot take back something the app has said is saved.
+ * a power cut cannot take back something the app has said is saved. `withoutWaiting` is the exception.
  *
  * On a Mac a plain flush leaves data in the drive's own cache. `fullfsync` makes SQLite ask the
  * drive to empty it, for commits and for the write-ahead log's checkpoints.
