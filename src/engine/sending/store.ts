@@ -508,15 +508,22 @@ export class OutboxStore {
     });
   }
 
-  /** To be called just before the app files a copy itself. False when none is needed any more. */
+  /**
+   * To be called just before the app files a copy itself. False when none is needed any more. The
+   * account then counts as one that files none, until a copy of its server is seen again: a missing
+   * copy must not make the app send a message twice.
+   */
   claimCopy(id: number, now: number, after: number): boolean {
-    const { changes } = this.#run(
-      `UPDATE messages SET is_own_copy = 1
-      WHERE id = ? AND copy = 'wanted' AND accepted_at <= ?`,
-      id,
-      now - after,
-    );
-    return changes === 1;
+    return transaction(this.#database, () => {
+      const row = this.#get(
+        `UPDATE messages SET is_own_copy = 1
+        WHERE id = ? AND copy = 'wanted' AND accepted_at <= ? RETURNING account`,
+        id,
+        now - after,
+      );
+      if (row) this.#run('UPDATE accounts SET files_copies = 0 WHERE id = ?', String(row.account));
+      return row !== undefined;
+    });
   }
 
   /** What came of filing the copy. After a refusal the message stays `accepted`. */

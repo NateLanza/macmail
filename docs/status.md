@@ -43,7 +43,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.
 - Undo of filing reaches back only to the last start of the engine process.
 - When a server files its copy of a sent message in Sent more than 5 minutes after the connection was lost, the message can go out twice.
-- An account that once filed sent copies by itself counts as one that does, also when this is turned off on the server later. A message whose answer is lost could then go out twice.
+- When an account stops filing sent copies by itself, the app learns it from the first message that gets none. If the answer to that very message is lost, it can go out twice.
 - Quick Look, the mark on saved attachments and the Dock have been written on Linux. The `mac` job tests the mark and the Dock, and a person has to look at Quick Look.
 - Electron's own information file asks for camera, microphone and Bluetooth access texts. MacMail never uses them, and refuses every such request from a window.
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.

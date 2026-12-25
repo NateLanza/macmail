@@ -8,7 +8,7 @@ export const outboxSteps = [
   `
   CREATE TABLE accounts (
     id TEXT PRIMARY KEY,
-    -- 1 once a copy was seen in Sent that this app did not put there.
+    -- 1 when the last copy in Sent that had to come was not put there by this app.
     files_copies INTEGER NOT NULL DEFAULT 0
   ) STRICT;
 

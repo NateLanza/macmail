@@ -638,6 +638,25 @@ test('files the copy again when the connection was lost before the server had it
   await pass(() => history(lost).message.needsAnswer);
 });
 
+test('an account that no longer files copies is not trusted to do so', async () => {
+  const fake = await zoho();
+  bench.start('zoho', fake);
+  await teach('zoho');
+  const { port, smtp } = fake;
+  await fake.stop();
+  const saved = fake.snapshot();
+  const changed = await zoho({ port, smtpPort: smtp.port, state: saved, filesCopies: false });
+  bench.engine.networkReturned();
+  const own = await outbox().send(outgoingMail('zoho'));
+  await pass(() => state(own) === 'confirmed');
+
+  changed.smtp.failNext({ at: 'end', does: 'drop', accepts: true });
+  const lost = await outbox().send(outgoingMail('zoho'));
+  await reaches(lost, 'unclear');
+  await pass(() => history(lost).message.needsAnswer);
+  expect(changed.smtp.taken).toHaveLength(2);
+});
+
 test('files no copy when the one of the server comes in time', async () => {
   const fake = await zoho({ filesCopies: false });
   bench.start('zoho', fake);
