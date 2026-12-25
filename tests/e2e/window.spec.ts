@@ -917,7 +917,8 @@ test('no row in sight stays empty for more than 200 ms in a folder of 50,000 mes
     expect(seen.frames).toBeGreaterThan(20);
     expect(seen.emptyFor).toBeLessThan(200);
   };
-  await window.waitForTimeout(500);
+  // Long enough for a computer that draws only 30 frames in a second.
+  await window.waitForTimeout(1_000);
   await report('At rest');
 
   await list(window).hover();

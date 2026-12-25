@@ -170,3 +170,7 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: the engine leaves the test draft of the account check out of every list and event about drafts, so nothing outside the engine can show or open it, also after a crash.
 - 2026-12-25, stage 2: a window whose account was removed keeps the text and does not try to save until another account is chosen in From. It is not moved to another account by itself, because the sender would change unseen.
 - 2026-12-25, stage 2: in the crash test of the whole app six kinds of crash run side by side, each with an app and servers of its own. There are 20 crashes at each of the five points, and 20 more at any moment around the writing of the message.
+- 2026-12-25, stage 1: a window that is asked for while the same one closes opens as soon as that is gone. Away from a Mac this does not hold for the last window: the app ends with it, as is usual there, and MacMail is made for the Mac.
+- 2026-12-25, stage 1: on a Mac the whole-app tests choose the menu item of a shortcut themselves, after the page has heard the keys, because macOS does not pass made-up keys on to the menu bar. A person tries the shortcuts on a Mac.
+- 2026-12-25, stage 2: the checks on GitHub may take longer, 45 minutes on Linux and 60 on a Mac, because stage 2 has five times as many whole-app tests and they run one after the other.
+- 2026-12-25, stage 2: throwing unchanged drafts away when the engine starts may fail without a word. Mail works without it, and the next start tries again.

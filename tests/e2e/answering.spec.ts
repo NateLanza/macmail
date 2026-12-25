@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import type { Options } from 'nodemailer/lib/mailer/index.js';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
-import { chooseMenuItem, deliver, idOf, openFolder, row } from './app.ts';
+import { chooseMenuItem, cursorTo, deliver, idOf, openFolder, row } from './app.ts';
 import { hostile } from './hostile.ts';
 import {
   around,
@@ -319,7 +319,7 @@ test('a quote can be cut and edited, and undone', async () => {
   });
   const page = await answer('Cut', 'reply');
   await text(page).getByText('One').click();
-  await page.keyboard.press('End');
+  await page.keyboard.press(cursorTo.lineEnd);
   await page.keyboard.type(' more');
   await paste(app, { html: '<p><b>Pasted</b></p>' });
   await send(page);

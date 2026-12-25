@@ -11,6 +11,7 @@ import {
   askSettings,
   asOtherProgram,
   chooseMenuItem,
+  cursorTo,
   deliver,
   idOf,
   killEngine,
@@ -154,7 +155,7 @@ test('after a crash an untouched reply is gone, and a changed one is back with i
     return page;
   };
   const changed = await reply('Lakes');
-  await text(changed).press('ControlOrMeta+Home');
+  await text(changed).press(cursorTo.start);
   await changed.keyboard.type('My answer');
   await expect.poll(() => savedText(changed)).toContain('My answer');
   await reply('Hills');
@@ -231,7 +232,7 @@ test('a draft that cannot be saved keeps its window, and says so', async () => {
   await expect(text(page)).toHaveText('Precious');
   // And one can go on.
   await text(page).click();
-  await page.keyboard.press('End');
+  await page.keyboard.press(cursorTo.lineEnd);
   await page.keyboard.type(' text');
   await answerWith(app, 'saveDraft', 'as-before');
   await expect(page.getByRole('status')).toHaveText('', { timeout: 8_000 });
@@ -403,7 +404,7 @@ test('when sending is refused, the window stays with the reason and the text', a
   expect(await stored(app, 'Refused')).toEqual([]);
 
   // What cannot be saved is not sent either, because an older text would go out.
-  await page.keyboard.press('End');
+  await page.keyboard.press(cursorTo.lineEnd);
   await answerWith(app, 'saveDraft', 'failure');
   await button.click();
   await expect(page.getByRole('alert')).toHaveText('The message was not sent. The disk is full.');
@@ -445,7 +446,7 @@ test('two windows at a time do not mix, and each reaches only its own draft', as
     ] as const) {
       await page.bringToFront();
       await text(page).click();
-      await page.keyboard.press('ControlOrMeta+End');
+      await page.keyboard.press(cursorTo.end);
       await page.keyboard.type(`${name} ${word} `);
       await page.waitForTimeout(300);
     }

@@ -56,6 +56,8 @@ export class WritingWindows {
   readonly #writers = new Map<BrowserWindow, Writer>();
   /** While nothing can be written. What wants to open a draft waits for its end. */
   #held: PromiseWithResolvers<void> | undefined;
+  /** The drafts that wait for that. */
+  readonly #waiting = new Set<number>();
 
   constructor({ engine, settings }: Options) {
     this.#engine = engine;
@@ -119,6 +121,7 @@ export class WritingWindows {
 
   /** Closes the windows that are held. A draft that is not saved has its window again next time. */
   async closeAll(limitMs: number): Promise<void> {
+    this.#waiting.clear();
     await inTime(
       [...this.#writers.values()].map(async (writer) => {
         if (!writer.isUnsaved) writer.ending ??= this.#closeDraft(writer);
@@ -141,10 +144,10 @@ export class WritingWindows {
     for (const { window } of this.#unsaved()) bringForward(window);
   }
 
-  /** The drafts that a window needs. */
+  /** The drafts that have a window or are about to get one. */
   openDrafts(): number[] {
     const needing = [...this.#writers.values()].filter(({ isLeavingDraft }) => !isLeavingDraft);
-    return needing.map(({ draft }) => draft);
+    return [...this.#waiting, ...needing.map(({ draft }) => draft)];
   }
 
   isWriting(window: BrowserWindow | null): boolean {
@@ -234,7 +237,9 @@ export class WritingWindows {
   }
 
   async #show(draft: number, answer: Answer | null): Promise<void> {
+    this.#waiting.add(draft);
     while (this.#held) await this.#held.promise;
+    this.#waiting.delete(draft);
     const known = [...this.#writers.values()].find(
       (one) => one.draft === draft && !one.window.isDestroyed(),
     );
@@ -327,8 +332,9 @@ export class WritingWindows {
   }
 
   /**
-   * This fails only when the engine stops. What was written is saved, and has a window again at the
-   * next start of the app. A draft that nobody has changed is thrown away by the next engine.
+   * This fails when the engine stops or the disk is full. What was written is saved, and has a
+   * window again at the next start of the app. The next engine that starts throws a draft away that
+   * nobody has changed.
    */
   async #closeDraft(writer: Writer): Promise<void> {
     writer.isLeavingDraft = true;

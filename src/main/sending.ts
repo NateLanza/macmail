@@ -13,6 +13,7 @@ import { type Arguments, answerCalls } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
 import { showDemoServers } from './menu.ts';
 import { OutboxNotices } from './outboxNotices.ts';
+import { whenLoaded } from './pageWindow.ts';
 import { describeUnsaved, describeWaiting, Quitting } from './quitting.ts';
 import type { WritingWindows } from './writingWindows.ts';
 
@@ -21,7 +22,7 @@ interface Options {
   /** Undefined while there is none. */
   mainWindow(): BrowserWindow | undefined;
   /** Brings it forward, and opens it when there is none. */
-  openMainWindow(): void;
+  openMainWindow(): Promise<BrowserWindow>;
   writing: Pick<WritingWindows, 'open' | 'saveAll' | 'hold' | 'closeAll' | 'letGo' | 'showUnsaved'>;
 }
 
@@ -45,7 +46,7 @@ export class Sending {
   constructor(options: Options) {
     this.#options = options;
     const { engine, writing } = options;
-    this.#notices = new OutboxNotices((id) => this.#show(id));
+    this.#notices = new OutboxNotices((id) => void this.#show(id));
     this.#quitting = new Quitting({
       saveAll: (limit) => writing.saveAll(limit),
       finishSending: (limit) => engine.request('finishSending', { limit }),
@@ -104,7 +105,7 @@ export class Sending {
   async mayQuit(): Promise<boolean> {
     const isYes = await this.#quitting.mayQuit();
     if (!isYes) {
-      this.#options.openMainWindow();
+      await this.#options.openMainWindow();
       this.#options.writing.showUnsaved();
     }
     return isYes;
@@ -127,17 +128,13 @@ export class Sending {
   #showFinishing(isFinishing: boolean): void {
     if (isFinishing === this.#isFinishing) return;
     this.#isFinishing = isFinishing;
-    if (isFinishing) this.#options.openMainWindow();
+    if (isFinishing) void this.#options.openMainWindow();
     this.heard({ type: 'finishing', isFinishing });
   }
 
-  #show(id: number): void {
-    this.#options.openMainWindow();
-    const contents = this.#options.mainWindow()?.webContents;
-    const show = () => this.heard({ type: 'show', id });
-    // A page that has loaded listens already.
-    if (contents?.isLoading()) contents.once('did-finish-load', show);
-    else show();
+  async #show(id: number): Promise<void> {
+    const { webContents } = await this.#options.openMainWindow();
+    whenLoaded(webContents, () => this.heard({ type: 'show', id }));
   }
 }
 

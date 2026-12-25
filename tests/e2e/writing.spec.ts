@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
 import type { WritingCommandName } from '../../src/shared/writing.ts';
-import { chooseMenuItem, command, deliver, idOf, press } from './app.ts';
+import { chooseMenuItem, command, cursorTo, deliver, idOf, press } from './app.ts';
 import { pastedSamples } from './pasted.ts';
 import {
   address,
@@ -312,7 +312,7 @@ test.describe('pasting', () => {
     await settings.getByRole('switch', { name: 'Bold' }).click();
     await page.bringToFront();
     await select(page, 'link', true);
-    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press(cursorTo.end);
     await paste(app, { html });
     await settings.getByRole('switch', { name: 'Bold' }).click();
     await settings.close();

@@ -11,6 +11,7 @@ import {
   addOwnAccount,
   askSettings,
   chooseMenuItem,
+  cursorTo,
   type DemoAccount,
   deliver,
   engine,
@@ -95,7 +96,7 @@ test('undo brings back the window with all that was in it, and only the changed 
     window.evaluate((id) => macmail.answerMessage('reply', id), id),
   );
   await field(page, 'Subject').fill('My answer');
-  await text(page).press('ControlOrMeta+Home');
+  await text(page).press(cursorTo.start);
   await page.keyboard.type('See the notes ');
   await paste(app, { html: `<img alt="dot" src="${dot}">` }, 'Paste with Formatting');
   await expect(text(page).getByAltText('dot')).toBeVisible();
@@ -118,7 +119,7 @@ test('undo brings back the window with all that was in it, and only the changed 
   await expect(back.getByRole('region', { name: 'Attachments' })).toContainText('notes.txt');
   expect(await inOutbox('My answer')).toBeUndefined();
 
-  await text(back).press('ControlOrMeta+Home');
+  await text(back).press(cursorTo.start);
   await back.keyboard.type('Changed. ');
   await send(back);
   await skip(20_000);

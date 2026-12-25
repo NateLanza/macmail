@@ -8,6 +8,7 @@ import { defaultPasting } from '../../src/shared/pasting.ts';
 import {
   addOwnAccount,
   askSettings,
+  cursorTo,
   engine,
   killEngine,
   launchApp,
@@ -171,7 +172,7 @@ test('a window that cannot save is asked about, and Keep MacMail Open changes no
   await send(other);
   await expect.poll(() => taken('Other')).toBe(1);
   await text(page).click();
-  await page.keyboard.press('End');
+  await page.keyboard.press(cursorTo.lineEnd);
   await page.keyboard.type(' of it');
 
   // It is asked again as long as it is so, and not any more when it is not.
@@ -246,6 +247,24 @@ test('after Keep MacMail Open the next message is sent, and quitting begins anew
   const closed = ended();
   await press(app, 0);
   await closed;
+});
+
+test('a draft that waits for the answer opens after it, also when the engine has stopped', async () => {
+  const page = await writeAndSave('Precious');
+  refuse('Precious');
+  await page.keyboard.type(', and more');
+  await quit(app);
+  await expect.poll(() => said(app)).toEqual([unsavedQuestion]);
+  const opened = app.waitForEvent('window');
+  const asked = window.evaluate((account) => macmail.newMessage(account), account);
+  await expect.poll(async () => (await drafts()).length).toBe(2);
+  await killEngine(app);
+  await press(app, 1);
+  await asked;
+  const next = await opened;
+  await address(next, 'Next', 'kim@example.com');
+  await send(next);
+  await expect.poll(() => taken('Next')).toBe(1);
 });
 
 test('asked twice quickly, the app asks once', async () => {

@@ -53,7 +53,11 @@ export class Drafts extends EventEmitter<Events> {
    * window: this process can be another one while the windows stay.
    */
   forgetUnchanged(open: readonly number[]): void {
-    this.#store.forgetUnchanged(open);
+    try {
+      this.#store.forgetUnchanged(open);
+    } catch {
+      // The disk can be full. Mail works without this, and the next start tries it again.
+    }
   }
 
   /** Without a window. Undefined when it is gone. */

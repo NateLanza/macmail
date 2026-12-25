@@ -312,11 +312,19 @@ test('a click on a notification shows its message, also without a window', async
   // Another window keeps the app alive on a system that is not a Mac.
   await chooseMenuItem(app, 'Check This Mac…');
   await expect.poll(() => app.windows().length).toBe(2);
-  await window.close();
-  const opened = app.waitForEvent('window');
-  await click('Refused');
-  window = await opened;
-  await expect(pane().getByRole('heading', { name: 'Refused' })).toBeVisible();
+  // It is clicked while the window goes, and when there is none.
+  for (const isClosing of [true, false]) {
+    if (!isClosing) await window.close();
+    const opened = app.waitForEvent('window');
+    await app.evaluate(({ BrowserWindow }, isClosing) => {
+      const windows = BrowserWindow.getAllWindows();
+      const main = windows.find((one) => one.webContents.getURL().endsWith('/index.html'));
+      if (isClosing) main?.close();
+      globalThis.testNotices.find(({ body }) => body.endsWith('Refused'))?.emit('click');
+    }, isClosing);
+    window = await opened;
+    await expect(pane().getByRole('heading', { name: 'Refused' })).toBeVisible();
+  }
   expect((await notices()).sort()).toEqual([
     'A message could not be sent | Kim Example: Refused',
     'A message was not delivered | Pat Gone: Tickets',

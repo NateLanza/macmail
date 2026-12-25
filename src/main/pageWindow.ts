@@ -26,6 +26,12 @@ export function makeWindow(
   return window;
 }
 
+/** A page that has loaded listens already. */
+export function whenLoaded(contents: Electron.WebContents, tell: () => void): void {
+  if (contents.isLoading()) contents.once('did-finish-load', tell);
+  else tell();
+}
+
 export function bringForward(window: BrowserWindow): void {
   if (window.isMinimized()) window.restore();
   window.show();

@@ -723,6 +723,20 @@ test('what cannot be sent stays a draft, and what is saved meanwhile is sent too
   expect(String(fake.smtp.taken[0]?.source)).toContain('Subject: The last word');
 });
 
+test('an unchanged draft that cannot be thrown away is no failure', () => {
+  kind = 'zoho';
+  const unchanged = drafts().make('zoho');
+  const database = new DatabaseSync(join(bench.directory, 'outbox.db'));
+  database.exec(`CREATE TRIGGER no_room BEFORE DELETE ON drafts
+    BEGIN SELECT RAISE(ABORT, 'full'); END`);
+  drafts().forgetUnchanged([]);
+  expect(listed(unchanged.id)).toBeDefined();
+  database.exec('DROP TRIGGER no_room');
+  database.close();
+  drafts().forgetUnchanged([]);
+  expect(listed(unchanged.id)).toBeUndefined();
+});
+
 test('when a write fails, there is still either the draft or the message', async () => {
   await begin('zoho');
   const id = write();

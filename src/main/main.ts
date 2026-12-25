@@ -1,5 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import {
   app,
   BrowserWindow,
@@ -30,7 +31,7 @@ import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
 import { demoServersItem, menuTemplate, showDemoItems, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
-import { bringForward, makeWindow } from './pageWindow.ts';
+import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
 import { closeChromiumNetwork, protectWindows, registerWindowScheme } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
 import { Sending } from './sending.ts';
@@ -85,6 +86,8 @@ const previews = new Previews(join(userData, 'previews'));
 const results = new Map<CheckId, CheckResult>();
 /** The window of each page. There is one of each at most. */
 const windows = new Map<string, BrowserWindow>();
+/** Those that are being closed. It takes a moment until they are. */
+const going = new WeakSet<BrowserWindow>();
 /** The end of the last change between the demo and the user's own accounts. Never rejects. */
 let lastChange: Promise<unknown> = Promise.resolve();
 /** `maybe` while the user can still say no. */
@@ -105,8 +108,8 @@ function startEngine() {
 
 function tellWindows(event: MailEvent): void {
   if (event.type === 'everything-changed' && !event.sameIds) sending.forgetIds();
-  for (const window of BrowserWindow.getAllWindows()) {
-    window.webContents.send(eventChannels.onMailEvent, event);
+  for (const { webContents } of BrowserWindow.getAllWindows()) {
+    if (!webContents.isDestroyed()) webContents.send(eventChannels.onMailEvent, event);
   }
   writing.heard(event);
   if (event.type === 'status' || event.type === 'everything-changed') {
@@ -128,32 +131,41 @@ function finishedResults(): CheckResult[] {
   return checkIds.flatMap((id) => results.get(id) ?? []);
 }
 
-/** Opens a page in a window. Undefined when it has one, which comes forward. */
-/** A window is gone for a moment before it says that it is closed, and using it then throws. */
+/** The window of a page, but not one that is about to go: nothing can be done with that. */
 function openPage(page: string): BrowserWindow | undefined {
   const window = windows.get(page);
-  return window?.isDestroyed() ? undefined : window;
+  return window && !going.has(window) && !window.isDestroyed() ? window : undefined;
 }
 
-function openWindow(
+/**
+ * Opens a page in a window. When it has one, that comes forward, and one that is about to go makes
+ * way first. A new window is prepared before anything can happen in it.
+ */
+async function openWindow(
   page: string,
   options: Electron.BrowserWindowConstructorOptions,
-): BrowserWindow | undefined {
+  prepare: (window: BrowserWindow) => void = () => {},
+): Promise<BrowserWindow> {
+  while (windows.has(page) && !openPage(page)) await pause(10);
   const open = openPage(page);
   if (open) {
     bringForward(open);
-    return undefined;
+    return open;
   }
   const window = makeWindow(page, options);
   windows.set(page, window);
-  window.once('closed', () => {
-    if (windows.get(page) === window) windows.delete(page);
-  });
+  // Nothing on these pages refuses to close.
+  window.once('close', () => going.add(window));
+  // On a Mac a window can lose its page a while before it is closed.
+  window.webContents.once('destroyed', () => going.add(window));
+  // Electron gives the name of a window free only a moment after this.
+  window.once('closed', () => setTimeout(() => windows.delete(page), 100));
+  prepare(window);
   return window;
 }
 
-function openMainWindow(): void {
-  const window = openWindow(pages.main, {
+function openMainWindow(): Promise<BrowserWindow> {
+  const options: Electron.BrowserWindowConstructorOptions = {
     width: 1_100,
     height: 720,
     minWidth: 700,
@@ -165,19 +177,21 @@ function openMainWindow(): void {
     // Electron keeps the size and place of a window under its name.
     name: 'main',
     windowStatePersistence: true,
-  });
-  window?.webContents.on('before-input-event', (_, { type, key, control, meta, alt, shift }) => {
-    // The page does not hear the keys that are pressed inside the frame of the message.
-    const isInMessage = window.webContents.focusedFrame?.parent != null;
-    const isPlain = !(control || meta || alt || shift);
-    if (type === 'keyDown' && isPlain && isInMessage && ['Backspace', 'Delete'].includes(key)) {
-      const command: ChosenCommand = { name: 'delete', isByShortcut: true };
-      window.webContents.send(eventChannels.onCommand, command);
-    }
-  });
-  window?.once('closed', () => {
-    mailState = noMail;
-    fitMenu();
+  };
+  return openWindow(pages.main, options, (window) => {
+    window.webContents.on('before-input-event', (_, { type, key, control, meta, alt, shift }) => {
+      // The page does not hear the keys that are pressed inside the frame of the message.
+      const isInMessage = window.webContents.focusedFrame?.parent != null;
+      const isPlain = !(control || meta || alt || shift);
+      if (type === 'keyDown' && isPlain && isInMessage && ['Backspace', 'Delete'].includes(key)) {
+        const command: ChosenCommand = { name: 'delete', isByShortcut: true };
+        window.webContents.send(eventChannels.onCommand, command);
+      }
+    });
+    window.once('closed', () => {
+      mailState = noMail;
+      fitMenu();
+    });
   });
 }
 
@@ -195,24 +209,22 @@ function fitMenu(): void {
 }
 
 /** Goes to the password of an account when one is given. */
-function openSettings(account: string | null = null): void {
-  const window = openWindow(pages.settings, {
+async function openSettings(account: string | null = null): Promise<void> {
+  const options = {
     width: 700,
     height: 520,
     useContentSize: true,
     minWidth: 620,
     minHeight: 420,
     fullscreenable: false,
-  });
-  const ask = () => {
-    if (account !== null) tellSettings({ type: 'ask-password', account });
   };
-  // A page that has loaded listens already.
-  if (window) window.webContents.once('did-finish-load', ask);
-  else ask();
-  window?.once('closed', () => {
-    engine.request('stopAccountCheck', null).catch(() => {});
+  const { webContents } = await openWindow(pages.settings, options, (window) => {
+    window.once('closed', () => {
+      engine.request('stopAccountCheck', null).catch(() => {});
+    });
   });
+  if (account === null) return;
+  whenLoaded(webContents, () => tellSettings({ type: 'ask-password', account }));
 }
 
 const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
@@ -221,7 +233,7 @@ function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();
   const main = openPage(pages.main);
   if (main && (window === main || fromAnywhere.some((one) => one === name))) {
-    if (window !== main) openMainWindow();
+    if (window !== main) void openMainWindow();
     main.webContents.send(eventChannels.onCommand, { name, isByShortcut });
     return;
   }
@@ -381,7 +393,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
     });
   }
   app.on('activate', () => {
-    if (!windows.has(pages.main)) openMainWindow();
+    if (!openPage(pages.main)) void openMainWindow();
   });
   app.on('second-instance', openMainWindow);
 }

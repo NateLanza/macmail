@@ -201,25 +201,60 @@ export async function openFolder(window: Page, account: DemoAccount, name: strin
   await expect(window.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
 }
 
-/** Presses keys the way the system does, so that the menu bar hears of them too. */
+/**
+ * Presses keys the way the system does: the page hears them first, and then the menu bar. A Mac does
+ * not pass keys that no keyboard made on to the menu bar, so there this chooses the item itself.
+ */
 export async function press(
   app: ElectronApplication,
   keyCode: string,
   ...modifiers: ('control' | 'shift' | 'alt' | 'meta')[]
 ): Promise<void> {
+  const isMac = process.platform === 'darwin';
   await app.evaluate(
-    ({ BrowserWindow }, [keyCode, modifiers]) => {
+    async ({ BrowserWindow, Menu }, { keyCode, modifiers, isMac, command }) => {
       const contents = BrowserWindow.getFocusedWindow()?.webContents;
       if (!contents) throw new Error('No window has the keyboard');
+      if (isMac) {
+        await contents.executeJavaScript(`globalThis.isTaken = new Promise((resolve) => {
+          addEventListener('keydown', (event) => resolve(event.defaultPrevented), { once: true });
+          // Keys that are pressed inside a frame are not heard here.
+          setTimeout(() => resolve(false), 300);
+        }); undefined`);
+      }
       contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...modifiers] });
       contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...modifiers] });
+      if (!isMac || (await contents.executeJavaScript('isTaken'))) return;
+      const names = new Map([
+        ['cmdorctrl', command],
+        ['commandorcontrol', command],
+        ['ctrl', 'control'],
+      ]);
+      const inOrder = (keys: string[]) =>
+        keys
+          .map((key) => names.get(key.toLowerCase()) ?? key.toLowerCase())
+          .sort()
+          .join();
+      const wanted = inOrder([...modifiers, keyCode]);
+      const items = Menu.getApplicationMenu()?.items.flatMap(({ submenu }) => submenu?.items ?? []);
+      const item = items?.find((one) => inOrder(one.accelerator?.split('+') ?? []) === wanted);
+      if (!item?.enabled) throw new Error(`Nothing takes ${wanted}`);
+      // What is the system's own there does nothing when it is chosen like this.
+      if (item.role === 'paste') contents.paste();
+      else item.click({ triggeredByAccelerator: true });
     },
-    [keyCode, modifiers] as const,
+    { keyCode, modifiers, isMac, command },
   );
 }
 
 /** The Command key on a Mac, and the Control key elsewhere. */
 export const command = process.platform === 'darwin' ? 'meta' : 'control';
+
+/** The keys that move the cursor in a text. On a Mac, Home and End only scroll. */
+export const cursorTo =
+  process.platform === 'darwin'
+    ? ({ lineEnd: 'Meta+ArrowRight', start: 'Meta+ArrowUp', end: 'Meta+ArrowDown' } as const)
+    : ({ lineEnd: 'End', start: 'Control+Home', end: 'Control+End' } as const);
 
 /** Resolves when there is a new one. */
 export async function killEngine(app: ElectronApplication): Promise<void> {
