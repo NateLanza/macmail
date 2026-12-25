@@ -65,3 +65,5 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: in a small toolbar the title is cut off before a button or the search field gives way. What is cut off can be read in a wider window, but a button that is gone cannot be found.
 - 2026-12-25, stage 1: when moving, no folder is chosen until the user types or presses an arrow key. Return right after opening would otherwise move mail to whatever folder comes first.
 - 2026-12-25, stage 1: the menu bar says whether a command came from its shortcut. Command-Delete in a text field then deletes to the beginning of the line, as everywhere on a Mac, and the Delete item only what is selected.
+- 2026-12-25, stage 1: a window that is asked for while the same one closes opens as soon as that is gone. Away from a Mac this does not hold for the last window: the app ends with it, as is usual there, and MacMail is made for the Mac.
+- 2026-12-25, stage 1: on a Mac the whole-app tests choose the menu item of a shortcut themselves, after the page has heard the keys, because macOS does not pass made-up keys on to the menu bar. A person tries the shortcuts on a Mac.
