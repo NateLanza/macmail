@@ -242,3 +242,4 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 3: the choices for such a message stay the same. Only the words change, and sending or editing it names the second copy that can come of it.
 - 2026-12-25, stage 3: a draft that is deleted again while its window makes it anew counts as not saved, so nothing is sent or closed, and the window tries again.
 - 2026-12-25, stage 3: stages 2 and 3 are merged as one pull request. The review of the whole version mended code of stage 2 with means of stage 3, and doing that twice would only add risk.
+- 2026-12-25, stage 3: counting the people of downloaded mail does not wait for the drive after each part, because a part that a power cut takes back is counted again. All other writes wait as before.

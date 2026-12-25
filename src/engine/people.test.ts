@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { FolderRole } from '../shared/mail.ts';
 import { Cache, type FolderMessage, type Headers } from './cache/cache.ts';
 import { openCache } from './cache/schema.ts';
+import { readNumberPragma } from './database.ts';
 import { forgetMail } from './forgetMail.ts';
 import { People } from './people.ts';
 
@@ -193,3 +194,24 @@ test('is quick with 100,000 messages, also when each is from somebody else', asy
   });
   expect(times.toSorted((a, b) => a - b)[4]).toBeLessThan(50);
 }, 120_000);
+
+test.each([false, true])(
+  'counting does not wait for the drive, and all that comes after it does (fails: %s)',
+  async (fails) => {
+    add('INBOX', [mail('Kim <kim@example.com>', [me], 1)]);
+    const waits = () => readNumberPragma(database, 'synchronous');
+    const atCommit: number[] = [];
+    const exec = database.exec.bind(database);
+    vi.spyOn(database, 'exec').mockImplementation((sql) => {
+      if (sql === 'COMMIT') {
+        atCommit.push(waits());
+        if (fails) throw new Error('The disk is full');
+      }
+      exec(sql);
+    });
+    people.wake();
+    await expect.poll(() => atCommit).toEqual([1]);
+    expect(waits()).toBe(2);
+    expect(database.isTransaction).toBe(false);
+  },
+);

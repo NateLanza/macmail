@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isAddress } from '../shared/address.ts';
 import type { Address } from '../shared/mail.ts';
 import { transaction } from './cache/schema.ts';
+import { withoutWaiting } from './database.ts';
 
 const mostSuggested = 8;
 /** So many messages are counted at a time, between other work. */
@@ -158,7 +159,7 @@ export class People {
     if (rows.length === 0) return false;
     const done = database.prepare('DELETE FROM uncounted WHERE message_id = ? AND is_sent = ?');
     const save = database.prepare('UPDATE messages SET counted = counted | ? WHERE id = ?');
-    transaction(database, () => {
+    const count = () => {
       for (const row of rows) {
         const [id, isSent] = [Number(row.message_id), row.is_sent === 1];
         done.run(id, Number(isSent));
@@ -179,7 +180,9 @@ export class People {
           );
         }
       }
-    });
+    };
+    // For a large mailbox there are hundreds of parts, and nothing else gets an answer during one.
+    withoutWaiting(database, () => transaction(database, count));
     return true;
   }
 

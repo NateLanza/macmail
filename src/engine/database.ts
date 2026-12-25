@@ -71,3 +71,17 @@ export function transaction<T>(database: DatabaseSync, work: () => T): T {
     throw error;
   }
 }
+
+/**
+ * For writes that can be made again from what else is in this database. They do not wait for the
+ * drive. When the power fails, the last of them are gone as a whole and nothing is damaged. The
+ * next write of the usual kind takes them to the drive with it.
+ */
+export function withoutWaiting<T>(database: DatabaseSync, write: () => T): T {
+  database.exec('PRAGMA synchronous = NORMAL');
+  try {
+    return write();
+  } finally {
+    database.exec('PRAGMA synchronous = FULL');
+  }
+}
