@@ -105,6 +105,24 @@ test('checkNow connects at once when the account is offline, and ends when that 
   expect(bench.subjects('zoho', 'Sent')).toContain('Sent meanwhile');
 });
 
+test('new mail is pushed again as soon as the account has connected', async () => {
+  const fake = await startZohoFake({ now });
+  bench.start('zoho', fake);
+  await bench.upToDate('zoho');
+  await settle();
+  await fake.stop();
+  await until(() => bench.state('zoho') === 'offline');
+  await settle();
+
+  const back = await bench.fake(startZohoFake({ now, port: fake.port }));
+  await bench.engine.checkNow('zoho');
+  await bench.upToDate('zoho');
+  await settle();
+  back.control.addMessage('INBOX', { raw: rawMail('Pushed') });
+  // The clock stands still, so it is neither a planned check nor a planned try to connect.
+  await until(() => bench.subjects('zoho', 'INBOX').includes('Pushed'));
+});
+
 test('checkNow ends also when the engine stops or the connection is lost', async () => {
   const fake = await bench.fake(startZohoFake({ now }));
   bench.start('zoho', fake);

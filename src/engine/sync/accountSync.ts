@@ -203,6 +203,8 @@ export class AccountSync {
           }),
       });
     this.#watcher = watcher;
+    // This connection shows that the server can be reached, so the other need not wait for its time.
+    watcher.retryNow();
     const lister = new FolderLister(client, this.#options.account.kind === 'gmail');
     this.#isCheckWanted = true;
     this.#areChangesHeld = false;
