@@ -164,7 +164,7 @@ export interface Account {
   /** What the user calls it. */
   name: string;
   address: string;
-  /** The others that the user writes from. */
+  /** All that the user writes from, in small letters and spelled as they are in sent mail. */
   aliases?: string[];
   status: AccountStatus;
 }

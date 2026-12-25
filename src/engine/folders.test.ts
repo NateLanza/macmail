@@ -196,6 +196,38 @@ for (const kind of kinds) {
     expect(pathsOn(again)).toContain('Work');
   });
 
+  test(`${kind}: a folder is renamed or deleted here too when the connection breaks right after`, async () => {
+    const fake = await begin(kind, []);
+    await fill(fake, kind, { Work: ['One'], Old: ['Two'] });
+    const paths = () => bench.engine.folders(kind).map(({ path }) => path);
+    /** From when the folder is gone, the server does not say what folders it has. */
+    const breakWithout = (path: string) =>
+      fake.script.add({
+        ...{ on: 'command', command: 'LIST', drop: true, close: 'reset' },
+        when: () => !pathsOn(fake).includes(path),
+      });
+
+    let broken = breakWithout('Work');
+    await work().rename(kind, 'Work', 'Travel');
+    expect(broken.hits).toBeGreaterThan(0);
+    expect(paths()).toContain('Travel');
+    expect(paths()).not.toContain('Work');
+    broken.remove();
+    bench.engine.networkReturned();
+    await bench.nextCheck(kind);
+    expect(bench.subjects(kind, 'Travel')).toEqual(['One']);
+
+    const before = await work().look(kind, 'Old');
+    broken = breakWithout('Old');
+    await work().delete(kind, 'Old', before);
+    expect(broken.hits).toBeGreaterThan(0);
+    expect(paths()).not.toContain('Old');
+    broken.remove();
+    bench.engine.networkReturned();
+    await bench.nextCheck(kind);
+    expect(everywhere(fake)).toEqual(expect.arrayContaining(['One', 'Two']));
+  });
+
   const steps = {
     gmail: ['LIST', 'SELECT', 'UID SEARCH', 'EXAMINE', 'DELETE'],
     zoho: ['LIST', 'SELECT', 'UID SEARCH', 'UID MOVE', 'EXAMINE', 'STATUS', 'DELETE'],

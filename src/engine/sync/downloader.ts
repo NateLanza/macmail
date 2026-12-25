@@ -1,6 +1,13 @@
 import type { ImapFlow, MailboxObject } from 'imapflow';
 import type { AccountKind } from '../../shared/settings.ts';
-import type { Cache, CachedFolder, FolderMessage, FolderState, Place } from '../cache/cache.ts';
+import type {
+  Cache,
+  CachedFolder,
+  FolderInfo,
+  FolderMessage,
+  FolderState,
+  Place,
+} from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock } from '../clock.ts';
 import type { DownloadBudget } from './budget.ts';
@@ -84,14 +91,23 @@ export class Downloader {
 
   /** Brings the folder list up to date and returns the folders' states, by path. */
   async listFolders(lister: FolderLister): Promise<Map<string, FolderState>> {
-    const { account, onChanged } = this.#options;
     const { folders, states } = await lister.list();
-    const changed = this.#cache.saveFolders(account, folders);
-    if (changed.length > 0) {
-      this.#hasRemoved = true;
-      onChanged(changed);
-    }
+    this.#saveFolders(folders);
     return states;
+  }
+
+  /** After the server has deleted it. */
+  forgetFolder(path: string): void {
+    const folders = this.#cache.folders(this.#options.account);
+    this.#saveFolders(folders.filter((folder) => folder.path !== path));
+  }
+
+  #saveFolders(folders: readonly FolderInfo[]): void {
+    const { account, onChanged } = this.#options;
+    const changed = this.#cache.saveFolders(account, folders);
+    if (changed.length === 0) return;
+    this.#hasRemoved = true;
+    onChanged(changed);
   }
 
   /** Bodies are looked for again where the messages are now. */

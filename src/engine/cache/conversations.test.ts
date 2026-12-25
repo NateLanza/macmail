@@ -198,23 +198,27 @@ test('what is gone leaves nothing behind that could join others', () => {
   expect([count('conversation_keys'), count('conversation_members')]).toEqual([0, 0]);
 });
 
-test('mail from before there were conversations gets them when the cache is opened', () => {
+test.each([1, 2])('mail in a cache of version %i has what later versions know of it', (version) => {
   add([{ id: 'one' }, { id: 'two', references: ['one'] }, { id: 'three' }]);
   const path = join(directory, 'cache.db');
-  // As the first version of the cache was.
+  // Version 1 had no conversations, and before version 3 nobody counted people.
+  if (version === 1) {
+    database.exec(`
+      DROP TABLE conversation_members;
+      DROP TABLE conversation_keys;
+      DROP INDEX placements_flagged;
+      DROP INDEX messages_with_attachments`);
+  }
   database.exec(`
-    DROP TABLE conversation_members;
-    DROP TABLE conversation_keys;
-    DROP INDEX placements_flagged;
-    DROP INDEX messages_with_attachments;
     DROP TRIGGER place_added;
     DROP TABLE uncounted;
     DROP TABLE people;
     ALTER TABLE messages DROP COLUMN is_bulk;
     ALTER TABLE messages DROP COLUMN counted;
-    PRAGMA user_version = 1`);
+    PRAGMA user_version = ${version}`);
   database.close();
   database = openCache(path);
   cache = new Cache(database);
   expect(together()).toEqual(['one two', 'three']);
+  expect(database.prepare('SELECT COUNT(*) AS count FROM uncounted').get()?.count).toBe(3);
 });

@@ -59,6 +59,12 @@ test('an account is added while the engine runs, and signs in again only when it
   expect(own.engine.folders('kim').length).toBeGreaterThan(3);
 });
 
+test('the addresses of an account are told as they are in sent mail', async () => {
+  const otherAddresses = [{ name: 'Kim', address: 'Kim@Müller.example' }];
+  await own.save({ ...kim, otherAddresses });
+  expect(own.accounts()[0]?.aliases).toEqual([fake.user, 'kim@xn--mller-kva.example']);
+});
+
 test('the same password again signs in again after a refusal', async () => {
   fake.script.add({
     ...{ on: 'command', command: 'AUTHENTICATE PLAIN', times: 1 },

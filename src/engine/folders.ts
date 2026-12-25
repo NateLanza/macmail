@@ -76,11 +76,12 @@ export class Folders {
   /** Deletes the folder if it has no other messages than those the user was told about. */
   async delete(account: string, path: string, before: FolderContents): Promise<void> {
     const { actions } = this.#options;
-    return this.#beforeDeleting(account, path, async ({ client, listFolders }) => {
+    return this.#beforeDeleting(account, path, async ({ client, downloader, listFolders }) => {
       const { kind } = this.#options.sync(account).account;
       const folders = this.#folders(account);
       actions.forget(account);
       await deleteOnServer(client, { folders, isGmail: kind === 'gmail' }, path, before);
+      downloader.forgetFolder(path);
       await listFolders().catch(untilNextCheck);
     });
   }

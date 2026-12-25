@@ -6,6 +6,7 @@ import type { Account } from '../shared/mail.ts';
 import type { NewAccount } from '../shared/settings.ts';
 import type { Clock } from './clock.ts';
 import { type AccountSettings, MailEngine } from './mailEngine.ts';
+import { addressKey } from './sending/compose.ts';
 
 interface Options {
   /** Everything that is kept for these accounts is in it, and nothing else. */
@@ -39,7 +40,7 @@ export class OwnAccounts {
       id,
       name,
       address,
-      aliases: otherAddresses.map((one) => one.address),
+      aliases: [address, ...otherAddresses.map((one) => one.address)].map(addressKey),
       status: this.engine.status(id) ?? { state: 'connecting' },
     }));
   }
