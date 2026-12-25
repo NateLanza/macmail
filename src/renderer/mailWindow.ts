@@ -62,6 +62,7 @@ export interface OpenMessage {
 
 export type Dialog =
   | { kind: 'delete-forever'; count: number; answer(isYes: boolean): void }
+  | { kind: 'deleting-forever-off'; answer(isYes: boolean): void }
   | {
       kind: 'create-archive';
       account: string;
@@ -86,6 +87,8 @@ interface Done {
 
 export interface State {
   accounts: readonly Account[];
+  /** False until the accounts have been read. */
+  hasNoAccounts: boolean;
   folders: Readonly<Record<string, readonly MailFolder[]>>;
   /** False while the background process is down. */
   isAvailable: boolean;
@@ -215,6 +218,7 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
 export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getItem' | 'setItem'>) {
   const use = create<State>()(() => ({
     accounts: [],
+    hasNoAccounts: false,
     folders: {},
     isAvailable: true,
     isChecking: false,
@@ -283,7 +287,12 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       const folders = await Promise.all(
         accounts.map(async ({ id }) => [id, await macmail.folders(id)] as const),
       );
-      set({ accounts, folders: Object.fromEntries(folders), isAvailable: true });
+      set({
+        accounts,
+        hasNoAccounts: accounts.length === 0,
+        folders: Object.fromEntries(folders),
+        isAvailable: true,
+      });
       settleView();
     } catch (failure) {
       readingFailed(failure as CallFailure);
@@ -316,6 +325,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     if (isThere) return;
     const inbox = firstInbox(accounts, folders);
     if (inbox) openFolder(inbox.account, inbox.folder);
+    else if (current && !accounts.some(({ id }) => id === current?.account)) closeList();
   }
 
   function setStatus(id: string, status: AccountStatus): void {
@@ -711,6 +721,14 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     });
   }
 
+  function sayDeletingIsOff(): void {
+    const answer = (isYes: boolean) => {
+      set({ dialog: undefined });
+      if (isYes) openSettings();
+    };
+    set({ dialog: { kind: 'deleting-forever-off', answer } });
+  }
+
   /** Undefined when the user did not want the folder that is missing. */
   async function act(
     account: string,
@@ -755,7 +773,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         }
       }
     } catch (failure) {
-      tell(failure as CallFailure);
+      if ((failure as CallFailure).code === 'deleting-forever-off') sayDeletingIsOff();
+      else tell(failure as CallFailure);
     }
     if (done.ids.length > 0) {
       done.text = whatWasDone(action.type, done.messages.length, to);
@@ -889,6 +908,11 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
 
   // The window
 
+  /** At the password of an account when one is given. */
+  function openSettings(account: string | null = null): void {
+    macmail.openSettings(account).catch(tell);
+  }
+
   function setLayout(change: Partial<Layout>): void {
     const layout = { ...get().layout, ...change };
     set({ layout });
@@ -924,17 +948,21 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
   }
 
   function beginAgain(): void {
-    clearTimeout(searchTimer);
     // A question is about messages whose ids now stand for others.
     const { dialog } = get();
     if (dialog && 'answer' in dialog) dialog.answer(false);
-    set({ dialog: undefined });
+    set({ dialog: undefined, notice: undefined, problems: [], dragged: undefined });
+    closeList();
+    void loadAll();
+  }
+
+  function closeList(): void {
+    clearTimeout(searchTimer);
     current = undefined;
     behindSearch = undefined;
     fresh.clear();
-    set({ list: undefined, searchText: '', notice: undefined, problems: [], dragged: undefined });
+    set({ list: undefined, searchText: '' });
     selectionChanged();
-    void loadAll();
   }
 
   /** Returns a function that stops listening. */
@@ -974,6 +1002,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     startDragging,
     stopDragging: () => set({ dragged: undefined }),
     setLayout,
+    openSettings,
     networkReturned: () => void macmail.networkReturned().catch(() => {}),
     dismissNotice: () => set({ notice: undefined }),
     dismissProblem: (key: string) =>

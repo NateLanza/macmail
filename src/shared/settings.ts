@@ -1,0 +1,97 @@
+/** The settings and the user's own accounts, as plain data that can be sent between processes. */
+import type { Account } from './mail.ts';
+import type { PastingChoices } from './pasting.ts';
+
+export interface Settings {
+  /** Whether the app shows the demo accounts, and not the user's own. */
+  showsDemo: boolean;
+  /** Seconds between two checks for mail. */
+  checkEvery: number;
+  /** How many seconds a message waits after Send, so that sending can be undone. */
+  undoSending: number;
+  /** For the user's own accounts. In the demo it is always allowed. */
+  allowsDeletingForever: boolean;
+  pasting: PastingChoices;
+}
+
+/** In seconds. */
+export const settingLimits = {
+  checkEvery: { least: 15, most: 600 },
+  undoSending: { least: 0, most: 60 },
+} as const;
+
+/** What the settings window can change. */
+export type SettingsChange = Partial<Omit<Settings, 'pasting'>> & {
+  pasting?: Partial<PastingChoices>;
+};
+
+export const accountKinds = ['gmail', 'zoho', 'other'] as const;
+export type AccountKind = (typeof accountKinds)[number];
+
+export const encryptions = ['immediate', 'starttls', 'none'] as const;
+
+export interface MailServer {
+  host: string;
+  port: number;
+  /**
+   * `immediate` is TLS from the first byte. With `starttls` nothing is sent unless the server
+   * begins TLS when asked. `none` is only for a server on this computer.
+   */
+  encryption: (typeof encryptions)[number];
+}
+
+/** What the user can change about an account later. */
+export interface AccountDetails {
+  name: string;
+  /** For reading mail. */
+  incoming: MailServer;
+  /** For sending mail. */
+  outgoing: MailServer;
+}
+
+/** The address is also the name for the sign-in. */
+export interface NewAccount extends AccountDetails {
+  kind: AccountKind;
+  address: string;
+}
+
+/** One of the user's own accounts. Its password is never part of it. */
+export interface OwnAccount extends NewAccount {
+  id: string;
+}
+
+export interface ListedAccount extends Account {
+  /** Null for a demo account, which cannot be changed. */
+  own: OwnAccount | null;
+}
+
+/** What the settings window shows. */
+export interface SettingsView {
+  settings: Settings;
+  /** Those that the app shows now. */
+  accounts: ListedAccount[];
+  /** How many accounts of the user are kept, also while the demo is shown. */
+  ownCount: number;
+}
+
+export type SignInProblemKind =
+  | 'not-reached'
+  | 'no-encryption'
+  | 'wrong-password'
+  /** This version does not connect to that host. */
+  | 'refused-by-version';
+
+/** Why the app could not sign in to one of the two servers of an account. */
+export interface SignInProblem {
+  server: 'incoming' | 'outgoing';
+  kind: SignInProblemKind;
+  /** Can be shown to the user. */
+  message: string;
+}
+
+/** What the settings window is told without asking. */
+export type SettingsEvent =
+  /** Settings or accounts have changed, or the state of an account. */
+  | { type: 'changed' }
+  /** The user wants to give this account another password. */
+  | { type: 'ask-password'; account: string };

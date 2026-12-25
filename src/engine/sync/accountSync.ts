@@ -1,11 +1,12 @@
 import type { ImapFlow } from 'imapflow';
 import { CallError } from '../../shared/callError.ts';
 import type { AccountStatus, Address, ChangeFailedEvent, FolderRole } from '../../shared/mail.ts';
+import type { AccountKind } from '../../shared/settings.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
 import type { OutgoingServer } from '../sending/smtp.ts';
-import { type AccountKind, DownloadBudget } from './budget.ts';
+import { DownloadBudget } from './budget.ts';
 import { Changer } from './changer.ts';
 import {
   isBusy,
@@ -90,6 +91,7 @@ export class AccountSync {
   #isCheckWanted = true;
   /** The server was too busy for a change, so none is asked for until the next regular check. */
   #areChangesHeld = false;
+  #checkEvery: number;
   #nextCheck: Timer | undefined;
   /** Background downloads finished since there last were none left. */
   #done = 0;
@@ -99,6 +101,7 @@ export class AccountSync {
 
   constructor(options: Options) {
     this.#options = options;
+    this.#checkEvery = options.checkEvery;
     const { account, cache, changes, clock } = options;
     this.#budget = new DownloadBudget(cache, clock, account.id, account.kind);
     this.#downloader = new Downloader({
@@ -132,6 +135,16 @@ export class AccountSync {
       work: (client) => this.#work(client),
       onStatus: (status) => this.#onConnection(status),
     });
+  }
+
+  get account(): AccountSettings {
+    return this.#options.account;
+  }
+
+  /** The time to the next check begins anew. */
+  set checkEvery(milliseconds: number) {
+    this.#checkEvery = milliseconds;
+    if (this.#nextCheck && !this.#isStopped) this.#setNextCheck();
   }
 
   get status(): AccountStatus {
@@ -276,7 +289,12 @@ export class AccountSync {
     }
     this.#showProgress();
     this.#endChecks(requests);
-    this.#nextCheck = this.#options.clock.after(this.#options.checkEvery, () => this.#startCheck());
+    this.#setNextCheck();
+  }
+
+  #setNextCheck(): void {
+    this.#nextCheck?.cancel();
+    this.#nextCheck = this.#options.clock.after(this.#checkEvery, () => this.#startCheck());
   }
 
   /** Returns whether anything on the server can be different now. */

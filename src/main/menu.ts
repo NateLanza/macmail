@@ -12,7 +12,10 @@ interface Actions {
   sendCommand(name: string, isByShortcut: boolean): void;
   resetDemo(): void;
   checkThisMac(): void;
+  openSettings(): void;
 }
+
+const demoItems = { reset: 'reset-demo', separator: 'after-reset-demo' } as const;
 
 /** The menu bar: the standard menus of a Mac, with MacMail's own items in their places. */
 export function menuTemplate(
@@ -32,12 +35,18 @@ export function menuTemplate(
     const command = commands.find((one) => one.role === role);
     return command ? item(command) : { role };
   };
+  const settingsItem: MenuItemConstructorOptions = {
+    label: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+    click: actions.openSettings,
+  };
   const menus = new Map<string, MenuItemConstructorOptions[]>([
     [
       'File',
       [
-        { label: 'Reset Demo Mail', click: actions.resetDemo },
-        separator,
+        { id: demoItems.reset, label: 'Reset Demo Mail', click: actions.resetDemo },
+        { id: demoItems.separator, type: 'separator' },
+        ...(isMac ? [] : [settingsItem, separator]),
         { role: isMac ? 'close' : 'quit' },
       ],
     ],
@@ -78,11 +87,40 @@ export function menuTemplate(
     else menus.set(menu, others ? [...items, separator, ...others] : items);
   }
   return [
-    ...(isMac ? [{ role: 'appMenu' } as const] : []),
+    ...(isMac ? [appMenu(settingsItem)] : []),
     ...[...menus].map(([label, submenu]) => ({ label, submenu })),
     { role: 'windowMenu' },
     { role: 'help', submenu: [{ label: 'Check This Mac…', click: actions.checkThisMac }] },
   ];
+}
+
+/** The app's own menu on a Mac. Electron makes it by itself only without the settings. */
+function appMenu(settings: MenuItemConstructorOptions): MenuItemConstructorOptions {
+  const separator: MenuItemConstructorOptions = { type: 'separator' };
+  return {
+    role: 'appMenu',
+    submenu: [
+      { role: 'about' },
+      separator,
+      settings,
+      separator,
+      { role: 'services' },
+      separator,
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      separator,
+      { role: 'quit' },
+    ],
+  };
+}
+
+/** Resetting the demo is offered only while the demo is shown. */
+export function showDemoItems(menu: Menu | null, isDemo: boolean): void {
+  for (const id of Object.values(demoItems)) {
+    const item = menu?.getMenuItemById(id);
+    if (item) item.visible = isDemo;
+  }
 }
 
 const labelOf = ({ name, label, otherLabel }: MenuCommand, { other }: MenuState) =>

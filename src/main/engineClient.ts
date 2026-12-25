@@ -1,3 +1,4 @@
+import type { AccountCheckLine } from '../shared/accountCheck.ts';
 import { CallError } from '../shared/callError.ts';
 import type {
   EngineMethod,
@@ -5,6 +6,7 @@ import type {
   EngineReply,
   EngineRequest,
   EngineRequests,
+  EngineSetup,
 } from '../shared/engineCalls.ts';
 import type { MailEvent } from '../shared/mail.ts';
 
@@ -13,6 +15,14 @@ export interface EngineProcess {
   postMessage(message: EngineRequest): void;
   on(event: 'message', listener: (message: EngineReply | EngineNotice) => void): unknown;
   on(event: 'exit', listener: (code: number) => void): unknown;
+  kill(): unknown;
+}
+
+interface Options {
+  /** What each new process is told first. It holds passwords, so nothing here keeps it. */
+  setup?: () => Promise<EngineSetup>;
+  /** For the progress of an account check. */
+  onChecked?: (line: AccountCheckLine) => void;
 }
 
 interface Pending {
@@ -35,18 +45,28 @@ const runsWell = 30_000;
 export class EngineClient {
   readonly #start: () => EngineProcess;
   readonly #onEvent: (event: MailEvent) => void;
+  readonly #options: Options;
   readonly #pending = new Map<number, Pending>();
   #process: EngineProcess | undefined;
   #nextId = 1;
   #isStopping = false;
+  /** While one process makes way for another. */
+  #replacing: Promise<void> | undefined;
+  /** The end of the process that runs now is wanted. */
+  #isEnding = false;
   /** How often it stopped since it last ran well. */
   #stops = 0;
   #restart: NodeJS.Timeout | undefined;
   #wellTimer: NodeJS.Timeout | undefined;
 
-  constructor(start: () => EngineProcess, onEvent: (event: MailEvent) => void = () => {}) {
+  constructor(
+    start: () => EngineProcess,
+    onEvent: (event: MailEvent) => void = () => {},
+    options: Options = {},
+  ) {
     this.#start = start;
     this.#onEvent = onEvent;
+    this.#options = options;
   }
 
   /** For work that does not wait for a request, such as looking for new mail. */
@@ -58,6 +78,7 @@ export class EngineClient {
     method: M,
     params: EngineRequests[M]['params'],
   ): Promise<EngineRequests[M]['result']> {
+    if (this.#replacing) return this.#replacing.then(() => this.request(method, params));
     if (this.#isStopping) return Promise.reject(stopped('MacMail is quitting.'));
     if (this.#isPaused) {
       return Promise.reject(stopped('Mail is not available. MacMail is starting it again.'));
@@ -70,6 +91,39 @@ export class EngineClient {
     this.#isStopping = true;
     clearTimeout(this.#restart);
     clearTimeout(this.#wellTimer);
+    await this.#saveAll(limitMs);
+  }
+
+  /**
+   * Ends the process as `stop` does and starts another, which asks for its setup anew. Requests
+   * wait for the new one. An id can stand for another message there.
+   */
+  async replace(limitMs: number): Promise<void> {
+    while (this.#replacing) await this.#replacing;
+    if (this.#isStopping) return;
+    this.#replacing = this.#endProcess(limitMs);
+    await this.#replacing;
+    this.#replacing = undefined;
+    if (this.#isStopping) return;
+    // Before any event of the new process, and the calls that follow go to that one.
+    this.#onEvent({ type: 'everything-changed', sameIds: false });
+    this.start();
+  }
+
+  async #endProcess(limitMs: number): Promise<void> {
+    clearTimeout(this.#restart);
+    this.#stops = 0;
+    const engine = this.#process;
+    if (!engine) return;
+    const ended = new Promise<void>((resolve) => engine.on('exit', () => resolve()));
+    this.#isEnding = true;
+    await this.#saveAll(limitMs);
+    engine.kill();
+    await ended;
+    this.#isEnding = false;
+  }
+
+  async #saveAll(limitMs: number): Promise<void> {
     if (!this.#process) return;
     let timer: NodeJS.Timeout | undefined;
     const limit = new Promise((resolve) => {
@@ -106,20 +160,25 @@ export class EngineClient {
       if (!hasWorked && isAnnounced) this.#tellToReadAgain();
       hasWorked = true;
       if ('event' in message) this.#onEvent(message.event);
+      else if ('checked' in message) this.#options.onChecked?.(message.checked);
       else this.#settle(message);
     });
     engine.on('exit', (code) => {
       clearTimeout(this.#wellTimer);
       this.#process = undefined;
-      if (!this.#isStopping) this.#startLater();
+      if (!this.#isStopping && !this.#isEnding) this.#startLater();
       for (const { reject } of this.#pending.values()) {
         reject(stopped(`The engine process stopped (code ${code})`));
       }
       this.#pending.clear();
       // Windows answer this with calls, which start the engine again or fail because of a pause.
-      if (hasWorked) this.#tellToReadAgain();
+      if (hasWorked && !this.#isEnding) this.#tellToReadAgain();
     });
     this.#process = engine;
+    // It answers nothing about mail until this has arrived, so the order does not matter.
+    void this.#options.setup?.().then((setup) => {
+      if (this.#process === engine) this.#send(engine, 'begin', setup).catch(() => {});
+    });
     this.#wellTimer = setTimeout(() => {
       this.#stops = 0;
     }, runsWell);

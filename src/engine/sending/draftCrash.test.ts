@@ -48,7 +48,7 @@ async function run(kind: keyof typeof kinds, moment: (typeof moments)[number]): 
   const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
   const settings: DraftChildSettings = {
     cachePath: join(directory, 'cache.db'),
-    account: { id: 'crash', kind, host, port, user, password, secure: false, outgoing },
+    account: { id: 'crash', kind, host, port, user, password, encryption: 'none', outgoing },
     clock: { start: startTime, since: Date.now(), speed },
   };
   const listed = (path: string) => fake.control.listMessages(path, { raw: true });

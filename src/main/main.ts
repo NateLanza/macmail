@@ -14,11 +14,12 @@ import { type ChosenCommand, menuCommands, textEdits } from '../shared/commands.
 import type { MailEvent } from '../shared/mail.ts';
 import { product } from '../shared/product.ts';
 import { type CheckId, type CheckResult, checkIds, formatReport } from '../shared/selfTest.ts';
+import type { SettingsEvent } from '../shared/settings.ts';
 import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { menuTemplate, showMenuState } from './menu.ts';
+import { menuTemplate, showDemoItems, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import {
   closeChromiumNetwork,
@@ -27,6 +28,9 @@ import {
   windowOrigin,
 } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
+import { answerSettingsCalls, engineSetup } from './settingsCalls.ts';
+import { SettingsFile } from './settingsFile.ts';
+import { vault } from './vault.ts';
 
 declare const BUILD_VERSION: string;
 /** True only in builds for the whole-app tests, never in the packed app. */
@@ -37,18 +41,23 @@ const stopLimit = 4_500;
 
 const built = join(import.meta.dirname, '..');
 const reportPath = app.commandLine.getSwitchValue('self-test-report');
-const engine = new EngineClient(startEngine, tellWindows);
+const userData = app.getPath('userData');
+// The self-test needs no accounts, and must not touch the file of a user who has some.
+const settings = reportPath ? undefined : new SettingsFile(userData, vault);
+const engine = new EngineClient(startEngine, tellWindows, {
+  ...(settings && { setup: () => engineSetup(settings, userData) }),
+  onChecked: (line) =>
+    windows.get(pages.settings)?.webContents.send(eventChannels.onCheckLine, line),
+});
 const messages = new MessagePages();
-const previews = new Previews(join(app.getPath('userData'), 'previews'));
+const previews = new Previews(join(userData, 'previews'));
 const results = new Map<CheckId, CheckResult>();
 /** The window of each page. There is one of each at most. */
 const windows = new Map<string, BrowserWindow>();
 
 function startEngine() {
-  // The self-test needs no mail, so its engine gets no folder to keep any in.
-  const demo = reportPath ? [] : [join(app.getPath('userData'), 'demo')];
-  if (TEST_HOOKS && app.commandLine.hasSwitch('demo-servers-off')) demo.push('servers-off');
-  return utilityProcess.fork(join(built, 'engine', 'main.js'), demo, {
+  const hooks = TEST_HOOKS && app.commandLine.hasSwitch('demo-servers-off') ? ['servers-off'] : [];
+  return utilityProcess.fork(join(built, 'engine', 'main.js'), hooks, {
     serviceName: 'MacMail engine',
     // An error that nobody expected could have words from a message in it.
     stdio: app.isPackaged ? 'ignore' : 'inherit',
@@ -59,6 +68,13 @@ function tellWindows(event: MailEvent): void {
   for (const window of BrowserWindow.getAllWindows()) {
     window.webContents.send(eventChannels.onMailEvent, event);
   }
+  if (event.type === 'status' || event.type === 'everything-changed') {
+    tellSettings({ type: 'changed' });
+  }
+}
+
+function tellSettings(event: SettingsEvent): void {
+  windows.get(pages.settings)?.webContents.send(eventChannels.onSettingsEvent, event);
 }
 
 async function check(id: CheckId, limits: SelfTestLimits): Promise<CheckResult> {
@@ -130,6 +146,27 @@ function openMainWindow(): void {
   );
 }
 
+/** Goes to the password of an account when one is given. */
+function openSettings(account: string | null = null): void {
+  const window = openWindow(pages.settings, {
+    width: 700,
+    height: 520,
+    useContentSize: true,
+    minWidth: 620,
+    minHeight: 420,
+    fullscreenable: false,
+  });
+  const ask = () => {
+    if (account !== null) tellSettings({ type: 'ask-password', account });
+  };
+  // A page that has loaded listens already.
+  if (window) window.webContents.once('did-finish-load', ask);
+  else ask();
+  window?.once('closed', () => {
+    engine.request('stopAccountCheck', null).catch(() => {});
+  });
+}
+
 const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
 
 function sendCommand(name: string, isByShortcut: boolean): void {
@@ -168,11 +205,24 @@ async function reportAndQuit(path: string): Promise<void> {
   }
 }
 
-async function openApp(): Promise<void> {
+/** The demo and the user's own accounts never share a process or a folder. */
+async function showOtherAccounts(isDemo: boolean): Promise<void> {
+  showDemoItems(Menu.getApplicationMenu(), isDemo);
+  await engine.replace(stopLimit);
+}
+
+async function openApp(settings: SettingsFile): Promise<void> {
   // Previews are left over when the app did not end properly.
   await Promise.allSettled([app.whenReady(), previews.removeAll()]);
   protectWindows(join(built, 'renderer'), messages);
-  answerMailCalls(engine, messages, previews);
+  answerMailCalls(engine, messages, previews, openSettings);
+  answerSettingsCalls({
+    engine,
+    file: settings,
+    onAccounts: () => tellWindows({ type: 'everything-changed', sameIds: true }),
+    onChanged: () => tellSettings({ type: 'changed' }),
+    onOtherAccounts: () => showOtherAccounts(settings.settings.showsDemo),
+  });
   answerCalls<SelfTestCalls>(pages.selfTest, selfTestArguments, {
     version: async () => BUILD_VERSION,
     runCheck: (_, id) => check(id, { notificationMs: 45_000, otherMs: 60_000 }),
@@ -184,9 +234,11 @@ async function openApp(): Promise<void> {
         sendCommand,
         resetDemo,
         checkThisMac: openSelfTest,
+        openSettings: () => openSettings(),
       }),
     ),
   );
+  showDemoItems(Menu.getApplicationMenu(), settings.settings.showsDemo);
   engine.start();
   for (const event of ['resume', 'unlock-screen'] as const) {
     powerMonitor.on(event as 'resume', () => {
@@ -195,6 +247,13 @@ async function openApp(): Promise<void> {
     });
   }
   openMainWindow();
+  if (settings.problem) {
+    void dialog.showMessageBox({
+      type: 'warning',
+      message: product.name,
+      detail: settings.problem,
+    });
+  }
   app.on('activate', () => {
     if (!windows.has(pages.main)) openMainWindow();
   });
@@ -215,7 +274,7 @@ function saveBeforeQuitting(): void {
 
 closeChromiumNetwork();
 registerWindowScheme();
-if (reportPath) {
+if (!settings) {
   void reportAndQuit(reportPath);
 } else if (app.requestSingleInstanceLock()) {
   if (TEST_HOOKS) {
@@ -226,7 +285,7 @@ if (reportPath) {
     });
   }
   saveBeforeQuitting();
-  void openApp();
+  void openApp(settings);
 } else {
   // The copy that is open already brings its window forward.
   app.exit(0);

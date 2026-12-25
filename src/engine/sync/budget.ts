@@ -1,7 +1,6 @@
+import type { AccountKind } from '../../shared/settings.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { Clock } from '../clock.ts';
-
-export type AccountKind = 'gmail' | 'zoho' | 'other';
 
 interface Limit {
   bytes: number;

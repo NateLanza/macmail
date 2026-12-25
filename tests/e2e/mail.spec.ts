@@ -326,6 +326,7 @@ test('every call refuses wrong arguments', async () => {
     openMessageMenu: [[], [{ enabled: [], other: ['burn'] }], [{ enabled: [], other: [], x: 1 }]],
     editText: [[], ['paste']],
     accentColor: [['red']],
+    openSettings: [[], [1], [''], [null, 'more']],
   };
   for (const name of mailCallNames) {
     for (const values of wrong[name]) {

@@ -1,0 +1,180 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { type BrowserWindow, clipboard, dialog } from 'electron';
+import { type AccountCheckReport, formatAccountReport } from '../shared/accountCheck.ts';
+import { pages, type SettingsCalls } from '../shared/bridge.ts';
+import { CallError } from '../shared/callError.ts';
+import type { EngineSetup } from '../shared/engineCalls.ts';
+import type { ListedAccount, SettingsView } from '../shared/settings.ts';
+import { accentColor, answerCalls, settingsArguments } from './calls.ts';
+import type { EngineClient } from './engineClient.ts';
+import { alreadyThere, defaultSettings, type SettingsFile } from './settingsFile.ts';
+
+interface Options {
+  engine: EngineClient;
+  file: SettingsFile;
+  /** The accounts or their names are different now. */
+  onAccounts(): void;
+  /** Something that the settings window shows is different now. */
+  onChanged(): void;
+  /** The app shows the demo now, or the user's own accounts. They need another engine process. */
+  onOtherAccounts(): Promise<void>;
+}
+
+/** What a new engine process is told. This is the only way for a password out of the main process. */
+export async function engineSetup(file: SettingsFile, userData: string): Promise<EngineSetup> {
+  const { showsDemo } = file.settings;
+  const accounts = showsDemo
+    ? null
+    : await Promise.all(
+        file.accounts.map(async (one) => ({ ...one, password: await file.password(one.id) })),
+      );
+  const { checkEvery, allowsDeletingForever } = file.settings;
+  return {
+    directory: join(userData, showsDemo ? 'demo' : 'mail'),
+    accounts,
+    settings: { checkEvery, allowsDeletingForever },
+  };
+}
+
+export function answerSettingsCalls(options: Options): void {
+  const { engine, file, onAccounts, onChanged, onOtherAccounts } = options;
+  let report: AccountCheckReport | undefined;
+
+  /** The engine of the demo must not hear of the user's own accounts. */
+  const ownAccount = (id: string) => {
+    const account = file.accounts.find((one) => one.id === id);
+    if (!account || file.settings.showsDemo) {
+      throw new CallError('no-such-account', 'There is no such account.');
+    }
+    return account;
+  };
+
+  /** When it cannot be told now, the next process is told in its setup. */
+  const giveToEngine = async (id: string) => {
+    const account = file.accounts.find((one) => one.id === id);
+    if (!account) return;
+    const password = await file.password(id);
+    await engine.request('saveAccount', { ...account, password }).catch(() => {});
+  };
+
+  const view = async (): Promise<SettingsView> => {
+    const { settings, accounts: own } = file;
+    const running = await engine.request('accounts', null).catch(() => []);
+    const offline = { state: 'offline', reason: 'Mail is not available right now.' } as const;
+    const accounts: ListedAccount[] = settings.showsDemo
+      ? running.map((one) => ({ ...one, own: null }))
+      : own.map((account) => {
+          const { id, name, address } = account;
+          const status = running.find((one) => one.id === id)?.status ?? offline;
+          return { id, name, address, status, own: account };
+        });
+    return { settings, accounts, ownCount: own.length };
+  };
+
+  answerCalls<SettingsCalls>(pages.settings, settingsArguments, {
+    settings: view,
+    changeSettings: async (_, change) => {
+      const before = file.settings;
+      file.change(change);
+      const { showsDemo, checkEvery, allowsDeletingForever } = file.settings;
+      if (showsDemo !== before.showsDemo) await onOtherAccounts();
+      else {
+        // The same as in `giveToEngine`.
+        await engine
+          .request('changeSettings', { checkEvery, allowsDeletingForever })
+          .catch(() => {});
+      }
+      onChanged();
+    },
+    resetPasting: async () => {
+      file.change({ pasting: defaultSettings.pasting });
+      onChanged();
+    },
+    addAccount: async (_, account, password) => {
+      await file.assertSafe();
+      if (file.has(account.address)) throw alreadyThere();
+      const problems = await engine.request('trySignIn', { ...account, password });
+      if (problems.length > 0) return problems;
+      const { showsDemo } = file.settings;
+      const id = await file.addAccount(account, password);
+      if (showsDemo) await onOtherAccounts();
+      else {
+        await giveToEngine(id);
+        onAccounts();
+      }
+      return [];
+    },
+    changeAccount: async (_, id, details, password) => {
+      const before = ownAccount(id);
+      if (password !== null) await file.assertSafe();
+      const servers = ({ incoming, outgoing }: typeof details) =>
+        JSON.stringify([incoming, outgoing]);
+      if (password !== null || servers(before) !== servers(details)) {
+        const wanted = password ?? (await file.password(id));
+        const { kind, address } = before;
+        const account = { kind, address, ...details, password: wanted };
+        const problems = await engine.request('trySignIn', account);
+        if (problems.length > 0) return problems;
+      }
+      await file.changeAccount(ownAccount(id).id, details, password);
+      await giveToEngine(id);
+      onAccounts();
+      return [];
+    },
+    removeAccount: async (_, id) => {
+      ownAccount(id);
+      await engine.request('removeAccount', { account: id });
+      try {
+        file.removeAccount(id);
+      } catch (error) {
+        // It is still in the file, so it goes on, and its mail is downloaded again.
+        await giveToEngine(id);
+        throw error;
+      } finally {
+        onAccounts();
+      }
+    },
+    checkAccount: async (_, id) => {
+      report = await engine.request('checkAccount', { account: id });
+      return report;
+    },
+    stopAccountCheck: async () => {
+      await engine.request('stopAccountCheck', null);
+    },
+    copyReport: async () => {
+      if (report) await clipboard.writeText(formatAccountReport(report));
+    },
+    saveClipboard: (window) => saveClipboard(window),
+    accent: async () => accentColor(),
+  });
+}
+
+/** For test samples of what other programs put on the clipboard. */
+async function saveClipboard(window: BrowserWindow): Promise<boolean> {
+  // Before the dialog, in which the user can copy something else.
+  const items = await clipboard.read();
+  const read = async (type: string) => {
+    const item = items.find(({ types }) => types.includes(type));
+    const content = await item?.getType(type);
+    return content instanceof Blob ? content.text() : '';
+  };
+  const sample = {
+    html: await read('text/html'),
+    text: await read('text/plain'),
+    otherTypes: items
+      .flatMap(({ types }) => types)
+      .filter((type) => !['text/html', 'text/plain'].includes(type)),
+  };
+  const { canceled, filePath } = await dialog.showSaveDialog(window, {
+    defaultPath: 'Clipboard sample.json',
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return false;
+  try {
+    await writeFile(filePath, `${JSON.stringify(sample, null, 2)}\n`);
+  } catch {
+    throw new CallError('failed', 'The sample could not be saved there.');
+  }
+  return true;
+}

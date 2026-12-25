@@ -1,3 +1,4 @@
+import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallFailure } from './callError.ts';
 import type { ChosenCommand, CommandName, MenuState, TextEdit } from './commands.ts';
 import type {
@@ -12,6 +13,14 @@ import type {
   SearchResults,
 } from './mail.ts';
 import type { CheckId, CheckResult } from './selfTest.ts';
+import type {
+  AccountDetails,
+  NewAccount,
+  SettingsChange,
+  SettingsEvent,
+  SettingsView,
+  SignInProblem,
+} from './settings.ts';
 
 /**
  * What the main window can ask for. The main process checks every argument. A call that fails
@@ -62,6 +71,8 @@ export interface MailCalls {
   editText(edit: TextEdit): Promise<void>;
   /** The system's accent color, such as `#007aff`, or an empty text when it has none. */
   accentColor(): Promise<string>;
+  /** Opens the settings, at the password of an account when it is one of the user's own. */
+  openSettings(account: string | null): Promise<void>;
 }
 
 /** `text` follows the light or dark setting of the system. `html` is always on white. */
@@ -86,8 +97,50 @@ export interface SelfTestCalls {
   copyResults(): Promise<void>;
 }
 
-/** Each page has its own calls, and the main process refuses those of the other. */
-export const pages = { main: 'index.html', selfTest: 'self-test.html' } as const;
+/** What the settings window can ask for. */
+export interface SettingsCalls {
+  settings(): Promise<SettingsView>;
+  /** Saves at once. What is left out stays as it is. */
+  changeSettings(change: SettingsChange): Promise<void>;
+  /** Back to what a paste usually keeps. */
+  resetPasting(): Promise<void>;
+  /** Signs in to both servers first. Saved only when the answer is empty. */
+  addAccount(account: NewAccount, password: string): Promise<SignInProblem[]>;
+  /** The same. The password that is there stays when it is null. */
+  changeAccount(
+    id: string,
+    details: AccountDetails,
+    password: string | null,
+  ): Promise<SignInProblem[]>;
+  removeAccount(id: string): Promise<void>;
+  /** Resolves at the end of the check. Each finished line arrives as an event before. */
+  checkAccount(id: string): Promise<AccountCheckReport>;
+  stopAccountCheck(): Promise<void>;
+  /** Copies the report of the last check. */
+  copyReport(): Promise<void>;
+  /** Asks where to save what is on the clipboard. False when the user cancelled. */
+  saveClipboard(): Promise<boolean>;
+  /** Like `accentColor` in the main window. */
+  accent(): Promise<string>;
+}
+
+export interface SettingsEvents {
+  onSettingsEvent(listener: (event: SettingsEvent) => void): () => void;
+  onCheckLine(listener: (line: AccountCheckLine) => void): () => void;
+}
+
+/** `window.macmail` in the settings window. */
+export type SettingsBridge = SettingsCalls & SettingsEvents;
+
+/**
+ * Each page has its own calls, and the main process refuses those of the others. So no two calls
+ * have the same name.
+ */
+export const pages = {
+  main: 'index.html',
+  selfTest: 'self-test.html',
+  settings: 'settings.html',
+} as const;
 
 export const mailCallNames = [
   'accounts',
@@ -111,6 +164,7 @@ export const mailCallNames = [
   'openMessageMenu',
   'editText',
   'accentColor',
+  'openSettings',
 ] as const satisfies readonly (keyof MailCalls)[];
 
 export const selfTestCallNames = [
@@ -119,6 +173,20 @@ export const selfTestCallNames = [
   'copyResults',
 ] as const satisfies readonly (keyof SelfTestCalls)[];
 
+export const settingsCallNames = [
+  'settings',
+  'changeSettings',
+  'resetPasting',
+  'addAccount',
+  'changeAccount',
+  'removeAccount',
+  'checkAccount',
+  'stopAccountCheck',
+  'copyReport',
+  'saveClipboard',
+  'accent',
+] as const satisfies readonly (keyof SettingsCalls)[];
+
 /** The channel of a call is its name with this in front. */
 export const callPrefix = 'call:';
 
@@ -126,7 +194,9 @@ export const eventChannels = {
   onMailEvent: 'event:mail',
   onCommand: 'event:command',
   onLinkTarget: 'event:link-target',
-} as const satisfies Record<keyof MailEvents, string>;
+  onSettingsEvent: 'event:settings',
+  onCheckLine: 'event:check-line',
+} as const satisfies Record<keyof (MailEvents & SettingsEvents), string>;
 
 /**
  * What the main process answers a call with. An error would lose its code on the way, and Electron

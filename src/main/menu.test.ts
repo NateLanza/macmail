@@ -6,7 +6,7 @@ import {
   type MenuState,
   menuCommands,
 } from '../shared/commands.ts';
-import { menuTemplate, messageMenuTemplate, showMenuState } from './menu.ts';
+import { menuTemplate, messageMenuTemplate, showDemoItems, showMenuState } from './menu.ts';
 
 const commands: MenuCommand[] = [
   { name: 'archive', menu: 'Message', label: 'Archive', shortcut: 'CmdOrCtrl+E' },
@@ -14,7 +14,12 @@ const commands: MenuCommand[] = [
 ];
 
 function setUp(platform: NodeJS.Platform, list = commands) {
-  const actions = { sendCommand: vi.fn(), resetDemo: vi.fn(), checkThisMac: vi.fn() };
+  const actions = {
+    sendCommand: vi.fn(),
+    resetDemo: vi.fn(),
+    checkThisMac: vi.fn(),
+    openSettings: vi.fn(),
+  };
   const menus = menuTemplate(platform, list, actions);
   const items = menus.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
   const choose = (label: string, triggeredByAccelerator = false) =>
@@ -56,6 +61,7 @@ test('the commands of the Edit menu take the places of the standard items', () =
     sendCommand: vi.fn(),
     resetDemo: vi.fn(),
     checkThisMac: vi.fn(),
+    openSettings: vi.fn(),
   }).find(({ label }) => label === 'Edit')?.submenu;
   const items = Array.isArray(edit) ? edit : [];
   expect(items.map(({ label, role, type }) => label ?? role ?? type)).toEqual([
@@ -71,6 +77,42 @@ test('the commands of the Edit menu take the places of the standard items', () =
     'separator',
     'Search Mail',
   ]);
+});
+
+test('the settings are in the menu of the app on a Mac, and in the File menu elsewhere', () => {
+  // The first menu is that of the app on a Mac.
+  for (const platform of ['darwin', 'linux'] as const) {
+    const openSettings = vi.fn();
+    const actions = { sendCommand: vi.fn(), resetDemo: vi.fn(), checkThisMac: vi.fn() };
+    const submenu = menuTemplate(platform, [], { ...actions, openSettings })[0]?.submenu;
+    const items = Array.isArray(submenu) ? submenu : [];
+    const item = items.find(({ label }) => label === 'Settings…');
+    expect(item?.accelerator).toBe('CmdOrCtrl+,');
+    item?.click?.({} as MenuItem, undefined, {});
+    expect(openSettings).toHaveBeenCalledOnce();
+  }
+});
+
+test('resetting the demo is offered only in the demo', () => {
+  const reset = { visible: true };
+  const separator = { visible: true };
+  const other = { visible: true };
+  const items: Record<string, { visible: boolean }> = {
+    'reset-demo': reset,
+    'after-reset-demo': separator,
+    archive: other,
+  };
+  const ids = setUp('darwin').items.flatMap(({ id }) => id ?? []);
+  expect(ids).toEqual(expect.arrayContaining(Object.keys(items)));
+  const menu = { getMenuItemById: (id: string) => items[id] ?? null } as unknown as Menu;
+  showDemoItems(menu, false);
+  expect([reset, separator, other]).toEqual([
+    { visible: false },
+    { visible: false },
+    { visible: true },
+  ]);
+  showDemoItems(menu, true);
+  expect(reset.visible).toBe(true);
 });
 
 test('no two commands have the same name or shortcut', () => {

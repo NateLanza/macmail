@@ -64,7 +64,7 @@ export class Bench {
       kind,
       host,
       port,
-      secure: false,
+      encryption: 'none',
       user,
       password,
       outgoing: { host, port: smtp.port, encryption: 'none' },

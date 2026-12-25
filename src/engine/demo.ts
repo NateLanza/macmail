@@ -79,7 +79,7 @@ export class Demo {
       for (const { id, kind } of accounts) {
         const { host, port, user, password, smtp } = demo.#server(id);
         const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
-        engine.startAccount({ id, kind, host, port, user, password, secure: false, outgoing });
+        engine.startAccount({ id, kind, host, port, user, password, encryption: 'none', outgoing });
       }
       return demo;
     } catch (error) {

@@ -24,9 +24,11 @@ import { readDetails, readFolders, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { DraftStarter } from './draftStarter.ts';
 import { Errands } from './errands.ts';
+import { forgetMail } from './forgetMail.ts';
 import { Indexer } from './indexer.ts';
 import { Outbox } from './sending/outbox.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
+import { isTestCopy, isTestSubject } from './testMessage.ts';
 
 export { MissingFolderError } from './actions.ts';
 export type { AccountSettings } from './sync/accountSync.ts';
@@ -61,6 +63,8 @@ interface Events {
  */
 export class MailEngine extends EventEmitter<Events> {
   readonly outbox: Outbox;
+  /** While it is false, `act` refuses to delete anything forever. */
+  allowsDeletingForever = true;
   readonly #database: DatabaseSync;
   readonly #cache: Cache;
   readonly #indexer: Indexer;
@@ -69,7 +73,7 @@ export class MailEngine extends EventEmitter<Events> {
   readonly #errands: Errands;
   readonly #starter: DraftStarter;
   readonly #clock: Clock;
-  readonly #checkEvery: number;
+  #checkEvery: number;
   readonly #silenceLimit: number | undefined;
   readonly #accounts = new Map<string, AccountSync>();
   /** The accounts whose folder for drafts has changed since they were last up to date. */
@@ -79,9 +83,7 @@ export class MailEngine extends EventEmitter<Events> {
     super();
     const { cachePath, clock = realClock, checkEvery = 30_000, silenceLimit } = options;
     const { outboxPath = join(dirname(cachePath), 'outbox.db') } = options;
-    if (!(checkEvery >= checkLimits.least && checkEvery <= checkLimits.most)) {
-      throw new RangeError('Mail can be checked every 15 seconds to every 10 minutes');
-    }
+    assertInLimits(checkEvery);
     this.outbox = new Outbox(outboxPath, clock);
     try {
       this.#database = openCache(cachePath);
@@ -111,6 +113,18 @@ export class MailEngine extends EventEmitter<Events> {
     this.outbox.on('changed', () => this.#errands.run());
     this.outbox.drafts.on('changed', () => this.#errands.run());
     this.#indexer.wake();
+  }
+
+  /** Milliseconds between two checks for changes, for all accounts. */
+  set checkEvery(milliseconds: number) {
+    assertInLimits(milliseconds);
+    this.#checkEvery = milliseconds;
+    for (const account of this.#accounts.values()) account.checkEvery = milliseconds;
+  }
+
+  /** Undefined when the account is not running. */
+  account(id: string): AccountSettings | undefined {
+    return this.#accounts.get(id)?.account;
   }
 
   /** Returns at once. What happens next arrives as events. */
@@ -143,6 +157,12 @@ export class MailEngine extends EventEmitter<Events> {
     await this.outbox.stopAccount(id);
     await this.#accounts.get(id)?.stop();
     this.#accounts.delete(id);
+  }
+
+  /** Deletes the mail of an account that was stopped. The history of what it sent stays. */
+  forgetAccount(id: string): void {
+    if (this.#accounts.has(id)) throw new Error('The account is running');
+    forgetMail(this.#database, id);
   }
 
   /** Stops all accounts and closes the databases. The engine cannot be used after this. */
@@ -222,6 +242,34 @@ export class MailEngine extends EventEmitter<Events> {
    * Throws a `MissingFolderError` when the account has no folder for it.
    */
   act(account: string, folder: string, ids: readonly number[], action: MailAction): string {
+    if (action.type === 'delete-forever' && !this.allowsDeletingForever) {
+      throw new CallError(
+        'deleting-forever-off',
+        'Deleting forever is turned off. You can turn it on in Settings, under Writing.',
+      );
+    }
+    return this.#act(account, folder, ids, action);
+  }
+
+  /**
+   * Deletes one copy of a test message of the account check from Trash forever, also while that is
+   * not allowed for other messages. The outbox says which test message was sent, and the copy is
+   * compared with it, so there is no way to name another message.
+   */
+  async deleteTestCopy(folder: string, id: number, outboxId: number): Promise<void> {
+    const sent = this.outbox.history(outboxId)?.message;
+    if (
+      !sent ||
+      !isTestSubject(sent.subject) ||
+      this.#cache.accountOf(id) !== sent.account ||
+      !isTestCopy(await this.body(id), sent)
+    ) {
+      throw new CallError('not-allowed', 'This is not the test message.');
+    }
+    this.#act(sent.account, folder, [id], { type: 'delete-forever' });
+  }
+
+  #act(account: string, folder: string, ids: readonly number[], action: MailAction): string {
     const { id, paths } = this.#actions.act(account, this.folders(account), folder, ids, action);
     this.#announce(account, paths);
     return id;
@@ -269,5 +317,11 @@ export class MailEngine extends EventEmitter<Events> {
     if (path === undefined || !folders.includes(path)) return;
     this.#draftsChanged.add(account);
     this.outbox.drafts.lookAgain(account);
+  }
+}
+
+function assertInLimits(checkEvery: number): void {
+  if (!(checkEvery >= checkLimits.least && checkEvery <= checkLimits.most)) {
+    throw new RangeError('Mail can be checked every 15 seconds to every 10 minutes');
   }
 }

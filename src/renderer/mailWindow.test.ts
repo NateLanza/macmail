@@ -135,6 +135,7 @@ function fakeMail() {
     checkNow: vi.fn(async () => {}),
     networkReturned: vi.fn(async () => {}),
     setMenuState: vi.fn(async () => {}),
+    openSettings: vi.fn(async () => {}),
     openMessageMenu: vi.fn(async (): Promise<string | null> => null),
     onMailEvent: (listener: typeof tell) => {
       tell = listener;
@@ -634,4 +635,52 @@ test('the source is read once, and a failure is said', async () => {
   await mail.carryOut('source');
   await mail.carryOut('source');
   expect(fake.calls.source).toHaveBeenCalledTimes(2);
+});
+
+test('without accounts there is no list, and it comes back with an account', async () => {
+  const [a, b] = fake.accounts.splice(0) as [Account, Account];
+  mail.setSearchText('Subject');
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state()).toMatchObject({ hasNoAccounts: true, list: undefined, searchText: '' });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(state().list).toBe(undefined);
+  mail.openSettings();
+  expect(fake.calls.openSettings).toHaveBeenCalledWith(null);
+
+  fake.accounts.push(a, b);
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state().hasNoAccounts).toBe(false);
+  expect(order()).toEqual([5, 4, 3, 2, 1]);
+});
+
+test('the account of the open folder is removed, and the next one takes its place', async () => {
+  fake.accounts.shift();
+  fake.tell({ type: 'everything-changed', sameIds: true });
+  await settle();
+  expect(state().list?.view).toMatchObject({ account: 'b', folder: 'INBOX' });
+  expect(order()).toEqual([12, 11]);
+});
+
+test('when deleting forever is turned off, it is said where to turn it on', async () => {
+  mail.openFolder('a', 'Trash');
+  await settle();
+  mail.select(only(40));
+  for (const isYes of [false, true]) {
+    fake.calls.act.mockRejectedValueOnce(failure('deleting-forever-off', 'It is off.'));
+    const done = mail.carryOut('delete');
+    await settle();
+    const { dialog: question } = state();
+    if (question && 'answer' in question) question.answer(true);
+    await done;
+    const { dialog } = state();
+    expect(dialog?.kind).toBe('deleting-forever-off');
+    expect(fake.calls.openSettings).not.toHaveBeenCalled();
+    if (dialog && 'answer' in dialog) dialog.answer(isYes);
+    expect(state().dialog).toBe(undefined);
+  }
+  expect(fake.calls.openSettings).toHaveBeenCalledOnce();
+  expect(state().problems).toEqual([]);
+  expect(order()).toEqual([40]);
 });

@@ -27,7 +27,7 @@ test('a host that is not this computer is refused and nothing is contacted', asy
     vi.spyOn(dns, 'lookup'),
   ];
   const fake = { host: 'imap.gmail.com', port: 993, user: 'kim@example.com', password: 'secret' };
-  bench.engine.startAccount({ id: 'gmail', kind: 'gmail', secure: true, ...fake });
+  bench.engine.startAccount({ id: 'gmail', kind: 'gmail', encryption: 'immediate', ...fake });
   await until(() => bench.state('gmail') === 'offline');
   await settle();
   expect(bench.engine.status('gmail')).toEqual({
@@ -36,6 +36,26 @@ test('a host that is not this computer is refused and nothing is contacted', asy
   });
   for (const contact of contacts) expect(contact).not.toHaveBeenCalled();
   vi.restoreAllMocks();
+});
+
+test('another time between two checks counts at once, for accounts that run already', async () => {
+  const fake = await bench.fake(startZohoFake({ now, mail: manyMails(1), idle: false }));
+  bench.start('zoho', fake);
+  await bench.upToDate('zoho');
+  bench.engine.checkEvery = 10 * 60_000;
+  fake.control.clearJournal();
+  bench.clock.advance(60_000);
+  await settle();
+  expect(commands(fake)).not.toContain('LIST');
+  bench.engine.checkEvery = 15_000;
+  bench.clock.advance(14_999);
+  await settle();
+  expect(commands(fake)).not.toContain('LIST');
+  bench.clock.advance(1);
+  await until(() => commands(fake).includes('LIST'));
+  expect(() => {
+    bench.engine.checkEvery = 14_999;
+  }).toThrow(RangeError);
 });
 
 test('a connection lost in the first download is picked up without loss or doubles', async () => {

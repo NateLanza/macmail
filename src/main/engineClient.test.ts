@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, expect, test, vi } from 'vitest';
-import type { EngineReply, EngineRequest } from '../shared/engineCalls.ts';
+import type { EngineReply, EngineRequest, EngineSetup } from '../shared/engineCalls.ts';
 import type { MailEvent } from '../shared/mail.ts';
 import { EngineClient } from './engineClient.ts';
 
@@ -15,6 +15,9 @@ class FakeEngine extends EventEmitter {
   }
   reply(reply: EngineReply): void {
     this.emit('message', reply);
+  }
+  kill(): void {
+    this.emit('exit', 0);
   }
 }
 
@@ -193,4 +196,83 @@ test('quitting in a pause starts nothing', async () => {
   await client.stop(1_000);
   vi.advanceTimersByTime(120_000);
   expect(started).toHaveLength(4);
+});
+
+/** A client that tells each engine something else at its start. */
+function setUpWithAccounts() {
+  const started: FakeEngine[] = [];
+  const told: unknown[] = [];
+  let count = 0;
+  const client = new EngineClient(
+    () => {
+      const engine = new FakeEngine();
+      started.push(engine);
+      return engine;
+    },
+    (event) => told.push(event),
+    {
+      setup: async () => {
+        count += 1;
+        const settings = { checkEvery: 30, allowsDeletingForever: false };
+        return { directory: `mail ${count}`, accounts: null, settings } satisfies EngineSetup;
+      },
+      onChecked: (line) => told.push(line),
+    },
+  );
+  const setups = () =>
+    started.map(({ received }) =>
+      received.flatMap(({ method, params }) => (method === 'begin' ? [params.directory] : [])),
+    );
+  return { client, started, told, setups };
+}
+
+test('every new engine is told the accounts and settings of that moment', async () => {
+  const { client, started, setups } = setUpWithAccounts();
+  client.start();
+  await vi.waitFor(() => expect(setups()).toEqual([['mail 1']]));
+  started[0]?.emit('exit', 9);
+  client.start();
+  await vi.waitFor(() => expect(setups()).toEqual([['mail 1'], ['mail 2']]));
+});
+
+test('an engine makes way for another: requests wait for that one, and ids begin anew', async () => {
+  const { client, started, told, setups } = setUpWithAccounts();
+  client.start();
+  const waiting = client.request('accounts', null);
+  const failed = expect(waiting).rejects.toMatchObject({ code: 'engine-stopped' });
+  const replaced = client.replace(60_000);
+  const later = client.request('folders', { account: 'a' });
+  const [first] = started;
+  const stop = first?.received.find(({ method }) => method === 'stop');
+  first?.reply({ id: stop?.id ?? 0, ok: true, result: null });
+  await replaced;
+  await failed;
+  expect(started).toHaveLength(2);
+  expect(told).toEqual([{ type: 'everything-changed', sameIds: false }]);
+  await vi.waitFor(() => expect(setups()[1]).toEqual(['mail 2']));
+  await vi.waitFor(() =>
+    expect(started[1]?.received.map(({ method }) => method)).toContain('folders'),
+  );
+  expect(first?.received.map(({ method }) => method)).not.toContain('folders');
+  const asked = started[1]?.received.find(({ method }) => method === 'folders');
+  started[1]?.reply({ id: asked?.id ?? 0, ok: true, result: [] });
+  await expect(later).resolves.toEqual([]);
+});
+
+test('one that does not end by itself is ended, and none is started when the app quits', async () => {
+  const { client, started } = setUpWithAccounts();
+  client.start();
+  const replaced = client.replace(20);
+  const stopped = client.stop(20);
+  await replaced;
+  await stopped;
+  expect(started).toHaveLength(1);
+});
+
+test('the lines of an account check are passed on by themselves', () => {
+  const { client, started, told } = setUpWithAccounts();
+  client.start();
+  const checked = { step: 'sending', result: 'passed', detail: '', milliseconds: 5 } as const;
+  started[0]?.emit('message', { checked });
+  expect(told).toEqual([checked]);
 });

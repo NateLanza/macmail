@@ -1,15 +1,9 @@
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { type KeyboardEvent, useId, useState } from 'react';
 import { folderChoices } from './folders.ts';
 import { Icon } from './icons.tsx';
 import { focusList } from './MessageList.tsx';
 import type { Dialog, MailWindow } from './mailWindow.ts';
+import { Modal, Question } from './Question.tsx';
 import { accountName, inside, messages } from './words.ts';
 
 export function Dialogs({ mail }: { mail: MailWindow }) {
@@ -24,6 +18,19 @@ export function Dialogs({ mail }: { mail: MailWindow }) {
         yes="Delete Forever"
         isDangerous
         answer={dialog.answer}
+        afterClosing={focusList}
+      />
+    );
+  }
+  if (dialog?.kind === 'deleting-forever-off') {
+    return (
+      <Question
+        key="deleting-forever-off"
+        title="Deleting forever is turned off"
+        text="Nothing was deleted. You can allow it in Settings, under Writing."
+        yes="Open Settings…"
+        answer={dialog.answer}
+        afterClosing={focusList}
       />
     );
   }
@@ -37,91 +44,12 @@ export function Dialogs({ mail }: { mail: MailWindow }) {
         isBusy={dialog.isBusy}
         error={dialog.error}
         answer={dialog.answer}
+        afterClosing={focusList}
       />
     );
   }
   if (dialog?.kind === 'move') return <MoveDialog mail={mail} dialog={dialog} />;
   return null;
-}
-
-/** The browser keeps the keyboard inside, and gives it back where it was when the dialog closes. */
-function Modal(props: {
-  role: 'dialog' | 'alertdialog';
-  className: string;
-  onCancel(): void;
-  children: (titleId: string) => ReactNode;
-}) {
-  const element = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  useLayoutEffect(() => {
-    const dialog = element.current;
-    dialog?.showModal();
-    dialog?.querySelector<HTMLElement>('[data-first]')?.focus();
-    return () => {
-      dialog?.close();
-      if (document.activeElement === document.body) focusList();
-    };
-  }, []);
-  return (
-    <dialog
-      ref={element}
-      role={props.role}
-      className={props.className}
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        props.onCancel();
-      }}
-    >
-      {props.children(titleId)}
-    </dialog>
-  );
-}
-
-interface QuestionProps {
-  title: string;
-  text: string;
-  yes: string;
-  isDangerous?: boolean;
-  isBusy?: boolean;
-  error?: string;
-  answer(isYes: boolean): void;
-}
-
-function Question({ title, text, yes, isDangerous, isBusy, error, answer }: QuestionProps) {
-  return (
-    <Modal role="alertdialog" className="question" onCancel={() => answer(false)}>
-      {(titleId) => (
-        <>
-          <h2 className="dialog-title" id={titleId}>
-            {title}
-          </h2>
-          <p>{text}</p>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="answers">
-            <button type="button" data-first={isDangerous} onClick={() => answer(false)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={isDangerous ? 'dangerous' : 'main-answer'}
-              data-first={isDangerous ? undefined : true}
-              aria-disabled={isBusy}
-              onClick={() => {
-                if (!isBusy) answer(true);
-              }}
-            >
-              {yes}
-            </button>
-          </div>
-        </>
-      )}
-    </Modal>
-  );
 }
 
 type Moving = Extract<Dialog, { kind: 'move' }>;
@@ -147,7 +75,7 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
   }
 
   return (
-    <Modal role="dialog" className="move" onCancel={mail.closeDialog}>
+    <Modal role="dialog" className="move" onCancel={mail.closeDialog} afterClosing={focusList}>
       {(titleId) => (
         <>
           <h2 className="dialog-title" id={titleId}>

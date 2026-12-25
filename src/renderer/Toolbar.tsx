@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { type CommandName, shortcutText } from '../shared/commands.ts';
 import { Icon, type IconName } from './icons.tsx';
-import { focusList, goToResults, isMac } from './MessageList.tsx';
+import { focusList, goToResults } from './MessageList.tsx';
 import { folderOf, type MailWindow, menuState } from './mailWindow.ts';
+import { isMac } from './page.ts';
 
 interface ToolbarProps {
   mail: MailWindow;

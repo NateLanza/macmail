@@ -46,9 +46,19 @@ A message is shown in a frame of its own, from `app://message`, where no script 
 
 What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
 
-What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`: `readPasted.ts` reads the copied HTML into lines, lists, quotes and tables, `pastedStyles.ts` finds what the text looks like, and only what the choices in `src/shared/pasting.ts` allow is written again. No window uses it yet.
+The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `AccountCheck.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
-The demo keeps everything in the folder `demo` of the app's data. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
+What someone pastes into a message is made anew by `src/renderer/cleanPaste.ts`: `readPasted.ts` reads the copied HTML into lines, lists, quotes and tables, `pastedStyles.ts` finds what the text looks like, and only what the choices in `src/shared/pasting.ts` allow is written again. So far only the sample in the settings uses it.
+
+`src/main/settingsFile.ts` keeps the settings and the user's accounts in `settings.json`, with passwords encrypted by `vault.ts`, and `settingsCalls.ts` answers the settings window. The engine is told accounts and settings when it starts and when they change:
+
+| File in `src/engine/` | Does |
+|---|---|
+| `ownAccounts.ts` | the user's own accounts, in the place of `demo.ts` |
+| `signInCheck.ts` | signs in to both servers of an account and says what went wrong |
+| `accountCheck.ts`, `testMessage.ts` | the check of a whole account, and how its one message is recognized |
+
+The demo keeps everything in the folder `demo` of the app's data, and the user's own accounts in `mail`. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
 
 Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.
 

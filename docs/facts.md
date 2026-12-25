@@ -23,12 +23,17 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - `nodemailer` tells the server the name of the computer in `EHLO` unless it is given a name. Its own limits of time use Node's timers and not a clock that tests can move. (2026-12-25)
 - The engine was killed 20 times at each of six points of sending, on a fake account that files sent copies. Every message that was saved arrived once, and none twice. The test, with 24 more kills on an account that files no copies, takes 30 to 45 seconds. (Linux, 2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
+- Away from a Mac, `safeStorage.isAsyncEncryptionAvailable()` says yes also when there is no keyring. Only `getSelectedStorageBackend()` tells: `basic_text` is a key that everybody knows. The async calls work with it without `setUsePlainTextEncryption`. (Linux, 2026-12-25)
+- `imapflow` 2.15 signs in without encryption when a server offers no STARTTLS, unless `doSTARTTLS` is true. Then it ends the connection before the password. (2026-12-25)
+- `imapflow` leaves what is empty in `clientInfo` out of the `ID` command, and otherwise fills in its own name and version and the system's. (2026-12-25)
 
 ## Read, not measured
 
 - On a Mac a plain flush leaves data in the drive's cache. SQLite's `fullfsync` setting asks the drive to empty it. ([SQLite](https://sqlite.org/pragma.html#pragma_fullfsync))
 - Apple Silicon runs only signed code. A local signature is enough when the file is not marked as downloaded. ([test on macOS 26](https://eclecticlight.co/2026/08/11/how-can-you-run-code-that-hasnt-been-notarised/))
 - Since Electron 42, macOS shows an app's notifications only when the app is signed. ([release notes](https://electronjs.org/blog/electron-42-0))
+
+- Zoho's own help names the mail servers `imap.zoho.com`, `smtp.zoho.com`, `imappro.zoho.com` and `smtppro.zoho.com`. The endings of other regions are from other pages, and for Canada and Saudi Arabia nothing was found. (2026-12-25)
 
 ## Not known yet
 

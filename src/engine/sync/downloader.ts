@@ -1,8 +1,9 @@
 import type { ImapFlow, MailboxObject } from 'imapflow';
+import type { AccountKind } from '../../shared/settings.ts';
 import type { Cache, CachedFolder, FolderMessage, FolderState, Place } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock } from '../clock.ts';
-import type { AccountKind, DownloadBudget } from './budget.ts';
+import type { DownloadBudget } from './budget.ts';
 import { assertConnected, isRefusal } from './connection.ts';
 import type { FolderLister } from './lister.ts';
 import { headerQuery, identityQuery, toFolderMessage, toHeaders } from './messages.ts';

@@ -1,3 +1,4 @@
+import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallErrorCode } from './callError.ts';
 import type {
   Account,
@@ -11,6 +12,7 @@ import type {
   SearchQuery,
   SearchResults,
 } from './mail.ts';
+import type { NewAccount, OwnAccount, Settings, SignInProblem } from './settings.ts';
 
 /** Messages between the main process and the engine process. */
 export interface DiskCheck {
@@ -32,7 +34,36 @@ export interface DemoServer {
   password: string;
 }
 
+/** One of the user's own accounts, with its password. This goes to the engine and nowhere else. */
+export interface AccountSetup extends OwnAccount {
+  password: string;
+}
+
+/** The settings that change what the engine does. */
+export type EngineSettings = Pick<Settings, 'checkEvery' | 'allowsDeletingForever'>;
+
+/** What each new engine process is told first. */
+export interface EngineSetup {
+  /** For the mail of these accounts, and nothing else is in it. */
+  directory: string;
+  /** Null for the demo. */
+  accounts: AccountSetup[] | null;
+  settings: EngineSettings;
+}
+
 export interface EngineRequests {
+  /** Once for each process. Everything about mail waits for it. */
+  begin: { params: EngineSetup; result: null };
+  changeSettings: { params: EngineSettings; result: null };
+  /** Adds one of the user's own accounts, or gives it what has changed. */
+  saveAccount: { params: AccountSetup; result: null };
+  /** Deletes its mail here. Refused while the outbox has messages of it. */
+  removeAccount: { params: { account: string }; result: null };
+  /** Signs in to both servers and changes nothing. Empty when both work. */
+  trySignIn: { params: NewAccount & { password: string }; result: SignInProblem[] };
+  /** Each finished line arrives as a notice too. */
+  checkAccount: { params: { account: string }; result: AccountCheckReport };
+  stopAccountCheck: { params: null; result: null };
   checkDisk: { params: { directory: string }; result: DiskCheck };
   accounts: { params: null; result: Account[] };
   folders: { params: { account: string }; result: MailFolder[] };
@@ -72,6 +103,4 @@ export type EngineReply =
   | { id: number; ok: true; result: EngineRequests[EngineMethod]['result'] }
   | { id: number; ok: false; error: string; code?: CallErrorCode; role?: FolderRole };
 
-export interface EngineNotice {
-  event: MailEvent;
-}
+export type EngineNotice = { event: MailEvent } | { checked: AccountCheckLine };

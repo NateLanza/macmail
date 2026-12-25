@@ -84,6 +84,7 @@ function useToday(): number {
 export function MainWindow({ mail }: { mail: MailWindow }) {
   const layout = mail.use((state) => state.layout);
   const list = mail.use((state) => state.list);
+  const hasNoAccounts = mail.use((state) => state.hasNoAccounts);
   const width = useWindowWidth();
   const now = useToday();
   const widths = paneWidths(layout, width);
@@ -121,18 +122,35 @@ export function MainWindow({ mail }: { mail: MailWindow }) {
         <Toolbar mail={mail} searchId={searchId} title={<Title mail={mail} />} />
         <CheckReport mail={mail} />
         <Banner mail={mail} />
-        <div className="panes">
-          <section className="list-pane" aria-label="Message list">
-            {list?.view.search && <SearchScope mail={mail} />}
-            {list && <MessageList key={keyOf(list.view)} mail={mail} list={list} now={now} />}
-          </section>
-          <Divider mail={mail} pane="list" label="Width of the list" width={widths.list} />
-          <MessagePane mail={mail} />
-        </div>
+        {hasNoAccounts ? (
+          <NoAccounts mail={mail} />
+        ) : (
+          <div className="panes">
+            <section className="list-pane" aria-label="Message list">
+              {list?.view.search && <SearchScope mail={mail} />}
+              {list && <MessageList key={keyOf(list.view)} mail={mail} list={list} now={now} />}
+            </section>
+            <Divider mail={mail} pane="list" label="Width of the list" width={widths.list} />
+            <MessagePane mail={mail} />
+          </div>
+        )}
       </div>
       <Notice mail={mail} />
       <Dialogs mail={mail} />
     </div>
+  );
+}
+
+function NoAccounts({ mail }: { mail: MailWindow }) {
+  return (
+    <main className="pane" aria-label="No accounts">
+      <div className="empty">
+        <p>No Accounts</p>
+        <button type="button" onClick={() => mail.openSettings()}>
+          Open Settings…
+        </button>
+      </div>
+    </main>
   );
 }
 

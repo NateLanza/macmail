@@ -99,7 +99,7 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
         {accounts.map((account) => (
           // biome-ignore lint/a11y/useSemanticElements: a field set is for forms, and not a part of a tree.
           <div key={account.id} role="group" aria-label={oneLine(account.name)}>
-            <AccountHead account={account} />
+            <AccountHead account={account} onSignIn={() => mail.openSettings(account.id)} />
             {branch(account.id, folderTree(folders[account.id] ?? []), 1)}
           </div>
         ))}
@@ -108,22 +108,39 @@ export function Sidebar({ mail }: { mail: MailWindow }) {
   );
 }
 
-function AccountHead({ account: { name, address, status } }: { account: Account }) {
+interface AccountHeadProps {
+  account: Account;
+  onSignIn(): void;
+}
+
+function AccountHead({ account: { name, address, status }, onSignIn }: AccountHeadProps) {
   const text = statusText(status);
   let icon: IconName | undefined;
   if (status.state === 'offline') icon = 'offline';
-  if (status.state === 'sign-in-refused') icon = 'warning';
   if (status.state === 'downloading' && status.paused) icon = 'paused';
   return (
     <div className="account" title={address}>
       <h2>
         <bdi>{oneLine(name)}</bdi>
       </h2>
-      {text && (
+      {text && status.state !== 'sign-in-refused' && (
         <p className="account-status" title={statusDetails(status)}>
           {icon && <Icon name={icon} />}
           {text}
         </p>
+      )}
+      {status.state === 'sign-in-refused' && (
+        <button
+          type="button"
+          className="account-status quiet"
+          title={`${statusDetails(status)} Click to give another password.`}
+          onClick={onSignIn}
+          // The keys of the folders around it.
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Icon name="warning" />
+          {text}
+        </button>
       )}
       {status.state === 'downloading' && (
         <progress aria-label="Download" max={status.total} value={status.done} />

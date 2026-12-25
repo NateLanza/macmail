@@ -778,7 +778,15 @@ test('a password in the words of the server does not reach the history', async (
   fake.smtp.failNext({ at: 'sign-in', does: `535 Not ${password}, not ${plain}` });
   const { host, port, user, smtp } = fake;
   const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
-  const account = { id: 'zoho', kind: 'zoho', host, port, user, password, secure: false } as const;
+  const account = {
+    id: 'zoho',
+    kind: 'zoho',
+    host,
+    port,
+    user,
+    password,
+    encryption: 'none',
+  } as const;
   bench.engine.startAccount({ ...account, outgoing });
   const id = await outbox().send(outgoingMail('zoho'));
   await reaches(id, 'needs-attention');

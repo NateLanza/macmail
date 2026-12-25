@@ -40,9 +40,11 @@ Send later works only while the Mac is awake and the app is open. The window say
 - *Engine:* a separate background process that owns the databases and all IMAP and SMTP connections. A crash in a window cannot take a message with it. It is plain Node code, so its tests run without Electron.
 - *Windows:* the main window, one for each message being written, settings. Sandboxed, no Node access; they reach the engine through a short list of typed calls, each checked with a schema.
 
-**Two databases** (SQLite, built into Electron).
-- `outbox.db`: drafts, the outbox, the send log, attachments being sent, settings. Flushed to the drive on every write (`synchronous=FULL`, `fullfsync=ON`). Never deleted by the app, and copied to a dated file before any change to its structure.
+**Two databases** (SQLite, built into Electron) for each set of accounts, the demo's and the user's own.
+- `outbox.db`: drafts, the outbox, the send log, attachments being sent. Flushed to the drive on every write (`synchronous=FULL`, `fullfsync=ON`). Never deleted by the app, and copied to a dated file before any change to its structure.
 - `cache.db`: folders, headers, bodies, the search index, and changes waiting to reach the server. It can be deleted and downloaded again, except for the waiting changes, so "rebuild mailbox" sends those first.
+
+**Settings** are in a file of their own, `settings.json`, which only the main process reads and writes: the settings, and the user's accounts with their passwords encrypted by a key in the Keychain. It is written whole or not at all.
 
 **Sync, for each account.**
 - One connection waits on the Inbox for new mail (IDLE). A second does everything else.

@@ -14,6 +14,7 @@ import {
   type MailCalls,
   pages,
   type SelfTestCalls,
+  type SettingsCalls,
 } from '../shared/bridge.ts';
 import { CallError, describeFailure } from '../shared/callError.ts';
 import {
@@ -24,12 +25,14 @@ import {
   textEdits,
 } from '../shared/commands.ts';
 import type { MailAction, SearchQuery } from '../shared/mail.ts';
+import { defaultPasting, type PastingChoices } from '../shared/pasting.ts';
 import { checkIds } from '../shared/selfTest.ts';
 import { type Previews, saveAll, saveAs } from './attachments.ts';
 import type { EngineClient } from './engineClient.ts';
 import { messageMenuTemplate, showMenuState } from './menu.ts';
 import type { MessagePages } from './messagePages.ts';
 import { windowOrigin } from './security.ts';
+import { accountDetails, newAccount, settingSchemas } from './settingsFile.ts';
 
 const account = z.string().min(1).max(200);
 const path = z.string().min(1).max(1_000);
@@ -92,12 +95,42 @@ export const mailArguments: Arguments<MailCalls> = {
   openMessageMenu: z.tuple([menuState]),
   editText: z.tuple([z.enum(textEdits)]),
   accentColor: z.tuple([]),
+  openSettings: z.tuple([account.nullable()]),
 };
 
 export const selfTestArguments: Arguments<SelfTestCalls> = {
   version: z.tuple([]),
   runCheck: z.tuple([z.enum(checkIds)]),
   copyResults: z.tuple([]),
+};
+
+const password = z.string().min(1).max(1_000);
+
+const pastingChange: z.ZodType<Partial<PastingChoices>> = z.partialRecord(
+  z.enum(Object.keys(defaultPasting) as (keyof PastingChoices)[]),
+  z.boolean(),
+);
+
+export const settingsArguments: Arguments<SettingsCalls> = {
+  settings: z.tuple([]),
+  changeSettings: z.tuple([
+    z.strictObject({
+      showsDemo: settingSchemas.showsDemo.exactOptional(),
+      checkEvery: settingSchemas.checkEvery.exactOptional(),
+      undoSending: settingSchemas.undoSending.exactOptional(),
+      allowsDeletingForever: settingSchemas.allowsDeletingForever.exactOptional(),
+      pasting: pastingChange.exactOptional(),
+    }),
+  ]),
+  resetPasting: z.tuple([]),
+  addAccount: z.tuple([newAccount, password]),
+  changeAccount: z.tuple([account, z.strictObject(accountDetails), password.nullable()]),
+  removeAccount: z.tuple([account]),
+  checkAccount: z.tuple([account]),
+  stopAccountCheck: z.tuple([]),
+  copyReport: z.tuple([]),
+  saveClipboard: z.tuple([]),
+  accent: z.tuple([]),
 };
 
 type Call = (...values: never[]) => Promise<unknown>;
@@ -113,6 +146,7 @@ export function answerMailCalls(
   engine: EngineClient,
   messages: MessagePages,
   previews: Previews,
+  openSettings: (account: string | null) => void,
 ): void {
   const one = async (id: number, index: number) => {
     const [file] = await engine.request('attachments', { id, index });
@@ -162,12 +196,16 @@ export function answerMailCalls(
         });
       }),
     editText: async ({ webContents }, edit) => editText(webContents, edit),
-    accentColor: async () => {
-      // As `rrggbbaa`.
-      const color = systemPreferences.getAccentColor();
-      return /^[\da-f]{8}$/i.test(color) ? `#${color.slice(0, 6)}` : '';
-    },
+    accentColor: async () => accentColor(),
+    openSettings: async (_, account) => openSettings(account),
   });
+}
+
+/** Empty when the system has none. */
+export function accentColor(): string {
+  // As `rrggbbaa`.
+  const color = systemPreferences.getAccentColor();
+  return /^[\da-f]{8}$/i.test(color) ? `#${color.slice(0, 6)}` : '';
 }
 
 export function editText(contents: WebContents, edit: TextEdit): void {

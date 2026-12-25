@@ -7,7 +7,9 @@ import {
   mailCallNames,
   pages,
   type SelfTestCalls,
+  type SettingsBridge,
   selfTestCallNames,
+  settingsCallNames,
 } from '../shared/bridge.ts';
 
 function callers(names: readonly string[]): unknown {
@@ -58,4 +60,10 @@ if (location.pathname === `/${pages.main}`) {
   } satisfies Bridge);
 } else if (location.pathname === `/${pages.selfTest}`) {
   contextBridge.exposeInMainWorld('macmail', callers(selfTestCallNames) as SelfTestCalls);
+} else if (location.pathname === `/${pages.settings}`) {
+  contextBridge.exposeInMainWorld('macmail', {
+    ...(callers(settingsCallNames) as Pick<SettingsBridge, (typeof settingsCallNames)[number]>),
+    onSettingsEvent: listen(eventChannels.onSettingsEvent),
+    onCheckLine: listen(eventChannels.onCheckLine),
+  } satisfies SettingsBridge);
 }

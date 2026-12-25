@@ -67,7 +67,7 @@ async function run(moment: Moment, rounds: number, fake: FakeServer): Promise<Re
   const kind = fake.user.includes('gmail') ? 'gmail' : 'zoho';
   const order: ChildOrder = {
     cachePath: join(directory, 'cache.db'),
-    account: { id: 'crash', kind, host, port, user, password, secure: false, outgoing },
+    account: { id: 'crash', kind, host, port, user, password, encryption: 'none', outgoing },
     clock: { start: startTime, since: Date.now(), speed },
   };
   const returned = new Set<string>();

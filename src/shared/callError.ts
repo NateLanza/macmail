@@ -7,6 +7,8 @@ export type CallErrorCode =
   | 'no-such-folder'
   /** Only messages in Trash and Junk can be deleted forever. */
   | 'not-in-trash'
+  /** Deleting forever is turned off in the settings for the user's own accounts. */
+  | 'deleting-forever-off'
   | 'folder-not-created'
   | 'message-gone'
   /** There is no connection, or the server gave no answer. */
@@ -21,6 +23,16 @@ export type CallErrorCode =
   | 'not-saved'
   /** What was asked does not fit the state the message is in by now: it is being sent, or was. */
   | 'too-late'
+  | 'settings-not-saved'
+  /** The password cannot be encrypted here, so it was not saved. */
+  | 'no-secure-storage'
+  /** There is an account with that address. */
+  | 'account-exists'
+  | 'no-such-account'
+  /** The account cannot be removed while the outbox has messages of it. */
+  | 'unsent-messages'
+  /** Only one account is checked at a time. */
+  | 'check-running'
   /**
    * The background process stopped in the middle of the call, or is about to be started again after
    * it stopped several times. An `everything-changed` event says when it works.

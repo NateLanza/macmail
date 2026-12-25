@@ -4,6 +4,7 @@ import type { FoundMessage, MailFolder, MessageSummary } from '../shared/mail.ts
 import { placeNames } from './folders.ts';
 import { Icon } from './icons.tsx';
 import { folderOf, type MessageList as List, type MailWindow } from './mailWindow.ts';
+import { isMac } from './page.ts';
 import { extendTo, newTop, only, step, toggle } from './selection.ts';
 import { accountName, listDate, messages, nameOf, oneLine, subjectOf } from './words.ts';
 
@@ -21,8 +22,6 @@ export function goToResults(mail: MailWindow): void {
   if (list?.selected.size === 0 && first !== undefined) mail.select(only(first), true);
   focusList();
 }
-
-export const isMac = navigator.userAgent.includes('Macintosh');
 
 /** Every row is as high as the others, in pixels. A search result has a line more. */
 const rowHeights = { folder: 54, search: 72 } as const;

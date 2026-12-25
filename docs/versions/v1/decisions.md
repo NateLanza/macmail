@@ -115,3 +115,15 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 2: bounce reports are read from the queue for the search index, so each body is looked at once, also after a crash. When the result cannot be written down, the report stays in the queue until the next start.
 - 2026-12-25, stage 2: a report is only believed about a recipient that the message had. Somebody who got the message could still invent a report about it, so a report changes nothing but the mark that the user sees.
 - 2026-12-25, stage 2: of a report only the first megabyte is read, and at most 1,000 recipients. All that matters is at its beginning.
+- 2026-12-25, stage 2: settings are in `settings.json` in the main process, and not in `outbox.db`. The main process has to know them before the engine runs, the passwords in it are encrypted there, and the demo and the own accounts have an `outbox.db` each but share the settings.
+- 2026-12-25, stage 2: one wrong value in the settings costs only itself. A file that cannot be understood, or is from a newer version, is kept under another name and the user is told, because it can hold accounts.
+- 2026-12-25, stage 2: the demo and the own accounts never share an engine process or a folder. Changing between them ends one process and starts another, so nothing of one can reach the other.
+- 2026-12-25, stage 2: passwords go to the engine in a message after it has started. Arguments and the environment of a process can be read by others.
+- 2026-12-25, stage 2: adding an account turns the demo off, and the own accounts can be changed and removed only while they are shown, because the engine that runs then knows them.
+- 2026-12-25, stage 2: an account is removed first in the engine and then in the file. When the second fails, it goes on and downloads its mail again.
+- 2026-12-25, stage 2: the history of what a removed account sent stays in `outbox.db`, which the app never deletes.
+- 2026-12-25, stage 2: the engine itself refuses to delete forever while the setting is off. It has one other way, for the test message, which asks the outbox what was sent and compares the message with it.
+- 2026-12-25, stage 2: the account check never trusts a subject alone. Another message with the same subject is left where it is, also when the check then cannot say that everything is gone.
+- 2026-12-25, stage 2: in the demo the account check says that encryption failed, because the fake servers have none. The line is true, and the check has no exceptions.
+- 2026-12-25, stage 2: the sample of what a paste becomes stands on white in dark mode too, because its colors were chosen for that. Its picture is a frame with a text, because the page may load none.
+- 2026-12-25, stage 2: the STARTTLS and "none" rules for reading and sending are one function and one type, and the `ID` command says only the name of the app.

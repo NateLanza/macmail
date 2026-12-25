@@ -1,22 +1,28 @@
-import { describeFailure } from '../shared/callError.ts';
+import { CallError, describeFailure } from '../shared/callError.ts';
 import type {
   EngineMethod,
   EngineNotice,
   EngineReply,
   EngineRequest,
   EngineRequests,
+  EngineSettings,
+  EngineSetup,
 } from '../shared/engineCalls.ts';
 import type { MailEvent } from '../shared/mail.ts';
+import { AccountCheck } from './accountCheck.ts';
 import { checkDisk } from './checkDisk.ts';
+import { realClock } from './clock.ts';
 import { Demo } from './demo.ts';
 import type { MailEngine } from './mailEngine.ts';
+import { OwnAccounts, toSettings } from './ownAccounts.ts';
 import { readAttachments, readMessage, readSource } from './readableMessage.ts';
+import { findSignInProblems } from './signInCheck.ts';
 
+declare const BUILD_VERSION: string;
 /** True only in builds for the whole-app tests. */
 declare const TEST_HOOKS: boolean;
 
-/** The demo's folder. Without one, as for the self-test, there are no accounts. */
-const [, , directory, servers] = process.argv;
+const areServersOn = !(TEST_HOOKS && process.argv.includes('servers-off'));
 
 const tell = (event: MailEvent) => process.parentPort.postMessage({ event } satisfies EngineNotice);
 
@@ -26,20 +32,44 @@ function listen(engine: MailEngine): void {
   engine.on('change-failed', (event) => tell({ type: 'change-failed', ...event }));
 }
 
-let demo: Promise<Demo> | undefined;
+/** What this process was told in the beginning. For the self-test that never comes. */
+let begin: (setup: EngineSetup) => void = () => {};
+const begun = new Promise<EngineSetup>((resolve) => {
+  begin = resolve;
+});
+let hasBegun = false;
+let settings: EngineSettings;
+let check: AccountCheck | undefined;
 
-function start(options: { isNew?: boolean; areServersOn?: boolean } = {}): Promise<Demo> {
-  if (!directory) throw new Error('This process was started without accounts');
-  // Without accounts nothing works. The next call from a window starts this process again.
-  return Demo.start({ directory, onEngine: listen, ...options }).catch(() => process.exit(1));
+function apply(engine: MailEngine, isDemo: boolean): void {
+  engine.checkEvery = settings.checkEvery * 1_000;
+  engine.allowsDeletingForever = isDemo || settings.allowsDeletingForever;
 }
 
-async function running(): Promise<Demo> {
-  demo ??= start();
-  return demo;
+async function start(isNew = false): Promise<Demo | OwnAccounts> {
+  const { directory, accounts } = await begun;
+  const onEngine = (engine: MailEngine) => {
+    listen(engine);
+    apply(engine, !accounts);
+  };
+  try {
+    if (accounts) return new OwnAccounts({ directory, accounts, onEngine });
+    return await Demo.start({ directory, onEngine, isNew, areServersOn: areServersOn || isNew });
+  } catch {
+    // Without accounts nothing works. The next call from a window starts this process again.
+    process.exit(1);
+  }
 }
 
-const engine = async () => (await running()).engine;
+let mail = start();
+
+const engine = async () => (await mail).engine;
+
+async function ownAccounts(): Promise<OwnAccounts> {
+  const running = await mail;
+  if (running instanceof OwnAccounts) return running;
+  throw new Error('The accounts of the user are not shown');
+}
 
 type Handlers = {
   [M in EngineMethod]?: (
@@ -49,7 +79,51 @@ type Handlers = {
 
 const handlers: Handlers = {
   checkDisk: ({ directory }) => checkDisk(directory),
-  accounts: async () => (await running()).accounts(),
+  begin: async (setup) => {
+    settings = setup.settings;
+    hasBegun = true;
+    begin(setup);
+    await mail;
+    return null;
+  },
+  changeSettings: async (changed) => {
+    settings = changed;
+    const running = await mail;
+    apply(running.engine, running instanceof Demo);
+    return null;
+  },
+  saveAccount: async (account) => {
+    await (await ownAccounts()).save(account);
+    return null;
+  },
+  removeAccount: async ({ account }) => {
+    await (await ownAccounts()).remove(account);
+    return null;
+  },
+  trySignIn: (account) => findSignInProblems(toSettings(account, ''), realClock),
+  checkAccount: async ({ account: id }) => {
+    const running = await engine();
+    const account = running.account(id);
+    if (!account) throw new CallError('no-such-account', 'There is no such account.');
+    if (check) throw new CallError('check-running', 'An account is being checked already.');
+    check = new AccountCheck({
+      engine: running,
+      account,
+      clock: realClock,
+      version: BUILD_VERSION,
+      onLine: (checked) => process.parentPort.postMessage({ checked } satisfies EngineNotice),
+    });
+    try {
+      return await check.run();
+    } finally {
+      check = undefined;
+    }
+  },
+  stopAccountCheck: () => {
+    check?.stop();
+    return null;
+  },
+  accounts: async () => (await mail).accounts(),
   folders: async ({ account }) => (await engine()).folders(account),
   page: async ({ account, folder, offset, limit }) =>
     (await engine()).page(account, folder, offset, limit),
@@ -72,30 +146,30 @@ const handlers: Handlers = {
   source: async ({ id }) => readSource(await (await engine()).body(id)),
   attachments: async ({ id, index }) => readAttachments(await (await engine()).body(id), index),
   resetDemo: async () => {
-    const before = running();
-    demo = before
+    if ((await begun).accounts) throw new Error('The demo is not shown');
+    mail = mail
       .then((one) => one.stop())
       .then(
-        () => start({ isNew: true }),
+        () => start(true),
         () => process.exit(1),
       );
     // Before any event of the new one, in which the same id can be another message. Calls that
     // come in from now on wait for it.
     tell({ type: 'everything-changed', sameIds: false });
-    await demo;
+    await mail;
     return null;
   },
   stop: async () => {
-    await (await demo)?.stop();
+    check?.stop();
+    if (hasBegun) await (await mail).stop();
     return null;
   },
   ...(TEST_HOOKS
     ? {
         setDemoServer: async ({ account, isRunning }) => {
-          const { host, port, user, password } = await (await running()).switchServer(
-            account,
-            isRunning,
-          );
+          const running = await mail;
+          if (!(running instanceof Demo)) throw new Error('The demo is not shown');
+          const { host, port, user, password } = await running.switchServer(account, isRunning);
           return { host, port, user, password };
         },
       }
@@ -121,7 +195,6 @@ async function answer({ id, method, params }: EngineRequest): Promise<EngineRepl
   }
 }
 
-if (directory) demo = start({ areServersOn: !(TEST_HOOKS && servers === 'servers-off') });
 process.parentPort.on('message', async (event) => {
   process.parentPort.postMessage(await answer(event.data as EngineRequest));
 });

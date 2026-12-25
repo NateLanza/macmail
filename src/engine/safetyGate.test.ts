@@ -40,7 +40,13 @@ test.each([
   '0177.0.0.1',
 ])('refuses %j', (host) => {
   expect(() => assertHostAllowed(host)).toThrow(HostRefusedError);
-  const server = { host, port: 993, secure: true, user: 'kim@example.com', password: 'secret' };
+  const server = {
+    host,
+    port: 993,
+    encryption: 'immediate' as const,
+    user: 'kim@example.com',
+    password: 'secret',
+  };
   expect(() => createConnection(server)).toThrow(HostRefusedError);
 });
 
