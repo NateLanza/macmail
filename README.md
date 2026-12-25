@@ -1,1 +1,57 @@
-placeholder
+# MacMail
+
+A mail app for Apple Silicon Macs, for Gmail, Zoho and other IMAP accounts. Two things set it apart from most mail apps:
+
+- **A message you send is never lost.** The compose window closes only once the message is safely on the drive. MacMail then keeps trying until it finds the message in your Sent folder, and tells you when it cannot.
+- **Pasting is clean.** By default, pasted text keeps its links and bulleted lists and loses every other kind of formatting. A settings page changes what is kept.
+
+> [!WARNING]
+> MacMail is not ready for real mail. This version has no mail in it: it only checks that the app can run on a Mac. [docs/status.md](docs/status.md) says what works today.
+
+## License
+
+[MIT with the Commons Clause](LICENSE). You may use, copy and change MacMail for free, at work too. You may not sell it, or sell a product or service whose value comes mostly from it. Because of that limit this is source-available software, not open source.
+
+This is a personal project. There is no support, and issues and pull requests may go unanswered. There is no download of the built app yet.
+
+## How it is put together
+
+MacMail is an Electron app written in TypeScript. It runs as three kinds of process:
+
+| Part | Folder | Does |
+|---|---|---|
+| Main process | `src/main/` | windows, menus, notifications, the Keychain, and what a window is allowed to reach |
+| Engine | `src/engine/` | the databases and, from the next version on, every mail connection. A crash in a window cannot take a message with it |
+| Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
+
+`src/shared/` holds the types and names that more than one part uses.
+
+Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.
+
+## Work on it
+
+You need Node 24.24 or later in the 24 line. A Mac is not needed: the app builds, packs and runs its tests on Linux, and shows Mac-only results as "Not run" there.
+
+```sh
+npm ci
+npm run setup:electron
+git config core.hooksPath .githooks
+npm run smoke
+```
+
+| Command | Does |
+|---|---|
+| `npm run smoke` | lint, type check, private-text and license checks, unit tests |
+| `npm start` | builds and opens the app |
+| `npm run e2e` | builds the app and tests it as a whole. On Linux without a screen, put `xvfb-run -a` in front |
+| `npm run package` | makes `out/MacMail-<version>-arm64.tgz`: the app and its install script |
+
+To install a packed app, unpack the file on the Mac and run `bash install.sh` in the unpacked folder. The script signs the app with a local signature, which is enough for the Mac it was installed on. The same steps update it. Mail and settings are kept elsewhere and are not touched.
+
+## Read next
+
+1. [docs/status.md](docs/status.md): what works, what is next, known gaps.
+2. [docs/versions/v1/plan.md](docs/versions/v1/plan.md): what version 1 will do and how, with the checks each stage has to pass.
+3. [docs/facts.md](docs/facts.md): what has been measured, and what is still a guess.
+4. [docs/versions/v1/decisions.md](docs/versions/v1/decisions.md): smaller choices and their reasons.
+5. [CLAUDE.md](CLAUDE.md): the rules for the AI agents that write most of this code.

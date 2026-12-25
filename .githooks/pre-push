@@ -1,0 +1,16 @@
+#!/bin/sh
+# This repository is public: look for private text before anything leaves this computer.
+# Turn it on once in each clone with: git config core.hooksPath .githooks
+#
+# git gives one line for each branch or tag being pushed, which need not be the one checked out:
+# its name here, its commit or tag, its name on the server, and what the server has now. Only the
+# name on the server becomes public. A deletion sends nothing, and its second field is all zeros.
+set -e
+while read -r _ pushed name _; do
+  case "$pushed" in *[!0]*) ;; *) continue ;; esac
+  if git rev-parse --verify --quiet origin/main >/dev/null; then
+    node scripts/repo-check.ts "origin/main..$pushed" "$name"
+  else
+    node scripts/repo-check.ts "$pushed" "$name"
+  fi
+done
