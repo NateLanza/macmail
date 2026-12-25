@@ -276,11 +276,13 @@ export async function press(
       if (!contents) throw new Error('No window has the keyboard');
       if (isMac) {
         await contents.executeJavaScript(`globalThis.isTaken = new Promise((resolve) => {
-          const heard = (event) => resolve(event.defaultPrevented);
-          addEventListener('keydown', heard, { once: true });
-          // The frame in which mail is written hears its keys itself.
+          // Before anybody else, because whoever takes a key can keep it from the others.
+          const heard = (event) => setTimeout(() => resolve(event.defaultPrevented));
+          const options = { once: true, capture: true };
+          addEventListener('keydown', heard, options);
+          // Keys that are pressed in the frame in which mail is written are heard only there.
           for (const { contentDocument: inside } of document.querySelectorAll('iframe')) {
-            inside?.defaultView.addEventListener('keydown', heard, { once: true });
+            inside?.defaultView.addEventListener('keydown', heard, options);
           }
           // Keys that are pressed inside a message are not heard here.
           setTimeout(() => resolve(false), 300);

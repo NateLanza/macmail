@@ -38,6 +38,7 @@ import {
   send,
   stored,
   text,
+  toFront,
   toMainWindow,
   writer,
 } from './writing.ts';
@@ -462,7 +463,7 @@ test('two windows at a time do not mix, and each reaches only its own draft', as
       [one, 'one'],
       [two, 'two'],
     ] as const) {
-      await page.bringToFront();
+      await toFront(app, page);
       await text(page).click();
       await page.keyboard.press(cursorTo.end);
       await page.keyboard.type(`${name} ${word} `);
@@ -708,6 +709,8 @@ test('a draft of another program opens with its text, its quote and its files', 
     client.append('[Gmail]/Drafts', lines.join('\r\n'), ['\\Draft']),
   );
   await openFolder(window, 'demo-gmail', 'Drafts');
+  // By itself the app looks into all folders only twice a minute.
+  await chooseMenuItem(app, 'Get New Mail');
   const page = await writer(app, () => row(window, 'From elsewhere').dblclick());
   await expect(page.getByRole('region', { name: 'Attachments' })).toContainText('notes.txt');
   await send(page);

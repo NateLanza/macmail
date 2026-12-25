@@ -114,10 +114,35 @@ test('a line that needs more room in a narrow window makes the message higher', 
 
 test('no bar stays at the side of a message while the window gets narrower', async () => {
   await show('Bars', ['<p>First.</p>', `<p>${'Many words in one paragraph. '.repeat(100)}</p>`]);
-  // At about one of seven widths a bar would need the lines that it makes itself.
+  // At some of these widths a bar would need the lines that it makes itself.
   for (let width = 1190; width > 960; width -= 11) {
     await window.setViewportSize({ width, height: 800 });
     await expectFitting(1);
+  }
+});
+
+test('a message that scrolls inside its frame stays where it is when the window changes', async () => {
+  const words = paragraphs(100);
+  const bodies = [`<div style="height: 50vh">High</div>${words}`, `<div style="height: 120000px">`];
+  await show('Own bars', ['<p>First.</p>', ...bodies]);
+  const root = (at: number) => inside(at).locator('html');
+  const scrolled = (at: number) => root(at).evaluate((html) => html.scrollTop);
+  const before: number[] = [];
+  for (const at of [1, 2]) {
+    await expect.poll(() => heightOf(at)).toBeGreaterThan(1000);
+    // The height is known now, and what follows from it has been done a moment later.
+    await window.waitForTimeout(700);
+    await root(at).evaluate((html) => html.scrollTo(0, html.scrollHeight));
+    before.push(await scrolled(at));
+  }
+  expect(Math.min(...before)).toBeGreaterThan(300);
+  for (const width of [1199, 1190]) {
+    await window.setViewportSize({ width, height: 800 });
+    for (let count = 0; count < 7; count += 1) {
+      await window.waitForTimeout(100);
+      expect(Math.abs((await scrolled(1)) - (before[0] ?? 0))).toBeLessThan(50);
+      expect(Math.abs((await scrolled(2)) - (before[1] ?? 0))).toBeLessThan(50);
+    }
   }
 });
 
