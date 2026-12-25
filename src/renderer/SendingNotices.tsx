@@ -4,6 +4,7 @@ import type { MailWindow } from './mailWindow.ts';
 import { useNow } from './OutboxList.tsx';
 import { noticesOf, type OutboxWindow, type SendingNotice } from './outboxWindow.ts';
 import { failedText, secondsUntil } from './outboxWords.ts';
+import { laterWords } from './sendLater.ts';
 
 /** More would cover the mail. The Outbox has all of them. */
 const mostNotices = 4;
@@ -42,7 +43,9 @@ function NoticeLine(props: { notice: SendingNotice; now: number; outbox: OutboxW
   return (
     <p className="notice">
       <span className="notice-text">
-        {notice.kind === 'failed' ? failedText(notice.message) : `${start} to ${people}`}
+        {notice.kind === 'failed'
+          ? failedText(notice.message)
+          : `${start} to ${people}${notice.kind === 'later' ? ` ${laterWords(nextAt ?? now, now)}` : ''}`}
       </span>
       {notice.kind === 'undo' && (
         <>

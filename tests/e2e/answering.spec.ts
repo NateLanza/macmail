@@ -349,7 +349,8 @@ test('every way to answer a message opens a window for it', async () => {
   await isFor(await writer(app, () => chooseMenuItem(app, 'Reply All')), 'Re: Ways');
   const page = await writer(app, () => window.getByRole('button', { name: 'New Message' }).click());
   // It is from the account that is shown.
-  await expect(page.getByRole('combobox', { name: 'From:' })).toHaveValue('demo-gmail');
+  const from = page.getByRole('combobox', { name: 'From:' });
+  await expect(from.locator('option:checked')).toContainText(own);
   await expect(field(page, 'To')).toBeFocused();
   await close(app, page);
 

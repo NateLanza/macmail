@@ -1,6 +1,6 @@
 /**
- * Checks the packed app: it is built for Apple Silicon, unpacking gives back the same files, and it
- * has none of the code that only the whole-app tests use.
+ * Checks the packed app: it is built for Apple Silicon and opens mail links, unpacking gives back
+ * the same files, and it has none of the code that only the whole-app tests use.
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -61,6 +61,13 @@ try {
   }
   const program = join(unpacked, `${product.name}.app`, 'Contents', 'MacOS', product.name);
   if (!isAppleSilicon(program)) throw new Error('The program is not built for Apple Silicon');
+  const about = readFileSync(
+    join(unpacked, `${product.name}.app`, 'Contents', 'Info.plist'),
+    'utf8',
+  );
+  if (!/<key>CFBundleURLSchemes<\/key>\s*<array>\s*<string>mailto<\/string>/.test(about)) {
+    throw new Error('The app does not say that it opens mail links');
+  }
   const code = readFileSync(
     join(unpacked, `${product.name}.app`, 'Contents', 'Resources', 'app.asar'),
   );

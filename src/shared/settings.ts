@@ -1,5 +1,6 @@
 /** The settings and the user's own accounts, as plain data that can be sent between processes. */
-import type { Account } from './mail.ts';
+import { isAddress } from './address.ts';
+import type { Account, Address } from './mail.ts';
 import type { PastingChoices } from './pasting.ts';
 
 export interface Settings {
@@ -12,6 +13,10 @@ export interface Settings {
   /** For the user's own accounts. In the demo it is always allowed. */
   allowsDeletingForever: boolean;
   pasting: PastingChoices;
+  /** The id of the account for new messages while none is shown. Without it, it is the first one. */
+  newMessagesFrom?: string;
+  /** Whether spelling is checked while the user types. It is, unless they turned it off. */
+  checksSpelling?: boolean;
 }
 
 /** In seconds. */
@@ -46,10 +51,29 @@ export interface AccountDetails {
   name: string;
   /** The user's own name, which recipients see. Empty when they gave none. */
   senderName: string;
+  /** More addresses that the user writes from with this account. */
+  otherAddresses?: Address[];
   /** For reading mail. */
   incoming: MailServer;
   /** For sending mail. */
   outgoing: MailServer;
+}
+
+export const mostOtherAddresses = 50;
+
+/** Why these cannot be the other addresses of an account. Empty when they can. */
+export function whyNotAddresses(own: string, others: readonly Address[]): string {
+  const known = new Set([own.toLowerCase()]);
+  for (const { name, address } of others) {
+    if (!isAddress(address)) return `“${address}” is not a single mail address.`;
+    if (/\p{Cc}/u.test(name)) return `The name for ${address} has a sign that it cannot have.`;
+    if (known.has(address.toLowerCase())) return `${address} is there twice.`;
+    known.add(address.toLowerCase());
+  }
+  if (others.length > mostOtherAddresses) {
+    return `An account can have ${mostOtherAddresses} other addresses at most.`;
+  }
+  return '';
 }
 
 /** The address is also the name for the sign-in. */
@@ -97,4 +121,6 @@ export type SettingsEvent =
   /** Settings or accounts have changed, or the state of an account. */
   | { type: 'changed' }
   /** The user wants to give this account another password. */
-  | { type: 'ask-password'; account: string };
+  | { type: 'ask-password'; account: string }
+  /** From the menu, for the text of a signature. */
+  | { type: 'edit'; edit: 'undo' | 'redo' };

@@ -35,10 +35,11 @@ export class OwnAccounts {
   }
 
   accounts(): Account[] {
-    return [...this.#accounts.values()].map(({ id, name, address }) => ({
+    return [...this.#accounts.values()].map(({ id, name, address, otherAddresses = [] }) => ({
       id,
       name,
       address,
+      aliases: otherAddresses.map((one) => one.address),
       status: this.engine.status(id) ?? { state: 'connecting' },
     }));
   }
@@ -130,7 +131,10 @@ export function toSettings(
 }
 
 /** Who a message is from. The name of the account is for the user alone. */
-const addressesOf = ({ senderName, address }: NewAccount) => [{ name: senderName, address }];
+const addressesOf = ({ senderName, address, otherAddresses = [] }: NewAccount) => [
+  { name: senderName, address },
+  ...otherAddresses,
+];
 
 const sameServers = (a: AccountSetup, b: AccountSetup) => {
   const servers = (one: AccountSetup) => {

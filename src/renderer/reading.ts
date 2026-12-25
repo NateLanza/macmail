@@ -318,8 +318,9 @@ export function createReading(options: Options) {
     if (isShown && thread?.hasFocus && open) return open.id;
     const messages = isShown && thread ? thread.messages : await conversationOf(row);
     const isOwn = ({ account, isContext, from }: ConversationMessage) => {
-      const address = accounts.find(({ id }) => id === account)?.address.toLowerCase();
-      return isContext || from.some((one) => one.address.toLowerCase() === address);
+      const own = accounts.find(({ id }) => id === account);
+      const addresses = [own?.address, ...(own?.aliases ?? [])].map((one) => one?.toLowerCase());
+      return isContext || from.some((one) => addresses.includes(one.address.toLowerCase()));
     };
     return messages.findLast((one) => !isOwn(one))?.id ?? row;
   }

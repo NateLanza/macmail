@@ -4,6 +4,8 @@ import type { Answer } from '../shared/writing.ts';
 import { fullDate, oneLine } from './words.ts';
 
 const forwarded = 'Begin forwarded message:';
+/** What stands in a plain text above a signature. Mail programs know it, with the space. */
+export const signatureLine = '-- ';
 
 /** What stands above a quote: who wrote it and when, or for a forward the main headers. */
 export function introduction(
@@ -33,17 +35,26 @@ function withAddress({ name, address }: Address): string {
   return shown && shown !== address ? `${shown} <${oneLine(address)}>` : oneLine(address);
 }
 
-/** Of a message's plain text, what the user wrote: no quotes, and not what stands above them. */
+/** Whether a line of the text is the first of an introduction, with the quote below it. */
+export const isIntroduction = (line: string) => line === forwarded || / wrote:$/.test(line);
+
+/**
+ * Of a message's plain text, what the user wrote: no quotes, not what stands above them, and no
+ * signature.
+ */
 export function ownWords(text: string): string {
   let isInHeaders = false;
+  let isInSignature = false;
   return text
     .split('\n')
     .filter((line) => {
+      if (line === signatureLine) isInSignature = true;
+      else if (line.startsWith('>') || isIntroduction(line)) isInSignature = false;
       if (line === forwarded) isInHeaders = true;
       else if (isInHeaders && line && !/^(?:From|Date|Subject|To): /.test(line)) {
         isInHeaders = false;
       }
-      return !isInHeaders && !line.startsWith('>') && !/ wrote:$/.test(line);
+      return !isInSignature && !isInHeaders && !line.startsWith('>') && !/ wrote:$/.test(line);
     })
     .join('\n');
 }

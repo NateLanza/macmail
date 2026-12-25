@@ -39,6 +39,7 @@ import { Errands } from './errands.ts';
 import { Folders } from './folders.ts';
 import { forgetMail } from './forgetMail.ts';
 import { Indexer } from './indexer.ts';
+import { People } from './people.ts';
 import { Outbox } from './sending/outbox.ts';
 import { ServerSearches } from './serverSearches.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
@@ -79,6 +80,7 @@ export class MailEngine extends EventEmitter<Events> {
   readonly outbox: Outbox;
   /** Makes, renames and deletes them. `folders()` reads them. */
   readonly folderWork: Folders;
+  readonly people: People;
   /** While it is false, `act` refuses to delete anything forever. */
   allowsDeletingForever = true;
   readonly #database: DatabaseSync;
@@ -111,6 +113,14 @@ export class MailEngine extends EventEmitter<Events> {
     this.#indexer = new Indexer(this.#database, (source) => this.outbox.readReport(source));
     this.#cache = new Cache(this.#database, () => this.#indexer.wake());
     this.#changes = new ChangeList(this.#database);
+    this.people = new People({
+      database: this.#database,
+      forgotten: () => this.outbox.correspondents.forgotten(),
+      own: () =>
+        [...this.#accounts.keys()].flatMap((id) =>
+          this.outbox.drafts.addresses(id).map(({ address }) => address),
+        ),
+    });
     this.#actions = new Actions(this.#changes);
     this.#searches = new ServerSearches(this.#database, this.#cache);
     this.folderWork = new Folders({
@@ -137,10 +147,18 @@ export class MailEngine extends EventEmitter<Events> {
     });
     this.outbox.on('changed', ({ message }) => {
       this.#errands.run();
-      if (message) this.#tellSent(message);
+      if (!message) return;
+      this.#tellSent(message);
+      const { account, recipients, savedAt: at } = message;
+      const reached = recipients.filter(({ state }) => state === 'accepted');
+      this.people.addSent(
+        account,
+        reached.map(({ name, address }) => ({ name, address, at })),
+      );
     });
     this.outbox.drafts.on('changed', () => this.#errands.run());
     this.#indexer.wake();
+    this.people.wake();
   }
 
   /** Milliseconds between two checks for changes, for all accounts. */
@@ -177,6 +195,7 @@ export class MailEngine extends EventEmitter<Events> {
     });
     this.#accounts.set(account.id, sync);
     this.outbox.startAccount(account, (role, work) => sync.inFolder(role, work));
+    this.people.addSent(account.id, this.outbox.correspondents.writtenTo(account.id));
     this.#deleteTestDrafts(account.id);
     this.#errands.run();
   }
@@ -205,12 +224,13 @@ export class MailEngine extends EventEmitter<Events> {
     if (this.#accounts.has(id)) throw new Error('The account is running');
     this.outbox.forgetAccount(id);
     forgetMail(this.#database, id);
+    this.people.lookAgain();
   }
 
   /** Stops all accounts and closes the databases. The engine cannot be used after this. */
   async stop(): Promise<void> {
     const accounts = [...this.#accounts.keys()].map((id) => this.stopAccount(id));
-    await Promise.all([...accounts, this.#indexer.stop()]);
+    await Promise.all([...accounts, this.#indexer.stop(), this.people.stop()]);
     this.#database.close();
     this.outbox.close();
   }
@@ -442,6 +462,7 @@ export class MailEngine extends EventEmitter<Events> {
   }
 
   #tellChanged(account: string, folders: string[]): void {
+    this.people.wake();
     this.emit('changed', { account, folders });
     const path = this.#changes.roles(account).get('drafts');
     if (path === undefined || !folders.includes(path)) return;

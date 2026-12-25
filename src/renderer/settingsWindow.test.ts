@@ -9,6 +9,7 @@ import type {
   SettingsView,
   SignInProblem,
 } from '../shared/settings.ts';
+import { noSignatures } from '../shared/signatures.ts';
 import { createSettingsWindow, type SettingsStore } from './settingsWindow.ts';
 
 const server = { host: '127.0.0.1', port: 1, encryption: 'none' } as const;
@@ -28,6 +29,7 @@ const calls = {
   settings: vi.fn(async () => structuredClone(view)),
   changeSettings: vi.fn(async () => {}),
   resetPasting: vi.fn(async () => {}),
+  signatures: vi.fn(async () => noSignatures),
   addAccount: vi.fn(async (): Promise<SignInProblem[]> => []),
   changeAccount: vi.fn(async (): Promise<SignInProblem[]> => []),
   removeAccount: vi.fn(async () => {}),

@@ -35,6 +35,8 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - A document without a window, from `DOMParser` or `createHTMLDocument`, has the content policy of the page that made it. Without `style-src-attr 'unsafe-inline'` its `style` attributes do nothing, also after they were moved into a document that allows them. (Linux, 2026-12-25)
 - A page can open the dialog for choosing files only just after the user did something in it. A menu item does not count, and `executeJavaScript` with its second argument set to true does. (Linux, 2026-12-25)
 - Typing in a message with 600 lines of its own and 176 KB of a quote with 2,400 cells took 10 ms from the key to the painted picture in the middle of 60 keys, and 15 to 33 ms at most in several runs, while the draft was being saved too. `tests/e2e/writing.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- With 100,000 messages, each from somebody else, finding the 8 people for a letter took 3 to 25 ms in memory, and 37 to 115 ms when SQLite searched its table. `people.test.ts` in `src/engine/` measures the first again at every run. (Linux, 2026-12-25)
+- The engine was killed 8 times between 40 ms before and 44 ms after the time that was chosen for a message, in two runs. Each message arrived once at most, and one that did not arrive was left as a question to the user. `tests/e2e/sendLater.spec.ts` does it again at every run. (Linux, 2026-12-25)
 - Playwright's `page.close()` closes an Electron window without its `close` event. (2026-12-25)
 
 ## Read, not measured
@@ -49,6 +51,7 @@ What has been measured or read, and what is still a guess. Dates are when it was
 
 - Whether macOS asks for Keychain access again after each update.
 - How long a fully flushed write takes on a Mac. The setup version reports it.
+- Whether `app.setAsDefaultProtocolClient('mailto')` makes current macOS ask the user, and when `isDefaultProtocolClient` knows the answer.
 - Whether macOS waits when the app holds back its quitting at a log-out or shutdown to finish a message, and for how long. The app takes about 15 seconds at most.
 - How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
   - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Label commands (`X-GM-LABELS`) are left out. The thread ids (`X-GM-THRID`) follow the references of a message, and Gmail's own rules also look at the subject.

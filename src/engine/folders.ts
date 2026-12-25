@@ -22,6 +22,9 @@ interface Options {
   onChanged(account: string, paths: string[]): void;
 }
 
+/** The server has done it. When the connection is lost now, the next check finds what is new. */
+const untilNextCheck = () => {};
+
 /** Makes, renames and deletes folders. All of it needs a connection, and nothing is made later. */
 export class Folders {
   readonly #options: Options;
@@ -56,7 +59,7 @@ export class Folders {
       cache.renameFolder(account, path, made);
       // An undo would look for the folder under its old name.
       actions.forget(account);
-      await listFolders();
+      await listFolders().catch(untilNextCheck);
       onChanged(account, [path, made]);
       return made;
     }, refuse);
@@ -78,7 +81,7 @@ export class Folders {
       const folders = this.#folders(account);
       actions.forget(account);
       await deleteOnServer(client, { folders, isGmail: kind === 'gmail' }, path, before);
-      await listFolders();
+      await listFolders().catch(untilNextCheck);
     });
   }
 

@@ -9,7 +9,6 @@ import {
 import type { Format } from './format.ts';
 import { Icon, type IconName } from './icons.tsx';
 import { isMac } from './page.ts';
-import type { WritingWindow } from './writingWindow.ts';
 
 type Item = WritingItem & { name: WritingCommandName };
 
@@ -25,9 +24,13 @@ export function hintOf(name: WritingCommandName, label: string): string {
 type Pressed = 'bold' | 'italic' | 'underline' | 'strikethrough';
 type Chosen = 'font' | 'size' | 'color' | 'highlight';
 
+interface FormatBarProps {
+  format: Format;
+  carryOut(name: WritingCommandName, value?: string): void;
+}
+
 /** Shows what the text is like where the cursor is, and changes it. */
-export function FormatBar({ writing }: { writing: WritingWindow }) {
-  const format = writing.use((state) => state.format);
+export function FormatBar({ format, carryOut }: FormatBarProps) {
   const button = (name: WritingCommandName, icon: IconName, isOn?: boolean, isOff = false) => {
     const label = name === 'undo' ? 'Undo' : name === 'redo' ? 'Redo' : plain(itemOf(name)?.label);
     return (
@@ -40,7 +43,7 @@ export function FormatBar({ writing }: { writing: WritingWindow }) {
         // As on a Mac, a click on a button leaves the keyboard where it is.
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          if (!isOff) writing.carryOut(name);
+          if (!isOff) carryOut(name);
         }}
       >
         <Icon name={icon} />
@@ -48,7 +51,7 @@ export function FormatBar({ writing }: { writing: WritingWindow }) {
     );
   };
   const toggle = (name: Pressed) => button(name, name, format[name]);
-  const choose = (value: string, name: Chosen) => writing.carryOut(name, value);
+  const choose = (value: string, name: Chosen) => carryOut(name, value);
   return (
     <div className="format" role="toolbar" aria-label="Format">
       <span className="buttons">

@@ -61,6 +61,9 @@ function listenToOutbox({ outbox }: MailEngine): void {
   outbox.on('needs-attention', alertOf('needs-attention'));
   outbox.on('needs-answer', alertOf('needs-answer'));
   outbox.on('bounced', alertOf('bounced'));
+  outbox.on('missed', (missed) =>
+    process.parentPort.postMessage({ missed } satisfies EngineNotice),
+  );
 }
 
 /** What this process was told in the beginning. For the self-test that never comes. */
@@ -172,9 +175,9 @@ const handlers: Handlers = {
   accounts: async () => (await mail).accounts(),
   senders: async () => {
     const running = await mail;
-    return running.accounts().map(({ id, address }) => {
-      const [usual = { name: '', address }] = running.engine.outbox.drafts.addresses(id);
-      return { id, ...usual };
+    return running.accounts().flatMap(({ id, address }) => {
+      const known = running.engine.outbox.drafts.addresses(id);
+      return (known.length > 0 ? known : [{ name: '', address }]).map((one) => ({ id, ...one }));
     });
   },
   folders: async ({ account }) => (await engine()).folders(account),
@@ -245,6 +248,12 @@ const handlers: Handlers = {
     return null;
   },
   sendDraft: async ({ id, delay }) => (await engine()).outbox.sendDraft(id, clock.now() + delay),
+  suggestPeople: async ({ typed }) => (await engine()).people.suggest(typed),
+  forgetPerson: async ({ address }) => {
+    (await engine()).outbox.correspondents.forget(address, clock.now());
+    return null;
+  },
+  sendDraftLater: async ({ id, at }) => (await engine()).outbox.sendDraft(id, at, true),
   resetDemo: async () => {
     if ((await begun).accounts) throw new Error('The demo is not shown');
     mail = mail
@@ -262,6 +271,10 @@ const handlers: Handlers = {
   outbox: async () => (await engine()).outbox.view().filter(isUsers),
   sendingHistory: async ({ id }) => (await engine()).outbox.history(id) ?? null,
   actOnSending: async ({ id, action }) => (await engine()).outbox.act(id, action),
+  sendLater: async ({ id, at }) => {
+    (await engine()).outbox.sendLater(id, at);
+    return null;
+  },
   finishSending: async ({ limit }) => (await engine()).outbox.finishSending(limit),
   resumeSending: async () => {
     (await engine()).outbox.resumeSending();

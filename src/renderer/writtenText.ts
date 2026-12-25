@@ -1,3 +1,6 @@
+import { signatureClass } from '../shared/signatures.ts';
+import { signatureLine } from './quoting.ts';
+
 /** Everything else stands in the line with what is beside it. */
 const blocks = new Set(
   (
@@ -74,6 +77,7 @@ class TextWriter {
       this.#writeBeside([cells.join('\t')]);
     } else if (blocks.has(localName)) {
       this.#endLine();
+      if (element.classList.contains(signatureClass)) this.#lines.push(signatureLine);
       if (spaced.test(localName) && this.#lines.at(-1)) this.#lines.push('');
       this.writeInside(element, isPlainInside);
       this.#endLine();

@@ -53,13 +53,15 @@ export function fakeMail() {
   const unread = new Set([5, 4]);
   /** Messages that belong together, newest first. */
   const conversations: number[][] = [];
+  /** The addresses that messages are from, where a test needs them. */
+  const senders = new Map<number, string>();
   const undos: (() => void)[] = [];
   let tell: (event: MailEvent) => void = () => {};
 
   const row = (id: number) => ({
     id,
     subject: `Subject ${id}`,
-    from: [],
+    from: senders.has(id) ? [{ name: '', address: senders.get(id) ?? '' }] : [],
     to: [],
     date: id,
     unread: unread.has(id),
@@ -232,6 +234,7 @@ export function fakeMail() {
     conversations,
     unread,
     accounts,
+    senders,
     tell: (event: MailEvent) => tell(event),
   };
 }

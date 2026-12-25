@@ -169,6 +169,15 @@ export const outboxSteps = [
   `,
   // 0 from the moment a report was read until the user has looked at it.
   'ALTER TABLE messages ADD COLUMN is_bounce_seen INTEGER NOT NULL DEFAULT 1',
+  // The moment that the user chose for sending. Then 1 from when that moment was missed, because
+  // the app was closed or the Mac slept, until the user was told.
+  `ALTER TABLE messages ADD COLUMN planned_at INTEGER;
+  ALTER TABLE messages ADD COLUMN is_missed INTEGER NOT NULL DEFAULT 0;`,
+  // Whom the user does not want to be suggested as a recipient any more, in small letters.
+  `CREATE TABLE forgotten_people (
+    address TEXT PRIMARY KEY,
+    forgotten_at INTEGER NOT NULL
+  ) STRICT;`,
 ];
 
 /**

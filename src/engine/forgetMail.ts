@@ -5,7 +5,8 @@ import { transaction } from './database.ts';
 export function forgetMail(database: DatabaseSync, account: string): void {
   transaction(database, () => {
     // What belongs to a folder or a message goes with it.
-    for (const table of ['changes', 'folders', 'messages', 'conversation_keys', 'downloads']) {
+    const tables = ['changes', 'folders', 'messages', 'conversation_keys', 'people', 'downloads'];
+    for (const table of tables) {
       database.prepare(`DELETE FROM ${table} WHERE account = ?`).run(account);
     }
   });

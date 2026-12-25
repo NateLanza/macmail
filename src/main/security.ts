@@ -36,6 +36,8 @@ const policyFor = (frames: string) =>
 const contentSecurityPolicy = policyFor(messageOrigin);
 
 const writingFrameAddress = `${windowOrigin}/${writingFrame}`;
+/** The pages that have a text to write. In the settings that is a signature. */
+const withText: readonly string[] = [pages.writing, pages.settings];
 
 /**
  * The text that is being written is edited in a frame of its own. The page around it does all the
@@ -44,7 +46,12 @@ const writingFrameAddress = `${windowOrigin}/${writingFrame}`;
  */
 const policies: Record<string, string> = {
   // The message is put together in documents that no window shows, and they have this policy too.
-  [pages.writing]: `${policyFor(writingFrameAddress)}; style-src-attr 'unsafe-inline'`,
+  ...Object.fromEntries(
+    withText.map((page) => [
+      page,
+      `${policyFor(writingFrameAddress)}; style-src-attr 'unsafe-inline'`,
+    ]),
+  ),
   [writingFrame]: [
     "default-src 'none'",
     "style-src 'self' 'unsafe-inline'",
@@ -78,9 +85,13 @@ export function closeChromiumNetwork(): void {
  * come from `app://macmail`, a message comes from `app://message` into its frame, and every other
  * address is refused in the main process, whatever a page asks for.
  */
-export function protectWindows(windowFiles: string, messages: MessagePages): void {
+export function protectWindows(
+  windowFiles: string,
+  messages: MessagePages,
+  onMailLink: (link: string) => void,
+): void {
   protectSession(session.defaultSession, windowFiles, messages);
-  app.on('web-contents-created', (_, contents) => protectContents(contents, messages));
+  app.on('web-contents-created', (_, contents) => protectContents(contents, messages, onMailLink));
 }
 
 function protectSession(target: Session, windowFiles: string, messages: MessagePages): void {
@@ -110,7 +121,11 @@ function isMessageFrame(details: OnBeforeRequestListenerDetails, messages: Messa
   );
 }
 
-function protectContents(contents: WebContents, messages: MessagePages): void {
+function protectContents(
+  contents: WebContents,
+  messages: MessagePages,
+  onMailLink: (link: string) => void,
+): void {
   // WebRTC sends UDP packets without resolving an address first, so the network rule above does
   // not stop them. This setting does, in every frame of the page.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -121,14 +136,20 @@ function protectContents(contents: WebContents, messages: MessagePages): void {
   contents.on('will-frame-navigate', (event) => {
     if (event.isMainFrame) return;
     const isByWindow = event.initiator != null && event.initiator.parent === null;
+    const page = contents.getURL();
     const isText =
-      event.url === writingFrameAddress && contents.getURL() === `${windowOrigin}/${pages.writing}`;
+      event.url === writingFrameAddress &&
+      withText.some((name) => page === `${windowOrigin}/${name}`);
     if (!isByWindow || !(isText || messages.isShownIn(contents.id, event.url))) {
       event.preventDefault();
     }
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  openLinksOutside(contents, (address) => contents.send(eventChannels.onLinkTarget, address));
+  openLinksOutside(
+    contents,
+    (address) => contents.send(eventChannels.onLinkTarget, address),
+    onMailLink,
+  );
   const { id } = contents;
   contents.once('destroyed', () => messages.forget(id));
 }

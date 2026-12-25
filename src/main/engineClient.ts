@@ -26,6 +26,7 @@ interface Options {
   onChecked?: (line: AccountCheckLine) => void;
   onOutbox?: (event: OutboxEvent) => void;
   onAlert?: (alert: OutboxAlert, message: OutboxMessage) => void;
+  onMissed?: (messages: OutboxMessage[]) => void;
 }
 
 interface Pending {
@@ -166,6 +167,7 @@ export class EngineClient {
       else if ('checked' in message) this.#options.onChecked?.(message.checked);
       else if ('outbox' in message) this.#options.onOutbox?.(message.outbox);
       else if ('alert' in message) this.#options.onAlert?.(message.alert, message.message);
+      else if ('missed' in message) this.#options.onMissed?.(message.missed);
       else this.#settle(message);
     });
     engine.on('exit', (code) => {

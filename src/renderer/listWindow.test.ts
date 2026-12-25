@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Bridge } from '../shared/bridge.ts';
 import type { FolderContents, ServerFindings } from '../shared/lists.ts';
 import { allAccounts } from '../shared/lists.ts';
+import type { Account } from '../shared/mail.ts';
 import { createMailWindow, isTouched, type MailWindow, menuState } from './mailWindow.ts';
 import { only } from './selection.ts';
 import { failure, fakeMail, held } from './testing.ts';
@@ -149,6 +150,14 @@ test('Reply answers the newest message of others, or the one that has the keyboa
     ['forward', 4],
     ['reply', 4],
   ]);
+});
+
+test('Reply leaves out what the user has written from another address of the account', async () => {
+  fake.accounts[0] = { ...fake.accounts[0], aliases: ['Studio@example.com'] } as Account;
+  fake.senders.set(4, 'studio@example.com');
+  await open();
+  await mail.carryOut('reply', [4]);
+  expect(fake.calls.answerMessage.mock.calls).toEqual([['reply', 3]]);
 });
 
 test('all Inboxes: each message is filed in its own account, and only one account can be moved', async () => {

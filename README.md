@@ -38,9 +38,10 @@ The engine has two databases. `src/engine/cache/` is for `cache.db`, which can b
 | `smtp.ts` | the only place that connects to a server for sending: one attempt |
 | `draftStore.ts` | the drafts on the disk, and what is known of their copies |
 | `draftCopier.ts` | keeps one copy of each draft of an account on the server |
+| `correspondents.ts` | whom the user has written to, and who is not to be suggested |
 | `bounceReport.ts` | reads a report about a message that did not arrive |
 
-`src/engine/sync/sentFolder.ts` finds copies in Sent and files our own, and `draftsFolder.ts` beside it does what drafts need in Drafts and Trash. `src/engine/draftStarter.ts` makes drafts from messages of the mail folders, and `src/engine/errands.ts` marks those that were answered.
+`src/engine/sync/sentFolder.ts` finds copies in Sent and files our own, and `draftsFolder.ts` beside it does what drafts need in Drafts and Trash. `src/engine/draftStarter.ts` makes drafts from messages of the mail folders, and `src/engine/errands.ts` marks those that were answered. `src/engine/people.ts` finds the people who are offered while a recipient is typed.
 
 A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy, once. The menu commands are listed in `src/shared/commands.ts`.
 
@@ -73,7 +74,7 @@ What becomes of a message after the user has pressed Send:
 | `src/renderer/outboxWords.ts` | what is said about each state, and which buttons it has |
 | `OutboxList.tsx`, `OutboxPane.tsx`, `SendingNotices.tsx` beside it | the list, the message with its history, and the notices with "Undo" |
 
-The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `AccountCheck.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
+The settings window has the same parts: `settingsWindow.ts` is what it knows and does, and `SettingsWindow.tsx`, `Accounts.tsx`, `AccountForm.tsx`, `OtherAddresses.tsx`, `AccountCheck.tsx`, `Composing.tsx`, `Signatures.tsx`, `SignatureEditor.tsx` and `Pasting.tsx` draw it. `base.css`, `page.ts` and `Question.tsx` are shared with the main window.
 
 Mail is written in windows of their own, one for each draft at most. `src/main/writingWindows.ts` keeps which window has which draft, and a window can only read, save and send its own. It also saves, holds and closes them all before the app quits or shows other accounts. The text is edited with Squire, in a frame where no script runs, by the page around it:
 
@@ -82,7 +83,11 @@ Mail is written in windows of their own, one for each draft at most. `src/main/w
 | `src/shared/writing.ts` | the calls of such a window, its commands, and the fonts, sizes and colors to choose from |
 | `src/main/writingMenu.ts` | what the menu bar has while such a window is in front |
 | in `src/renderer/`: `writingWindow.ts` | what the window knows and does: saving, files, questions, sending |
-| `WritingWindow.tsx`, `Recipients.tsx`, `FormatBar.tsx` | draw it |
+| `WritingWindow.tsx`, `Recipients.tsx`, `SendMenu.tsx`, `LaterDialog.tsx`, `FormatBar.tsx` | draw it |
+| `sendLater.ts` | the times to choose from, and how a time is said |
+| `suggestions.ts` | the people below a field for recipients, and the keys for them |
+| `signatureText.ts` | puts the signature into the text, finds it again, and notices when the user has changed it. `src/shared/signatures.ts` says which address has which |
+| `mailLink.ts` | reads a `mailto:` link. `src/main/mailLinks.ts` takes links from macOS, from a second start of the app and from messages, and lets them wait until the app is ready |
 | `messageText.ts` | joins the editor, the quotes and the pictures |
 | `textEditor.ts`, `editorHtml.ts` | everything that has to do with Squire, whose code `scripts/build.ts` makes work in a frame |
 | `writtenHtml.ts`, `writtenText.ts` | make the message of what is in the editor, as HTML and as plain text |

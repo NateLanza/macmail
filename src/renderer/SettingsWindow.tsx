@@ -1,9 +1,11 @@
 import { type KeyboardEvent, useId } from 'react';
 import type { Settings } from '../shared/settings.ts';
 import { Accounts } from './Accounts.tsx';
+import { Composing } from './Composing.tsx';
 import { Switch, Time } from './Fields.tsx';
 import { Icon } from './icons.tsx';
 import { Pasting } from './Pasting.tsx';
+import { Signatures } from './Signatures.tsx';
 import { type Section, type SettingsStore, sections } from './settingsWindow.ts';
 
 const names = Object.keys(sections) as Section[];
@@ -67,6 +69,8 @@ export function SettingsWindow({ settings }: { settings: SettingsStore }) {
           <CheckingMail settings={settings} values={view.settings} />
         )}
         {view && section === 'writing' && <Writing settings={settings} values={view.settings} />}
+        {view && section === 'composing' && <Composing settings={settings} view={view} />}
+        {view && section === 'signatures' && <Signatures settings={settings} view={view} />}
         {view && section === 'pasting' && (
           <Pasting settings={settings} choices={view.settings.pasting} />
         )}

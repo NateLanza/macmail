@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type BrowserWindow, clipboard, dialog } from 'electron';
+import { app, type BrowserWindow, clipboard, dialog } from 'electron';
 import { type AccountCheckReport, formatAccountReport } from '../shared/accountCheck.ts';
 import { pages, type SettingsCalls } from '../shared/bridge.ts';
 import { CallError } from '../shared/callError.ts';
@@ -9,6 +9,8 @@ import type { ListedAccount, SettingsView } from '../shared/settings.ts';
 import { accentColor, answerCalls, settingsArguments } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
 import { alreadyThere, defaultSettings, type SettingsFile } from './settingsFile.ts';
+
+const mailScheme = 'mailto';
 
 interface Options {
   engine: EngineClient;
@@ -97,6 +99,16 @@ export function answerSettingsCalls(options: Options): void {
     resetPasting: async () => {
       file.change({ pasting: defaultSettings.pasting });
       onChanged();
+    },
+    signatures: async () => file.signatures,
+    changeSignatures: async (_, signatures) => {
+      file.changeSignatures(signatures);
+      onChanged();
+    },
+    opensMailLinks: async () => app.isDefaultProtocolClient(mailScheme),
+    takeMailLinks: async () => {
+      app.setAsDefaultProtocolClient(mailScheme);
+      return app.isDefaultProtocolClient(mailScheme);
     },
     addAccount: async (_, account, password) => {
       await file.assertSafe();

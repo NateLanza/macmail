@@ -26,6 +26,10 @@ Mail is written in windows of their own, as many as one likes:
 - attachments by a button, by dropping and by pasting, with a word when they are too much;
 - the original of a reply below the text, cleaned and with nothing loaded from elsewhere, to be edited and cut;
 - each change is saved within two seconds. After a crash the windows are back. A draft that was changed stays in Drafts when its window closes;
+- "Send Later" beside Send: this evening, tomorrow morning, or any day and time. The Outbox shows such a message with its time, which can be changed. What was missed while the app was closed goes at the next start, and one notification says so;
+- signatures with formatting, links and pictures, for each address one for new messages and one for answers. A menu in the window chooses another. One that the user has edited stays as it is;
+- up to 8 people are offered while a recipient is typed, from the mail of these accounts and what was sent. Any of them can be removed from the suggestions;
+- a `mailto:` link in a message, or in another app when MacMail is the app for mail links, opens such a window with its recipients, subject and text filled in. Nothing else of the link counts;
 - a window closes after Send only once the message is in the outbox. Before, it asks about an empty subject and a forgotten attachment.
 
 When the engine process stops, it is started again and the window goes on where it was. When it stops again and again, there are pauses of a second to a minute, and the window says that mail is not available.
@@ -34,6 +38,7 @@ The settings are a window of their own, "Settings…" in the app's menu on a Mac
 
 - accounts: add one (Gmail, Zoho or another), change it, remove it, and choose between the demo and the own accounts. An account is saved only when the sign-in to both of its servers works, and this version can only reach servers on the same computer;
 - "Check This Account…" sends one test message from an account to itself, does everything with it that the app can do, saves and changes a draft, deletes both, and gives a report without anything private in it;
+- signatures, the account that new messages come from when none is shown, whether spelling is checked while typing, and whether MacMail opens mail links;
 - how often to check for mail, the time to undo sending, whether messages of own accounts can be deleted forever, and what pasted text keeps, with a sample.
 
 A password is encrypted with a key in the Keychain, and is refused where that is not possible.
@@ -50,7 +55,7 @@ The engine sends the mail. It keeps each message in a database of its own until 
 
 Drafts are in the same database, with a copy in the account's folder for drafts. A message that was answered gets its mark. An account is not removed while a message of it is not sent or a draft of it is only on this computer. When one is removed while a window has a draft of it, the window keeps the text, says so, and goes on with another account.
 
-An own account has two names: "Your name", which recipients see in From, and one for the sidebar, which is in no message.
+An own account has two names: "Your name", which recipients see in From, and one for the sidebar, which is in no message. It can have more addresses, each with a name of its own. They are in From, answers come from the one that was written to, and the server decides whether it sends from them.
 
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
@@ -61,7 +66,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
 | 2 | write and send, clean pasting, adding an account, a check of real accounts | built and tested on Linux; not yet looked at on a Mac |
-| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | in work: all up to and including folders is built and tested on Linux |
+| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | in work. All up to and including mail links is built and tested on Linux. Pictures from the internet, printing, notifications of new mail and the settings for reading are missing |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
 
@@ -94,7 +99,12 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
 - The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
-- Recipients are not completed from earlier mail.
+- A window for writing can be typed in a moment before it has its draft. A recipient or subject from that moment is lost when the draft arrives. On a busy computer a test meets this now and then.
+- A message for later goes only while the Mac is awake and MacMail is open. Otherwise it goes when both are so again.
+- For completion, bulk mail that was downloaded before this version is known only by its address, such as `no-reply`, and not by its `List-Id`.
+- A message that is moved to another folder counts once more in the order of the suggestions, except at Gmail.
+- A reply leaves out a signature of ours that is there twice only where the quote is HTML. In a quote of plain text it stays.
+- A person has to try on a Mac: making MacMail the app for mail links, a link while the app is closed, the spelling check, and a message for later while the Mac sleeps. Asking macOS and its answers are only imitated in the tests.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.
 - Notifications about sending, their permission, and quitting while the Mac logs out or shuts down have only been tried on Linux. A person has to try them on a Mac.

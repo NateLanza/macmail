@@ -317,5 +317,8 @@ export async function killEngine(app: ElectronApplication): Promise<void> {
   const before = await processId();
   if (before === undefined) throw new Error('The engine is not running');
   process.kill(before, 'SIGKILL');
-  await expect.poll(async () => ![before, undefined].includes(await processId())).toBe(true);
+  // After some stops in a row the app waits longer and longer before it starts another.
+  await expect
+    .poll(async () => ![before, undefined].includes(await processId()), { timeout: 30_000 })
+    .toBe(true);
 }

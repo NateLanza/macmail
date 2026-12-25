@@ -1,8 +1,16 @@
+import { signatureClass } from '../shared/signatures.ts';
 import { usualFont } from '../shared/writing.ts';
 import { outsideLink } from './cleanHtml.ts';
 import { inertPage } from './inertPage.ts';
 import { isQuote, type Quotes, quoteStyle } from './quotes.ts';
 import { textOf } from './writtenText.ts';
+
+/** What says in the editor which signature an element is. In a message its class says that. */
+export const signatureMark = 'data-signature';
+
+export const isSignature = (element: Element) =>
+  (element.hasAttribute(signatureMark) || element.classList.contains(signatureClass)) &&
+  !isBlank(element);
 
 export interface Written {
   html: string;
@@ -108,6 +116,7 @@ function writeInto(parent: Node, node: Node, quotes: Quotes): void {
     copyNumbers(node, element);
     writeInside(element, node, quotes);
     fillLine(element);
+    if (isSignature(node)) element.className = signatureClass;
     parent.appendChild(element);
   } else {
     writeInside(parent, node, quotes);

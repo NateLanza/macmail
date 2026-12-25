@@ -10,12 +10,15 @@ import type {
   SettingsView,
   SignInProblem,
 } from '../shared/settings.ts';
+import type { Signatures } from '../shared/signatures.ts';
 import { oneAtATime } from './mailWindow.ts';
 
 export const sections = {
   accounts: 'Accounts',
   checking: 'Checking Mail',
   writing: 'Writing',
+  composing: 'Composing',
+  signatures: 'Signatures',
   pasting: 'Pasting',
 } as const;
 export type Section = keyof typeof sections;
@@ -42,6 +45,10 @@ export interface Check {
 interface State {
   /** Undefined until it has been read. */
   view: SettingsView | undefined;
+  /** Undefined until they have been read. */
+  signatures: Signatures | undefined;
+  /** Whether the system gives them to this app. Undefined until it has said so. */
+  opensMailLinks: boolean | undefined;
   section: Section;
   /** A new object for each time that it is opened. */
   page: AccountPage;
@@ -58,6 +65,8 @@ export type SettingsStore = ReturnType<typeof createSettingsWindow>;
 export function createSettingsWindow(macmail: SettingsBridge) {
   const use = create<State>()(() => ({
     view: undefined,
+    signatures: undefined,
+    opensMailLinks: undefined,
     section: 'accounts',
     page: { kind: 'list' },
     problem: '',
@@ -171,6 +180,17 @@ export function createSettingsWindow(macmail: SettingsBridge) {
     macmail.stopAccountCheck().catch(tell);
   }
 
+  /** Resolves with whether they are saved. */
+  function saveSignatures(signatures: Signatures): Promise<boolean> {
+    return did(async () => {
+      await macmail.changeSignatures(signatures);
+      set({ signatures });
+    });
+  }
+
+  const askAboutMailLinks = (ask: () => Promise<boolean>) =>
+    did(async () => set({ opensMailLinks: await ask() }));
+
   /** Whether it was done, and not cancelled. */
   async function did(work: () => Promise<unknown>): Promise<boolean> {
     set({ problem: '' });
@@ -182,7 +202,12 @@ export function createSettingsWindow(macmail: SettingsBridge) {
     }
   }
 
+  let edit: ((edit: 'undo' | 'redo') => void) | undefined;
   macmail.onSettingsEvent((event) => {
+    if (event.type === 'edit') {
+      edit?.(event.edit);
+      return;
+    }
     void load().then(() => {
       if (event.type !== 'ask-password') return;
       const isOwn = get().view?.accounts.some(({ id, own }) => id === event.account && own);
@@ -195,6 +220,7 @@ export function createSettingsWindow(macmail: SettingsBridge) {
     })),
   );
   void load();
+  macmail.signatures().then((signatures) => set({ signatures }), tell);
 
   return {
     use,
@@ -202,6 +228,16 @@ export function createSettingsWindow(macmail: SettingsBridge) {
     open,
     change,
     resetPasting,
+    saveSignatures,
+    lookAtMailLinks: () => askAboutMailLinks(macmail.opensMailLinks),
+    takeMailLinks: () => askAboutMailLinks(macmail.takeMailLinks),
+    /** Whoever has a text with an undo of its own listens until the function is called. */
+    onEdit: (listener: typeof edit) => {
+      edit = listener;
+      return () => {
+        edit = undefined;
+      };
+    },
     addAccount: (account: NewAccount, password: string) =>
       saveAccount(() => macmail.addAccount(account, password)),
     changeAccount: (id: string, details: AccountDetails, password: string | null) =>

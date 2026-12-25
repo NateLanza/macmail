@@ -1,6 +1,7 @@
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useId, useRef } from 'react';
 import { isUnfinished, readRecipients, recipientText } from './recipients.ts';
-import { nameOf } from './words.ts';
+import { useSuggestions } from './suggestions.ts';
+import { nameOf, oneLine } from './words.ts';
 import { kindNames, type RecipientKind, type WritingWindow } from './writingWindow.ts';
 
 interface RecipientsProps {
@@ -16,6 +17,8 @@ export function Recipients({ writing, kind }: RecipientsProps) {
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const line = useRef<HTMLFieldSetElement>(null);
+  const suggestions = useSuggestions(writing, kind);
+  const { people } = suggestions;
   useEffect(() => {
     if (isFirst) field.current?.focus();
   }, [isFirst]);
@@ -43,12 +46,18 @@ export function Recipients({ writing, kind }: RecipientsProps) {
 
   function pressedInField(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
+    const isPlain = !(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey);
+    if (isPlain && suggestions.pressed(event.key)) {
+      event.preventDefault();
+      return;
+    }
     const { selectionStart, selectionEnd } = event.currentTarget;
     const isAtStart = selectionStart === 0 && selectionEnd === 0;
     const isInQuotes = typed.split('"').length % 2 === 0;
-    if (event.key === 'Enter') writing.finishTyping(kind);
-    else if (/^[,;]$/.test(event.key) && !isInQuotes) writing.finishTyping(kind);
-    else if (/^(?:Backspace|ArrowLeft)$/.test(event.key) && isAtStart && recipients.length > 0) {
+    if (event.key === 'Enter' || (/^[,;]$/.test(event.key) && !isInQuotes)) {
+      suggestions.close();
+      writing.finishTyping(kind);
+    } else if (/^(?:Backspace|ArrowLeft)$/.test(event.key) && isAtStart && recipients.length > 0) {
       goTo(recipients.length - 1);
     } else return;
     event.preventDefault();
@@ -128,11 +137,55 @@ export function Recipients({ writing, kind }: RecipientsProps) {
         autoComplete="off"
         spellCheck={false}
         value={typed}
-        onChange={({ target }) => writing.setTyped(kind, target.value)}
-        onBlur={() => writing.finishTyping(kind)}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={people.length > 0}
+        aria-controls={`${id}-people`}
+        aria-activedescendant={suggestions.at < 0 ? undefined : `${id}-person-${suggestions.at}`}
+        onChange={({ target }) => {
+          writing.setTyped(kind, target.value);
+          void suggestions.ask(target.value);
+        }}
+        onBlur={() => {
+          suggestions.close();
+          writing.finishTyping(kind);
+        }}
         onKeyDown={pressedInField}
         onPaste={pasted}
       />
+      {people.length > 0 && (
+        <div id={`${id}-people`} className="people" role="listbox" aria-label="People">
+          {people.map((one, at) => (
+            // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are pressed in the field.
+            <div
+              key={one.address}
+              id={`${id}-person-${at}`}
+              role="option"
+              aria-selected={at === suggestions.at}
+              // The field keeps the keyboard.
+              tabIndex={-1}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => suggestions.choose(one)}
+            >
+              <bdi className="person">{oneLine(one.name) || one.address}</bdi>
+              {one.name && <bdi className="address">{one.address}</bdi>}
+              <button
+                type="button"
+                className="quiet"
+                tabIndex={-1}
+                aria-label={`Do not suggest ${one.address}`}
+                title="Do not suggest (Delete)"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void suggestions.forget(one);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </fieldset>
   );
 }

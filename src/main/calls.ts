@@ -39,7 +39,7 @@ import type { EngineClient } from './engineClient.ts';
 import { folderMenuTemplate, messageMenuTemplate, withoutDeleting } from './menu.ts';
 import type { MessagePages } from './messagePages.ts';
 import { windowOrigin } from './security.ts';
-import { accountDetails, newAccount, settingSchemas } from './settingsFile.ts';
+import { accountDetails, newAccount, settingSchemas, signatures } from './settingsFile.ts';
 import type { WritingWindows } from './writingWindows.ts';
 
 const account = z.string().min(1).max(200);
@@ -140,7 +140,7 @@ export const mailArguments: Arguments<MailCalls> = {
   saveAttachment: z.tuple([messageId, index]),
   saveAllAttachments: z.tuple([messageId]),
   previewAttachment: z.tuple([messageId, index]),
-  newMessage: z.tuple([account]),
+  newMessage: z.tuple([account.nullable()]),
   answerMessage: z.tuple([answerKind, messageId]),
   editMessage: z.tuple([messageId]),
   drafts: z.tuple([]),
@@ -174,9 +174,15 @@ export const settingsArguments: Arguments<SettingsCalls> = {
       undoSending: settingSchemas.undoSending.exactOptional(),
       allowsDeletingForever: settingSchemas.allowsDeletingForever.exactOptional(),
       pasting: pastingChange.exactOptional(),
+      newMessagesFrom: settingSchemas.newMessagesFrom.exactOptional(),
+      checksSpelling: settingSchemas.checksSpelling.exactOptional(),
     }),
   ]),
   resetPasting: z.tuple([]),
+  signatures: z.tuple([]),
+  changeSignatures: z.tuple([signatures]),
+  opensMailLinks: z.tuple([]),
+  takeMailLinks: z.tuple([]),
   addAccount: z.tuple([newAccount, password]),
   changeAccount: z.tuple([account, z.strictObject(accountDetails), password.nullable()]),
   removeAccount: z.tuple([account]),
@@ -212,6 +218,9 @@ const outgoingFile: z.ZodType<OutgoingFile> = z.strictObject({
   contentId: z.string().max(1_000).nullable(),
 });
 
+/** A moment that a date can hold. */
+export const timeToSend = z.int().positive().max(8_640_000_000_000_000);
+
 export const writingArguments: Arguments<WritingCalls> = {
   startWriting: z.tuple([]),
   saveDraft: z.tuple([draftFields]),
@@ -219,7 +228,10 @@ export const writingArguments: Arguments<WritingCalls> = {
   removeDraftFile: z.tuple([z.int().positive()]),
   replaceDraft: z.tuple([draftFields, z.array(outgoingFile).max(10_000)]),
   sendDraft: z.tuple([]),
+  sendDraftLater: z.tuple([timeToSend]),
   deleteDraft: z.tuple([]),
+  suggestPeople: z.tuple([z.string().max(1_000)]),
+  forgetPerson: z.tuple([z.string().max(1_000)]),
   paste: z.tuple([]),
   finishSaving: z.tuple([z.boolean()]),
   writingAccent: z.tuple([]),
@@ -236,15 +248,19 @@ type Work<C> = {
     : never;
 };
 
-export function answerMailCalls(
-  engine: EngineClient,
-  messages: MessagePages,
-  previews: Previews,
-  openSettings: (account: string | null) => void,
-  writing: Pick<WritingWindows, 'open' | 'openNew' | 'openAnswer' | 'openMessage'>,
-  showState: (state: MenuState) => void,
-  allowsDeletingForever: () => boolean,
-): void {
+interface MailCallOptions {
+  engine: EngineClient;
+  messages: MessagePages;
+  previews: Previews;
+  writing: Pick<WritingWindows, 'open' | 'openAnswer' | 'openMessage'>;
+  openSettings(account: string | null): void;
+  newMessage(account: string | null): Promise<void>;
+  showState(state: MenuState): void;
+  allowsDeletingForever(): boolean;
+}
+
+export function answerMailCalls(options: MailCallOptions): void {
+  const { engine, messages, previews, writing } = options;
   const one = async (id: number, index: number) => {
     const [file] = await engine.request('attachments', { id, index });
     if (!file) throw new Error('No attachment came back');
@@ -279,7 +295,10 @@ export function answerMailCalls(
     },
     openFolderMenu: (window, state) =>
       choose(window, (choose) =>
-        folderMenuTemplate(allowsDeletingForever() ? state : withoutDeleting(state), choose),
+        folderMenuTemplate(
+          options.allowsDeletingForever() ? state : withoutDeleting(state),
+          choose,
+        ),
       ),
     checkNow: async (_, account) => {
       await engine.request('checkNow', { account });
@@ -298,17 +317,17 @@ export function answerMailCalls(
     saveAllAttachments: (window, id) =>
       saveAll(window, () => engine.request('attachments', { id, index: null })),
     previewAttachment: async (window, id, index) => previews.show(window, await one(id, index)),
-    newMessage: (_, account) => writing.openNew(account),
+    newMessage: (_, account) => options.newMessage(account),
     answerMessage: (_, kind, id) => writing.openAnswer(kind, id),
     editMessage: (_, id) => writing.openMessage(id),
     drafts: () => engine.request('drafts', null),
     editDraft: async (_, id) => writing.open(id),
-    setMenuState: async (_, state) => showState(state),
+    setMenuState: async (_, state) => options.showState(state),
     openMessageMenu: (window, state) =>
       choose(window, (choose) => messageMenuTemplate(state, choose)),
     editText: async ({ webContents }, edit) => editText(webContents, edit),
     accentColor: async () => accentColor(),
-    openSettings: async (_, account) => openSettings(account),
+    openSettings: async (_, account) => options.openSettings(account),
   });
 }
 

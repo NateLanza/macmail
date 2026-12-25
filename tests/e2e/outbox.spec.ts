@@ -836,9 +836,12 @@ test('only the main window can make these calls, and only with arguments that fi
     outbox: [['more']],
     sendingHistory: [[], ['1'], [0], [1, 2]],
     actOnSending: [[1], [1, 'burn'], ['1', 'edit'], [1, 'edit', 'more']],
+    sendLater: [[1], ['1', 1], [1, 0], [1, 1.5], [1, 9e15], [1, 1, 'more']],
     skipFinishing: [[1]],
   };
-  const fitting = { sendingHistory: [1], actOnSending: [1, 'look'] } as Record<string, unknown[]>;
+  const fitting: Record<string, unknown[]> = {
+    ...{ sendingHistory: [1], actOnSending: [1, 'look'], sendLater: [1, 1] },
+  };
   /** The answer that a page gets that can ask for anything. */
   const ask = (page: string, name: string, values: unknown[]) =>
     app.evaluate(

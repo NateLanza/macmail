@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { CallFailure } from '../shared/callError.ts';
 import type { DraftFields } from '../shared/drafts.ts';
 import { defaultPasting } from '../shared/pasting.ts';
+import { noSignatures } from '../shared/signatures.ts';
 import type { WritingBridge, WritingEvent } from '../shared/writing.ts';
 import { createWritingWindow, type MessageText } from './writingWindow.ts';
 
@@ -42,6 +43,10 @@ function setUp(changes: Partial<DraftFields> = {}) {
       answer: null,
       accounts: [account('a'), account('b')],
       pasting: defaultPasting,
+      isNew: false,
+      link: null,
+      signatures: noSignatures,
+      checksSpelling: true,
     }),
     saveDraft: async (fields) => {
       await does('saveDraft', undefined, ` ${fields.text}`);
@@ -54,7 +59,10 @@ function setUp(changes: Partial<DraftFields> = {}) {
       return files.map(() => nextFile++);
     },
     sendDraft: () => does('sendDraft', undefined),
+    sendDraftLater: (at) => does('sendDraftLater', undefined, ` ${at}`),
     deleteDraft: () => does('deleteDraft', undefined),
+    suggestPeople: async () => [],
+    forgetPerson: (address) => does('forgetPerson', undefined, ` ${address}`),
     paste: () => does('paste', undefined),
     finishSaving: (isSaved) => does('finishSaving', undefined, ` ${isSaved}`),
     writingAccent: async () => '',
@@ -67,6 +75,9 @@ function setUp(changes: Partial<DraftFields> = {}) {
   let used: string[] = [];
   const text: MessageText = {
     load: () => {},
+    setComposing: () => {},
+    signature: () => '',
+    setSignature: () => {},
     read: () => ({ html: `<p>${words}</p>`, text: words, used: new Set(used) }),
     run: vi.fn(),
     focus: () => {},
@@ -430,4 +441,23 @@ test('the notice that a window stays open goes when the draft is saved', async (
   failures.clear();
   await pass(3_000);
   expect(state()).toMatchObject({ problem: '', unsaved: '' });
+});
+
+test('another address of the account is in From, and when it is removed the usual one is', async () => {
+  const usual = { id: 'a', name: 'Me', address: 'me@example.com' };
+  const team = { id: 'a', name: 'Team', address: 'team@example.com' };
+  const { saved, start, state, tell, writing } = setUp();
+  await start();
+  tell({ type: 'accounts', accounts: [usual, team] });
+  writing.setAccount('a', 'team@example.com');
+  await pass(2_000);
+  expect(saved.at(-1)?.from).toEqual({ name: 'Team', address: 'team@example.com' });
+  expect(state().problem).toBe('');
+
+  tell({ type: 'accounts', accounts: [usual] });
+  expect(state().problem).toBe(
+    'The address team@example.com was removed. This message is from me@example.com now.',
+  );
+  await pass(2_000);
+  expect(saved.at(-1)?.from).toEqual({ name: 'Me', address: 'me@example.com' });
 });

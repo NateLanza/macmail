@@ -94,7 +94,6 @@ export class TextEditor {
     root.role = 'textbox';
     root.ariaLabel = 'Message text';
     root.ariaMultiLine = 'true';
-    root.spellcheck = true;
     this.#squire = this.#makeEditor();
     this.#listen();
   }
@@ -104,6 +103,12 @@ export class TextEditor {
     this.#squire.begin(this.#page.adoptNode(inBlocks(forEditor(content))));
     this.#window.scrollTo(0, 0);
     this.#tellFormat();
+  }
+
+  /** For a change that the user has asked for elsewhere in the window. It can be undone. */
+  change(work: (root: HTMLElement) => void): void {
+    this.#squire.saveUndoState();
+    work(this.root);
   }
 
   focus(): void {

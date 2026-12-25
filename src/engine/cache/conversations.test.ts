@@ -207,6 +207,11 @@ test('mail from before there were conversations gets them when the cache is open
     DROP TABLE conversation_keys;
     DROP INDEX placements_flagged;
     DROP INDEX messages_with_attachments;
+    DROP TRIGGER place_added;
+    DROP TABLE uncounted;
+    DROP TABLE people;
+    ALTER TABLE messages DROP COLUMN is_bulk;
+    ALTER TABLE messages DROP COLUMN counted;
     PRAGMA user_version = 1`);
   database.close();
   database = openCache(path);

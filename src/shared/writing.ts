@@ -4,24 +4,38 @@ import type { AnswerKind, Draft, DraftFields, Quote } from './drafts.ts';
 import type { Address } from './mail.ts';
 import type { OutgoingFile } from './outbox.ts';
 import type { PastingChoices } from './pasting.ts';
+import type { Signatures } from './signatures.ts';
 
 export interface Answer {
   kind: Exclude<AnswerKind, 'again'>;
   quote: Quote;
 }
 
-/** An account that the user can write from, with the name and the address that recipients see. */
+/**
+ * What the user can write from: an account, and one of its addresses with the name that recipients
+ * see. The first of an account is its usual one.
+ */
 export interface Sender extends Address {
   /** The id of the account. */
   id: string;
 }
 
-export interface WritingStart {
+/** What the settings say about writing, and can change while a window is open. */
+export interface Composing {
+  signatures: Signatures;
+  checksSpelling: boolean;
+}
+
+export interface WritingStart extends Composing {
   draft: Draft;
   /** What the draft answers. Null when its text has been saved, because the quote is then in it. */
   answer: Answer | null;
   accounts: Sender[];
   pasting: PastingChoices;
+  /** Whether nothing of a new message is saved yet, so that its signature is still missing. */
+  isNew: boolean;
+  /** The `mailto:` link that a new message was begun with. */
+  link: string | null;
 }
 
 /**
@@ -39,8 +53,14 @@ export interface WritingCalls {
   replaceDraft(fields: DraftFields, files: OutgoingFile[]): Promise<number[]>;
   /** Sends what was saved last, and closes the window once the message is in the outbox. */
   sendDraft(): Promise<void>;
+  /** The same, but the message goes at that time. */
+  sendDraftLater(at: number): Promise<void>;
   /** Throws the draft away and closes the window. */
   deleteDraft(): Promise<void>;
+  /** Up to 8 people whom the user may mean, the likeliest first. */
+  suggestPeople(typed: string): Promise<Address[]>;
+  /** This address is not suggested any more. */
+  forgetPerson(address: string): Promise<void>;
   /** Makes the page paste what is on the clipboard, where the keyboard is. */
   paste(): Promise<void>;
   /** Answers the event `save`. */
@@ -53,6 +73,8 @@ export type WritingEvent =
   | { type: 'command'; command: WritingCommand }
   /** Other choices for pasting count from now on. */
   | { type: 'pasting'; pasting: PastingChoices }
+  /** The same for these. */
+  | ({ type: 'composing' } & Composing)
   /** To be answered with `finishSaving`. When it is closing, nothing can be changed from then on. */
   | { type: 'save'; isClosing: boolean }
   /** The window does not close after all. */
@@ -92,6 +114,7 @@ export const writingCommands = [
   { name: 'cc', menu: 'View', label: 'Cc Field' },
   { name: 'bcc', menu: 'View', label: 'Bcc Field', shortcut: 'Alt+CmdOrCtrl+B' },
   { name: 'send', menu: 'Message', label: 'Send', shortcut: 'CmdOrCtrl+Shift+D' },
+  { name: 'send-later', menu: 'Message', label: 'Send Later…' },
   { name: 'font', menu: 'Format', label: 'Font', values: 'fonts' },
   { name: 'size', menu: 'Format', label: 'Size', values: 'sizes' },
   { name: 'color', menu: 'Format', label: 'Text Color', values: 'colors' },

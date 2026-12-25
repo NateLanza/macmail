@@ -12,18 +12,27 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { isAddress } from '../shared/address.ts';
 import { CallError } from '../shared/callError.ts';
 import { defaultPasting, type PastingChoices, pastingChoices } from '../shared/pasting.ts';
 import {
   type AccountDetails,
   accountKinds,
   encryptions,
+  mostOtherAddresses,
   type NewAccount,
   type OwnAccount,
   type Settings,
   type SettingsChange,
   settingLimits,
 } from '../shared/settings.ts';
+import {
+  noSignatures,
+  type Signature,
+  type SignatureChoice,
+  type Signatures,
+  signatureLimits,
+} from '../shared/signatures.ts';
 
 /** Encrypts passwords with a key that only this app on this Mac can use. */
 export interface Vault {
@@ -48,6 +57,8 @@ export const settingSchemas = {
   checkEvery: seconds(settingLimits.checkEvery),
   undoSending: seconds(settingLimits.undoSending),
   allowsDeletingForever: z.boolean(),
+  newMessagesFrom: z.string().max(200),
+  checksSpelling: z.boolean(),
 };
 
 const server = z.strictObject({
@@ -60,9 +71,20 @@ const server = z.strictObject({
   encryption: z.enum(encryptions),
 });
 
+/** The same rule as for sending, so that nothing is saved that no message can have in From. */
+const otherAddress = z.strictObject({
+  name: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^\P{Cc}*$/u),
+  address: z.string().trim().max(320).refine(isAddress),
+});
+
 export const accountDetails = {
   name: z.string().trim().min(1).max(200),
   senderName: z.string().trim().max(200),
+  otherAddresses: z.array(otherAddress).max(mostOtherAddresses).exactOptional(),
   incoming: server,
   outgoing: server,
 };
@@ -77,6 +99,24 @@ export const newAccount: z.ZodType<NewAccount> = z.strictObject({
   ...accountDetails,
 });
 
+const signatureId = z.string().min(1).max(100);
+const signature: z.ZodType<Signature> = z.strictObject({
+  id: signatureId,
+  name: z.string().trim().min(1).max(signatureLimits.name),
+  html: z.string().max(signatureLimits.html),
+});
+const signatureChoice: z.ZodType<SignatureChoice> = z.strictObject({
+  new: signatureId.exactOptional(),
+  answer: signatureId.exactOptional(),
+});
+export const signatures: z.ZodType<Signatures> = z.strictObject({
+  list: z.array(signature).max(signatureLimits.count),
+  // Far more addresses than all accounts can have.
+  chosen: z
+    .record(z.string().max(320), signatureChoice)
+    .refine((chosen) => Object.keys(chosen).length <= 1_000),
+});
+
 type Kept = OwnAccount & {
   /** Encrypted, in base64. Empty when there is none that can be used. */
   password: string;
@@ -87,6 +127,7 @@ const keptAccount: z.ZodType<Kept> = z.object({
   kind: z.enum(accountKinds),
   address: z.string().min(1).max(320),
   ...accountDetails,
+  otherAddresses: z.array(otherAddress).catch([]).exactOptional(),
   password: z.string().catch(''),
 });
 
@@ -104,6 +145,8 @@ const keptSettings: z.ZodType<Settings> = z.object({
       Object.fromEntries(saved.filter(([, isKept]) => typeof isKept === 'boolean')),
     );
   }),
+  newMessagesFrom: settingSchemas.newMessagesFrom.catch('').exactOptional(),
+  checksSpelling: settingSchemas.checksSpelling.catch(true).exactOptional(),
 });
 
 const version = 1;
@@ -111,6 +154,8 @@ const version = 1;
 interface Contents {
   settings: Settings;
   accounts: readonly Kept[];
+  /** Missing until the user has made one. */
+  signatures?: Signatures;
 }
 
 /**
@@ -164,11 +209,19 @@ export class SettingsFile {
     return this.#contents.accounts.map(({ password: _, ...account }) => account);
   }
 
+  get signatures(): Signatures {
+    return this.#contents.signatures ?? noSignatures;
+  }
+
+  changeSignatures(signatures: Signatures): void {
+    this.#write({ ...this.#contents, signatures });
+  }
+
   change({ pasting, ...others }: SettingsChange): void {
-    const { settings, accounts } = this.#contents;
+    const { settings } = this.#contents;
     this.#write({
+      ...this.#contents,
       settings: { ...settings, ...others, pasting: { ...settings.pasting, ...pasting } },
-      accounts,
     });
   }
 
@@ -185,6 +238,7 @@ export class SettingsFile {
     if (this.has(account.address)) throw alreadyThere();
     const { settings, accounts } = this.#contents;
     this.#write({
+      ...this.#contents,
       settings: { ...settings, showsDemo: false },
       accounts: [...accounts, { id, ...account, password: encrypted }],
     });
@@ -194,10 +248,9 @@ export class SettingsFile {
   /** Without a password, the one that is there stays. */
   async changeAccount(id: string, details: AccountDetails, password: string | null): Promise<void> {
     const encrypted = password === null ? undefined : await this.#encrypt(password);
-    const { settings, accounts } = this.#contents;
     this.#write({
-      settings,
-      accounts: accounts.map((one) =>
+      ...this.#contents,
+      accounts: this.#contents.accounts.map((one) =>
         one.id === id
           ? { ...one, ...details, ...(encrypted === undefined ? {} : { password: encrypted }) }
           : one,
@@ -206,8 +259,8 @@ export class SettingsFile {
   }
 
   removeAccount(id: string): void {
-    const { settings, accounts } = this.#contents;
-    this.#write({ settings, accounts: accounts.filter((one) => one.id !== id) });
+    const accounts = this.#contents.accounts.filter((one) => one.id !== id);
+    this.#write({ ...this.#contents, accounts });
   }
 
   /** Empty when it cannot be read. The encrypted text stays, because the Keychain may only be shut. */
@@ -275,7 +328,8 @@ function flush(path: string, mode: string): void {
 
 /** `isWhole` is false when there is something in the text that this version does not understand. */
 function readContents(text: string): { contents: Contents; isWhole: boolean } {
-  let found: { version?: unknown; settings?: unknown; accounts?: unknown } = {};
+  let found: { version?: unknown; settings?: unknown; accounts?: unknown; signatures?: unknown } =
+    {};
   let isWhole = true;
   try {
     const value: unknown = JSON.parse(text);
@@ -294,10 +348,13 @@ function readContents(text: string): { contents: Contents; isWhole: boolean } {
     if (isNew) accounts.push(account.data);
     else isWhole = false;
   }
+  const known = found.signatures === undefined ? undefined : signatures.safeParse(found.signatures);
+  if (known && !known.success) isWhole = false;
   return {
     contents: {
       settings: settings.success ? settings.data : structuredClone(defaultSettings),
       accounts,
+      ...(known?.success ? { signatures: known.data } : {}),
     },
     isWhole,
   };

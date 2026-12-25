@@ -112,7 +112,7 @@ export async function select(page: Page, words: string, isCursor = false): Promi
 
 /** A field of the head of the message, by its label. */
 export const field = (page: Page, label: 'To' | 'Cc' | 'Bcc' | 'Subject') =>
-  page.getByRole('textbox', { name: `${label}:`, exact: true });
+  page.getByRole(label === 'Subject' ? 'textbox' : 'combobox', { name: `${label}:`, exact: true });
 
 export async function address(page: Page, subject: string, to = other): Promise<void> {
   await field(page, 'To').fill(to);

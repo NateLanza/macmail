@@ -146,6 +146,8 @@ export interface Account {
   /** What the user calls it. */
   name: string;
   address: string;
+  /** The others that the user writes from. */
+  aliases?: string[];
   status: AccountStatus;
 }
 
