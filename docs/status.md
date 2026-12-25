@@ -15,6 +15,8 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 
 When the engine process stops, it is started again and the window goes on where it was. When it stops again and again, there are pauses of a second to a minute, and the window says that mail is not available.
 
+The engine can also send mail, but no window uses that yet. It keeps each message in a database of its own until the message is found in Sent, tries again when a server or the network fails, and asks when it cannot find out whether a message arrived. The two demo accounts can write to each other.
+
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
 ## Next
@@ -23,7 +25,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 |---|---|---|
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
-| 2 | write and send, clean pasting, adding an account, a check of real accounts | not started |
+| 2 | write and send, clean pasting, adding an account, a check of real accounts | the engine can send, with a history of every message; nothing of it shows in the app yet |
 | 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
@@ -39,7 +41,9 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Links inside a message to another place in the same message do nothing.
 - The main window has only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.
-- Undo reaches back only to the last start of the engine process.
+- Undo of filing reaches back only to the last start of the engine process.
+- When a server files its copy of a sent message in Sent more than 5 minutes after the connection was lost, the message can go out twice.
+- An account that once filed sent copies by itself counts as one that does, also when this is turned off on the server later. A message whose answer is lost could then go out twice.
 - Quick Look, the mark on saved attachments and the Dock have been written on Linux. The `mac` job tests the mark and the Dock, and a person has to look at Quick Look.
 - Electron's own information file asks for camera, microphone and Bluetooth access texts. MacMail never uses them, and refuses every such request from a window.
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.
@@ -48,5 +52,5 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 
 Before the safety gate opens for real accounts:
 
-- A server without encryption would get the password in readable form. Encryption has to be required for every host that is not this computer.
+- When reading mail, a server without encryption would get the password in readable form. Encryption has to be required there for every host that is not this computer. For sending it already is.
 - The mail library tells each server its own name, its version and the Mac's system version (the `ID` command). Decide what it should say.

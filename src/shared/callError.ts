@@ -15,6 +15,12 @@ export type CallErrorCode =
   | 'unreadable-message'
   | 'attachment-not-saved'
   | 'account-not-running'
+  /** The message cannot be sent as it is. Nothing of it was saved. */
+  | 'unfit-message'
+  /** The message could not be written to the disk, so it will not be sent. */
+  | 'not-saved'
+  /** What was asked does not fit the state the message is in by now: it is being sent, or was. */
+  | 'too-late'
   /**
    * The background process stopped in the middle of the call, or is about to be started again after
    * it stopped several times. An `everything-changed` event says when it works.

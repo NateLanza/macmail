@@ -54,7 +54,8 @@ interface Search {
 }
 
 /**
- * Carries out the user's changes on the server. Nothing else in the engine writes to a server.
+ * Carries out the user's changes on the server. Nothing else in the engine writes to a
+ * mail account, except `fileCopy` for the copy of a sent message.
  *
  * Of the library's calls, `messageMove` without MOVE and `messageDelete` without UIDPLUS send a
  * plain EXPUNGE, and `mailboxClose` sends CLOSE. Both would also remove what another mail program

@@ -4,6 +4,7 @@ import type { AccountStatus, ChangeFailedEvent } from '../../shared/mail.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
 import type { Clock, Timer } from '../clock.ts';
+import type { OutgoingServer } from '../sending/smtp.ts';
 import { type AccountKind, DownloadBudget } from './budget.ts';
 import { Changer } from './changer.ts';
 import {
@@ -21,6 +22,8 @@ import { FolderLister } from './lister.ts';
 export interface AccountSettings extends ServerSettings {
   id: string;
   kind: AccountKind;
+  /** The server that takes mail to send, with the same user and password. */
+  outgoing?: OutgoingServer;
 }
 
 /** How often a connection with nothing to do says something, so that it is not taken for dead. */
@@ -51,6 +54,15 @@ interface FolderRequest {
   reject(error: Error): void;
 }
 
+/** Returns whether there is something new in the folder. The path is missing if the folder is. */
+export type SentWork = (client: ImapFlow, path: string | undefined) => Promise<boolean>;
+
+interface SentRequest {
+  work: SentWork;
+  resolve(): void;
+  reject(error: unknown): void;
+}
+
 /**
  * Keeps one account's cache current, over two connections: one waits on the Inbox and only says
  * that something happened, the other does all the work, one step at a time.
@@ -65,6 +77,8 @@ export class AccountSync {
   #status: AccountStatus | undefined;
   #requests: BodyRequest[] = [];
   #folderRequests: FolderRequest[] = [];
+  #sentRequests: SentRequest[] = [];
+  #lister: FolderLister | undefined;
   /** Those who wait for the end of a check that has not begun yet, or that is running. */
   #checkRequests: (() => void)[] = [];
   #isCheckWanted = true;
@@ -91,6 +105,7 @@ export class AccountSync {
       onChanged: options.onChanged,
       onBreak: async (client) => {
         await this.#answerRequests(client);
+        await this.#workInSent(client);
         return this.#carryOutChanges(client);
       },
     });
@@ -170,6 +185,18 @@ export class AccountSync {
     });
   }
 
+  /**
+   * Does something in the Sent folder, ahead of downloads. It waits for a connection, however long
+   * that takes. When the connection is lost in the middle, `work` is run again on the next one.
+   */
+  inSentFolder(work: SentWork): Promise<void> {
+    if (this.#isStopped) return Promise.reject(notRunning());
+    return new Promise((resolve, reject) => {
+      this.#sentRequests.push({ work, resolve, reject });
+      this.#wake();
+    });
+  }
+
   async stop(): Promise<void> {
     this.#isStopped = true;
     this.#nextCheck?.cancel();
@@ -177,6 +204,7 @@ export class AccountSync {
     await Promise.all([this.#worker.stop(), this.#watcher?.stop()]);
     const error = notRunning();
     this.#rejectRequests(error, error);
+    for (const { reject } of this.#sentRequests.splice(0)) reject(error);
     this.#endChecks(this.#checkRequests);
   }
 
@@ -206,11 +234,13 @@ export class AccountSync {
     // This connection shows that the server can be reached, so the other need not wait for its time.
     watcher.retryNow();
     const lister = new FolderLister(client, this.#options.account.kind === 'gmail');
+    this.#lister = lister;
     this.#isCheckWanted = true;
     this.#areChangesHeld = false;
     while (client.usable && !this.#isStopped) {
       this.#isAwake = false;
       await this.#answerRequests(client);
+      await this.#workInSent(client);
       await this.#carryOutChanges(client);
       await this.#createFolders(client, lister);
       if (this.#isCheckWanted) {
@@ -320,6 +350,29 @@ export class AccountSync {
           ),
         );
       }
+    }
+  }
+
+  async #workInSent(client: ImapFlow): Promise<void> {
+    const { account, cache } = this.#options;
+    const findPath = () => cache.folders(account.id).find(({ role }) => role === 'sent')?.path;
+    for (;;) {
+      const [request] = this.#sentRequests;
+      if (!request) return;
+      try {
+        // An account that was added just now has no folders in the cache.
+        if (findPath() === undefined && this.#lister) {
+          await this.#downloader.listFolders(this.#lister);
+        }
+        if (await request.work(client, findPath())) this.#isCheckWanted = true;
+        request.resolve();
+      } catch (error) {
+        // It stays in the list, so the next connection does it again.
+        if (!isConnected(client)) throw error;
+        this.#isCheckWanted = true;
+        request.reject(error);
+      }
+      this.#sentRequests = this.#sentRequests.filter((one) => one !== request);
     }
   }
 

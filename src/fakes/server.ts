@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import imapkit, { type Control, type Plugin, type StorageNamespace } from 'imapkit';
+import { FakeSmtp, type FakeSmtpOptions, PostOffice, type TakenMail } from './smtp.ts';
 
 export interface FakeMessage {
   /** Paths of the folders that hold it. Only the Gmail fake can have it in more than one. */
@@ -20,6 +22,11 @@ export interface FakeOptions {
   now: () => number;
   /** A free port when left out. */
   port?: number;
+  /** The same for the server that takes mail to send. */
+  smtpPort?: number;
+  /** Shared by accounts that can write to each other. */
+  post?: PostOffice;
+  smtpEncryption?: FakeSmtpOptions['encryption'];
   /** The mail to start with. The invented demo mail when left out. */
   mail?: readonly FakeMessage[];
   /** From an earlier `snapshot()`. It replaces `mail`. */
@@ -41,8 +48,19 @@ export interface FakeServer {
   control: Control;
   /** For tests: rules that make the server misbehave. */
   script: Server['script'];
+  /** The server that takes mail to send. It has the same host, user and password. */
+  smtp: FakeSmtp;
   snapshot(): FakeState;
   stop(): Promise<void>;
+}
+
+/** How a provider treats the mail that its account sends. */
+export interface Sending {
+  /** The folder where it files a copy, unless it files none. */
+  copiesTo?: string | undefined;
+  /** Puts a Message-ID of its own in place of the one that came with the message. */
+  replacesId?: boolean;
+  pipelining?: boolean;
 }
 
 const host = '127.0.0.1';
@@ -51,8 +69,11 @@ export async function startServer(
   user: string,
   plugins: (string | Plugin)[],
   state: FakeState,
-  { now, port = 0, idle = true, onChanged }: FakeOptions,
+  options: FakeOptions,
+  { copiesTo, replacesId = false, pipelining = true }: Sending = {},
 ): Promise<{ server: Server; fake: FakeServer }> {
+  const { now, port = 0, smtpPort = 0, idle = true, onChanged } = options;
+  const { post = new PostOffice(), smtpEncryption } = options;
   // Demo accounts are reachable from this computer only and hold invented mail.
   const password = 'demo';
   const server = imapkit({
@@ -69,6 +90,21 @@ export async function startServer(
   // Its answers are many small writes. Waiting to join them costs 40 ms for each command.
   server.server.on('connection', (socket: Socket) => socket.setNoDelay(true));
   const openPort = await server.start(port, host);
+  const { control } = server;
+  const closeBox = post.open(user, (raw) => {
+    control.addMessage('INBOX', { raw, internaldate: new Date(now()) });
+  });
+  const onTaken = ({ to, source }: TakenMail) => {
+    const raw = replacesId ? replaceId(source) : source;
+    if (copiesTo !== undefined) {
+      control.addMessage(copiesTo, { raw, flags: ['\\Seen'], internaldate: new Date(now()) });
+    }
+    for (const address of to) post.deliver(address, raw);
+  };
+  const smtp = await FakeSmtp.start({
+    ...{ user, password, host, port: smtpPort, pipelining, onTaken },
+    ...(smtpEncryption && { encryption: smtpEncryption }),
+  });
   return {
     server,
     fake: {
@@ -76,12 +112,27 @@ export async function startServer(
       port: openPort,
       user,
       password,
-      control: server.control,
+      control,
       script: server.script,
-      snapshot: () => ({ storage: server.control.snapshot() }),
-      stop: () => server.stop(),
+      smtp,
+      snapshot: () => ({ storage: control.snapshot() }),
+      stop: async () => {
+        closeBox();
+        await Promise.all([server.stop(), smtp.stop()]);
+      },
     },
   };
+}
+
+/** What Gmail does with the ID of some mail programs. */
+function replaceId(source: Buffer): Buffer {
+  const text = source.toString('latin1');
+  const replaced = text.replace(
+    /^Message-ID: (.*)$/im,
+    (_, id: string) =>
+      `X-Google-Original-Message-ID: ${id}\r\nMessage-ID: <${randomUUID()}@mail.example>`,
+  );
+  return Buffer.from(replaced, 'latin1');
 }
 
 export const oldestFirst = (mail: readonly FakeMessage[]) =>

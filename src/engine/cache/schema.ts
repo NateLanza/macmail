@@ -1,10 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { openDurable } from '../database.ts';
+import { applySteps, openDurable } from '../database.ts';
 
-/**
- * The steps that build `cache.db`, oldest first. A step that has been released is never edited: a
- * change to the structure is a new step at the end.
- */
+export { transaction } from '../database.ts';
+
+/** The steps that build `cache.db`, oldest first. */
 const migrations = [
   `
   CREATE TABLE folders (
@@ -184,33 +183,12 @@ const migrations = [
 export function openCache(path: string): DatabaseSync {
   const database = openDurable(path);
   try {
-    const version = Number(database.prepare('PRAGMA user_version').get()?.user_version);
-    if (version > migrations.length) {
-      throw new Error('The downloaded mail was saved by a newer version of MacMail');
-    }
-    for (const [index, step] of migrations.entries()) {
-      if (index < version) continue;
-      transaction(database, () => {
-        database.exec(step);
-        database.exec(`PRAGMA user_version = ${index + 1}`);
-      });
-    }
+    applySteps(database, migrations, {
+      tooNew: 'The downloaded mail was saved by a newer version of MacMail',
+    });
     return database;
   } catch (error) {
     database.close();
-    throw error;
-  }
-}
-
-/** All of `work` is saved, or none of it. */
-export function transaction<T>(database: DatabaseSync, work: () => T): T {
-  database.exec('BEGIN IMMEDIATE');
-  try {
-    const result = work();
-    database.exec('COMMIT');
-    return result;
-  } catch (error) {
-    database.exec('ROLLBACK');
     throw error;
   }
 }

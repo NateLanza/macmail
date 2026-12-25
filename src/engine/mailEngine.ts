@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { CallError } from '../shared/callError.ts';
 import type {
@@ -21,6 +22,7 @@ import { search } from './cache/search.ts';
 import { readDetails, readFolders, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { Indexer } from './indexer.ts';
+import { Outbox } from './sending/outbox.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
 
 export { MissingFolderError } from './actions.ts';
@@ -31,6 +33,8 @@ export const checkLimits = { least: 15_000, most: 10 * 60_000 } as const;
 interface Options {
   /** The path of `cache.db`. */
   cachePath: string;
+  /** The path of `outbox.db`. Next to the cache when left out. */
+  outboxPath?: string;
   clock?: Clock;
   /** Milliseconds between two checks for changes. */
   checkEvery?: number;
@@ -48,10 +52,11 @@ interface Events {
 }
 
 /**
- * Reads and files mail: downloads the accounts that are started, keeps them current, answers
- * queries and carries out what the user does with messages.
+ * Reads, files and sends mail: downloads the accounts that are started, keeps them current,
+ * answers queries and carries out what the user does with messages. Sending is in `outbox`.
  */
 export class MailEngine extends EventEmitter<Events> {
+  readonly outbox: Outbox;
   readonly #database: DatabaseSync;
   readonly #cache: Cache;
   readonly #indexer: Indexer;
@@ -65,10 +70,17 @@ export class MailEngine extends EventEmitter<Events> {
   constructor(options: Options) {
     super();
     const { cachePath, clock = realClock, checkEvery = 30_000, silenceLimit } = options;
+    const { outboxPath = join(dirname(cachePath), 'outbox.db') } = options;
     if (!(checkEvery >= checkLimits.least && checkEvery <= checkLimits.most)) {
       throw new RangeError('Mail can be checked every 15 seconds to every 10 minutes');
     }
-    this.#database = openCache(cachePath);
+    this.outbox = new Outbox(outboxPath, clock);
+    try {
+      this.#database = openCache(cachePath);
+    } catch (error) {
+      this.outbox.close();
+      throw error;
+    }
     this.#indexer = new Indexer(this.#database);
     this.#cache = new Cache(this.#database, () => this.#indexer.wake());
     this.#changes = new ChangeList(this.#database);
@@ -94,19 +106,22 @@ export class MailEngine extends EventEmitter<Events> {
       onChangeFailed: (event) => this.emit('change-failed', event),
     });
     this.#accounts.set(account.id, sync);
+    this.outbox.startAccount(account, (work) => sync.inSentFolder(work));
   }
 
   /** Its mail stays in the cache and can still be read. */
   async stopAccount(id: string): Promise<void> {
+    await this.outbox.stopAccount(id);
     await this.#accounts.get(id)?.stop();
     this.#accounts.delete(id);
   }
 
-  /** Stops all accounts and closes the cache. The engine cannot be used after this. */
+  /** Stops all accounts and closes the databases. The engine cannot be used after this. */
   async stop(): Promise<void> {
     const accounts = [...this.#accounts.keys()].map((id) => this.stopAccount(id));
     await Promise.all([...accounts, this.#indexer.stop()]);
     this.#database.close();
+    this.outbox.close();
   }
 
   /** Undefined when the account is not running. */
@@ -125,11 +140,13 @@ export class MailEngine extends EventEmitter<Events> {
   /** After a refused sign-in nothing is tried until this is called. */
   signInAgain(id: string): void {
     this.#accounts.get(id)?.signInAgain();
+    this.outbox.signInAgain(id);
   }
 
   /** To be called when the network returned or the computer woke up. */
   networkReturned(): void {
     for (const account of this.#accounts.values()) account.reconnect();
+    this.outbox.networkReturned();
   }
 
   folders(account: string): MailFolder[] {

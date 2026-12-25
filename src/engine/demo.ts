@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { validateStorage } from 'imapkit';
 import { startGmailFake } from '../fakes/gmail.ts';
 import type { FakeOptions, FakeServer, FakeState } from '../fakes/server.ts';
+import { PostOffice } from '../fakes/smtp.ts';
 import { startZohoFake } from '../fakes/zoho.ts';
 import type { Account } from '../shared/mail.ts';
 import { type Clock, realClock } from './clock.ts';
@@ -46,6 +47,7 @@ export class Demo {
   readonly #servers: Map<string, FakeServer>;
   /** The state of each server that is off. */
   readonly #off = new Map<string, FakeState>();
+  readonly #post = new PostOffice();
 
   private constructor(options: Options, engine: MailEngine, servers: Map<string, FakeServer>) {
     this.#options = options;
@@ -75,8 +77,9 @@ export class Demo {
       }
       onEngine?.(engine);
       for (const { id, kind } of accounts) {
-        const { host, port, user, password } = demo.#server(id);
-        engine.startAccount({ id, kind, host, port, user, password, secure: false });
+        const { host, port, user, password, smtp } = demo.#server(id);
+        const outgoing = { host, port: smtp.port, encryption: 'none' } as const;
+        engine.startAccount({ id, kind, host, port, user, password, secure: false, outgoing });
       }
       return demo;
     } catch (error) {
@@ -108,7 +111,8 @@ export class Demo {
     if (!account) throw new Error('There is no such account');
     const state = this.#off.get(id);
     if (isOn && state) {
-      await this.#startServer(account, { state, port: this.#server(id).port });
+      const { port, smtp } = this.#server(id);
+      await this.#startServer(account, { state, port, smtpPort: smtp.port });
       this.#off.delete(id);
     } else if (!isOn && !state) {
       await this.#stopServer(id);
@@ -118,13 +122,15 @@ export class Demo {
 
   async #startServer(
     { id, startFake }: DemoAccount,
-    options: Pick<FakeOptions, 'state' | 'port'>,
+    options: Pick<FakeOptions, 'state' | 'port' | 'smtpPort'>,
   ): Promise<void> {
     const { directory, clock = realClock } = this.#options;
     const path = statePath(directory, id);
     let isSaving = false;
-    const server = await startFake({
+    let server: FakeServer | undefined;
+    const started = await startFake({
       now: () => clock.now(),
+      post: this.#post,
       ...options,
       onChanged: () => {
         // Once for all changes of a command, and before its answer can reach a mail program. What
@@ -133,12 +139,14 @@ export class Demo {
         isSaving = true;
         queueMicrotask(() => {
           isSaving = false;
-          trySaving(path, server.snapshot());
+          // Mail can come in while the server starts, and all of it is saved right after that.
+          if (server) trySaving(path, server.snapshot());
         });
       },
     });
-    this.#servers.set(id, server);
-    trySaving(path, server.snapshot());
+    server = started;
+    this.#servers.set(id, started);
+    trySaving(path, started.snapshot());
   }
 
   async #stopServer(id: string): Promise<void> {

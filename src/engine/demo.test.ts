@@ -2,9 +2,10 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import type { FakeServer } from '../fakes/server.ts';
 import { TestClock } from './clock.ts';
 import { Demo } from './demo.ts';
-import { elsewhere, rawMail, startTime, until } from './testing.ts';
+import { elsewhere, outgoingMail, rawMail, startTime, until } from './testing.ts';
 
 let folder: string;
 let running: Demo[];
@@ -131,4 +132,34 @@ test('a server that is off refuses connections and comes back with its mail', as
   await until(() => state()[0] === 'up-to-date', 20_000);
   expect(state()[1]).toBe('offline');
   expect(subjects(demo)).toContain('Walk on Saturday?');
+});
+
+test('mail goes from one demo account to the other, also when that one is off', async () => {
+  const clock = new TestClock(startTime);
+  const demo = await start({ clock });
+  await upToDate(demo);
+  const { outbox } = demo.engine;
+  const send = (account: string, to: string, subject: string) =>
+    outbox.send(outgoingMail(account, { to: [{ name: '', address: to }], subject }));
+  const inbox = (server: FakeServer) =>
+    server.control.listMessages('INBOX', { raw: true }).map(({ raw }) => String(raw));
+  const gmail = await demo.switchServer('demo-gmail', true);
+
+  const first = await send('demo-gmail', 'alex@studio.example', 'To Zoho');
+  await until(() => outbox.history(first)?.message.state === 'confirmed');
+  let zoho = await demo.switchServer('demo-zoho', true);
+  expect(inbox(zoho).filter((raw) => raw.includes('Subject: To Zoho'))).toHaveLength(1);
+
+  zoho = await demo.switchServer('demo-zoho', false);
+  const second = await send('demo-gmail', 'alex@studio.example', 'While it was off');
+  const third = await send('demo-zoho', 'alex@gmail-like.test', 'To Gmail');
+  await until(() => outbox.history(second)?.message.state === 'confirmed');
+  await until(() => outbox.history(third)?.message.state === 'retrying');
+  expect(outbox.history(third)?.message.reason).toBe('The server refused the connection.');
+
+  zoho = await demo.switchServer('demo-zoho', true);
+  expect(inbox(zoho).filter((raw) => raw.includes('Subject: While it was off'))).toHaveLength(1);
+  demo.engine.networkReturned();
+  await until(() => outbox.history(third)?.message.state === 'confirmed');
+  expect(inbox(gmail).filter((raw) => raw.includes('Subject: To Gmail'))).toHaveLength(1);
 });

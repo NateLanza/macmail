@@ -19,6 +19,9 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - An archived message was gone from the list after 27 to 29 ms while its server was off. (Linux, 2026-12-25)
 - An engine that is killed each time it has started ran again after 0.03 seconds three times, and then after 1, 2, 4 and 8 seconds. (Linux, 2026-12-25)
 - A menu shortcut that has only the Command key cannot be set in Electron away from a Mac. `Ctrl+Meta+A` can, on every system. (2026-12-25)
+- `nodemailer` 11.1 writes the line that ends a message only when the stream that it reads the message from has ended. A record made in that stream before its end is on the disk before the line can leave, and when the record fails the line is never written. `smtp.test.ts` and `store.test.ts` in `src/engine/sending/` check this. (2026-12-25)
+- `nodemailer` tells the server the name of the computer in `EHLO` unless it is given a name. Its own limits of time use Node's timers and not a clock that tests can move. (2026-12-25)
+- The engine was killed 20 times at each of six points of sending, on a fake account that files sent copies. Every message that was saved arrived once, and none twice. The test, with 24 more kills on an account that files no copies, takes 30 to 45 seconds. (Linux, 2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
 
 ## Read, not measured
@@ -33,4 +36,5 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - How long a fully flushed write takes on a Mac. The setup version reports it.
 - How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
   - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Thread ids and label commands (`X-GM-LABELS`) are left out.
-  - Zoho: the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.
+  - Sending, for both: how long after its yes a server files the copy in Sent, and that a message whose connection is cut before the last line is thrown away.
+  - Zoho: that it files sent copies by itself, the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.

@@ -24,7 +24,19 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 | Engine | `src/engine/` | the databases and every mail connection, and the demo with its fake servers. A crash in a window cannot take a message with it |
 | Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
 
-`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests.
+`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, and `smtp.ts` takes the mail that is sent.
+
+The engine has two databases. `src/engine/cache/` is for `cache.db`, which can be downloaded again, and `src/engine/sync/` keeps it like the server. `src/engine/sending/` is for `outbox.db`, which holds the messages to send and the history of those that were sent, and which the app never deletes:
+
+| File | Does |
+|---|---|
+| `outbox.ts` | what the rest of the app calls, and the events |
+| `compose.ts` | makes the finished message once, so that every attempt sends the same |
+| `store.ts`, `schema.ts` | the states of a message, and every change of them |
+| `sender.ts` | decides for one account what is sent when, and looks for the copies |
+| `smtp.ts` | the only place that connects to a server for sending: one attempt |
+
+`src/engine/sync/sentFolder.ts` finds copies in Sent and files our own.
 
 A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy. The menu commands are listed in `src/shared/commands.ts`.
 

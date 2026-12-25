@@ -12,6 +12,8 @@ import {
 export interface ZohoOptions extends FakeOptions {
   /** Whether the account has an Archive folder. New Zoho accounts have none. */
   archive?: boolean;
+  /** False when it does not put a copy of what is sent into Sent. The user can choose that. */
+  filesCopies?: boolean;
 }
 
 const folders = ['Drafts', 'Templates', 'Snoozed', 'Sent', 'Spam', 'Trash', 'Outbox'];
@@ -129,5 +131,7 @@ export async function startZohoFake(options: ZohoOptions): Promise<FakeServer> {
     within,
     announce(announced),
   ];
-  return (await startServer(zohoUser.address, plugins, state, options)).fake;
+  const copiesTo = options.filesCopies === false ? undefined : 'Sent';
+  const sending = { copiesTo, pipelining: false };
+  return (await startServer(zohoUser.address, plugins, state, options, sending)).fake;
 }

@@ -29,3 +29,45 @@ export function readNumberPragma(
   if (typeof value !== 'number') throw new Error(`SQLite gave no value for ${name}`);
   return value;
 }
+
+interface Structure {
+  /** What the user reads when the database comes from a newer version of the app. */
+  tooNew: string;
+  /** Called before the first step that changes a database which has been in use. */
+  beforeChange?(): void;
+}
+
+/**
+ * Brings a database to its newest structure. A step that has been released is never edited: a
+ * change to the structure is a new step at the end.
+ */
+export function applySteps(
+  database: DatabaseSync,
+  steps: readonly string[],
+  { tooNew, beforeChange }: Structure,
+): void {
+  const version = Number(database.prepare('PRAGMA user_version').get()?.user_version);
+  if (version > steps.length) throw new Error(tooNew);
+  if (version > 0 && version < steps.length) beforeChange?.();
+  for (const [index, step] of steps.entries()) {
+    if (index < version) continue;
+    transaction(database, () => {
+      database.exec(step);
+      database.exec(`PRAGMA user_version = ${index + 1}`);
+    });
+  }
+}
+
+/** All of `work` is saved, or none of it. */
+export function transaction<T>(database: DatabaseSync, work: () => T): T {
+  database.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    database.exec('COMMIT');
+    return result;
+  } catch (error) {
+    // SQLite has done it already when the disk is full, and asking again would hide the reason.
+    if (database.isTransaction) database.exec('ROLLBACK');
+    throw error;
+  }
+}

@@ -67,11 +67,16 @@ function buildState(mail: readonly FakeMessage[]): FakeState {
   return { storage, lastMessageId: id.toString() };
 }
 
+export interface GmailOptions extends FakeOptions {
+  /** Whether it puts its own Message-ID in place of the mail program's, and keeps the old one. */
+  replacesId?: boolean;
+}
+
 /**
  * A mail server on this computer that behaves like Gmail. Labels a mail program could change with
  * X-GM-LABELS are not modelled: only copying, moving and deleting change them.
  */
-export async function startGmailFake(options: FakeOptions): Promise<FakeServer> {
+export async function startGmailFake(options: GmailOptions): Promise<FakeServer> {
   const state = options.state ?? buildState(options.mail ?? gmailDemoMail(options.now()));
   const plugins = [
     'UNSELECT',
@@ -91,7 +96,9 @@ export async function startGmailFake(options: FakeOptions): Promise<FakeServer> 
     'AUTH=PLAIN',
     gmailRules,
   ];
-  const { server, fake } = await startServer(gmailUser.address, plugins, state, options);
+  const { replacesId = false } = options;
+  const sending = { copiesTo: '[Gmail]/Sent Mail', replacesId };
+  const { server, fake } = await startServer(gmailUser.address, plugins, state, options, sending);
   const ids = server.storeState('x-gm-ext-1', () => ({ highest: firstMessageId }));
   return {
     ...fake,
