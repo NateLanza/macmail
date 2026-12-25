@@ -40,8 +40,8 @@ Use Node 24.24 or later in the 24 line (`.node-version`).
 ## Rules for the code
 
 - **Outside-world code.** Code that sends mail or changes mail on a server needs the owner's approval before it merges.
-- **The safety gate** (arrives with stage 1, the first mail code). Every mail connection goes through one function that refuses any host but this computer. Only a pull request that the owner asked for opens it.
-- **Windows stay closed in.** A window has no Node, network or disk. Everything it needs goes through `src/shared/bridge.ts`, and the main process checks each argument. Do not loosen `src/main/security.ts`.
+- **The safety gate.** Every mail connection goes through one function, `assertHostAllowed` in `src/engine/safetyGate.ts`, that refuses any host but this computer. Only a pull request that the owner asked for opens it.
+- **Windows stay closed in.** A window has no Node, network or disk. Everything it needs goes through `src/shared/bridge.ts`, and the main process checks each argument and which page asks, in `src/main/calls.ts`. Mail is shown only in the frame that `src/renderer/messageFrame.ts` makes: the frame has to hold a message that nothing has cleaned, and `tests/e2e/message.spec.ts` shows that it does. Do not loosen `src/main/security.ts`.
 - **No contact with other servers.** The app talks only to the mail servers its user adds. Two tests watch over this. `tests/e2e/setup.spec.ts` covers what Chromium does: it fails when starting and using the app, or a page that tries, makes Chromium contact a server. `src/noConnections.test.ts` covers Node code in the main process and the engine: it reads the sources under `src/` and fails when a file uses a known way to connect and is not on the list in that test. It does not look inside packages.
 - **New packages** need the owner's approval first. Their licenses have to pass `npm run check:licenses`, which has a stricter list for what ships inside the app.
 - **A check is never loosened** to make a change pass: tests, lint, the private-text check, the license check, the secret scan, or CI.
@@ -59,4 +59,5 @@ Use Node 24.24 or later in the 24 line (`.node-version`).
 - Electron refuses to run as root on Linux without `--no-sandbox`. The tests pass it on Linux only.
 - An empty `NODE_OPTIONS` is set when tests start the app, because Electron refuses some values of it.
 - Away from a Mac, Electron fetches a spelling dictionary from a Google server as soon as a window opens, and the request filter does not see it. `src/main/security.ts` turns that off.
+- `npm run e2e` builds with `--test-hooks`, which adds a way to switch the demo servers off. `npm run package` builds without it, and fails if that code is in the app. After `npm run e2e`, `dist/` holds the test build.
 - TypeScript files in `scripts/` run directly under Node, so they can use only syntax that Node can strip (no enums, no parameter properties).

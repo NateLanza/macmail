@@ -1,10 +1,61 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { type Bridge, channels } from '../shared/bridge.ts';
+import {
+  type Bridge,
+  type CallAnswer,
+  callPrefix,
+  eventChannels,
+  mailCallNames,
+  pages,
+  type SelfTestCalls,
+  selfTestCallNames,
+} from '../shared/bridge.ts';
 
-const bridge: Bridge = {
-  version: () => ipcRenderer.invoke(channels.version),
-  runCheck: (id) => ipcRenderer.invoke(channels.runCheck, id),
-  copyResults: () => ipcRenderer.invoke(channels.copyResults),
+function callers(names: readonly string[]): unknown {
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      async (...values: unknown[]) => {
+        const answer: CallAnswer = await ipcRenderer.invoke(callPrefix + name, ...values);
+        if (answer.ok) return answer.result;
+        // A plain object, because an Error that goes to the page from here keeps only its message.
+        return Promise.reject(answer.failure);
+      },
+    ]),
+  );
+}
+
+function listen<T>(channel: string): (listener: (value: T) => void) => () => void {
+  return (listener) => {
+    // The page gets the value alone, and nothing of Electron's event.
+    const pass = (_: unknown, value: T) => listener(value);
+    ipcRenderer.on(channel, pass);
+    return () => ipcRenderer.off(channel, pass);
+  };
+}
+
+/**
+ * Chromium says when the pointer comes to a link or leaves it inside the message, but not when it
+ * goes straight from a link in the message to the page around it.
+ */
+const listenToLinks: Bridge['onLinkTarget'] = (listener) => {
+  const stop = listen<string>(eventChannels.onLinkTarget)(listener);
+  const leave = ({ target }: Event) => {
+    if (!(target instanceof HTMLIFrameElement)) listener('');
+  };
+  document.addEventListener('mouseover', leave);
+  return () => {
+    stop();
+    document.removeEventListener('mouseover', leave);
+  };
 };
 
-contextBridge.exposeInMainWorld('macmail', bridge);
+if (location.pathname === `/${pages.main}`) {
+  contextBridge.exposeInMainWorld('macmail', {
+    ...(callers(mailCallNames) as Pick<Bridge, (typeof mailCallNames)[number]>),
+    onMailEvent: listen(eventChannels.onMailEvent),
+    onCommand: listen(eventChannels.onCommand),
+    onLinkTarget: listenToLinks,
+  } satisfies Bridge);
+} else if (location.pathname === `/${pages.selfTest}`) {
+  contextBridge.exposeInMainWorld('macmail', callers(selfTestCallNames) as SelfTestCalls);
+}

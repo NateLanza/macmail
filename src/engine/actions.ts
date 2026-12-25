@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CallError } from '../shared/callError.ts';
 import {
   type FolderRole,
   folderForRole,
@@ -9,13 +10,9 @@ import type { ChangeList, NewChange, SeenMessage } from './cache/changes.ts';
 import { follow, isBin, type Roles, type Step, type View } from './cache/overlay.ts';
 
 /** The account has no folder for that. A window can offer to create one. */
-export class MissingFolderError extends Error {
-  readonly code = 'missing-folder';
-  readonly role: FolderRole;
-
+export class MissingFolderError extends CallError {
   constructor(role: FolderRole) {
-    super(`The account has no folder for that (${role}).`);
-    this.role = role;
+    super('missing-folder', `The account has no folder for that (${role}).`, role);
   }
 }
 
@@ -140,7 +137,7 @@ function planner(
     return folder.path;
   };
   const folder = folders.find((one) => one.path === path);
-  if (!folder) throw new Error('There is no such folder.');
+  if (!folder) throw new CallError('no-such-folder', 'There is no such folder.');
 
   switch (action.type) {
     case 'read':
@@ -152,7 +149,7 @@ function planner(
     }
     case 'move': {
       const target = folders.find((one) => one.path === action.to);
-      if (!target?.selectable) throw new Error('There is no such folder.');
+      if (!target?.selectable) throw new CallError('no-such-folder', 'There is no such folder.');
       return () => move(path, target.path);
     }
     case 'archive': {
@@ -174,7 +171,10 @@ function planner(
     }
     case 'delete-forever':
       if (!isBin(path, roles)) {
-        throw new Error('Only messages in Trash and Junk can be deleted forever.');
+        throw new CallError(
+          'not-in-trash',
+          'Only messages in Trash and Junk can be deleted forever.',
+        );
       }
       return () => ({ kind: 'delete', flag: null, path, target: null });
   }

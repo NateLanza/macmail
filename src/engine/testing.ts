@@ -100,7 +100,9 @@ export class Bench {
 }
 
 /** Another mail program on the same account. */
-export async function otherClient(fake: FakeServer): Promise<ImapFlow> {
+export async function otherClient(
+  fake: Pick<FakeServer, 'host' | 'port' | 'user' | 'password'>,
+): Promise<ImapFlow> {
   const client = new ImapFlow({
     host: fake.host,
     port: fake.port,

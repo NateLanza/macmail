@@ -1,4 +1,5 @@
 import type { ImapFlow } from 'imapflow';
+import { CallError } from '../../shared/callError.ts';
 import type { AccountStatus, ChangeFailedEvent } from '../../shared/mail.ts';
 import type { Cache } from '../cache/cache.ts';
 import type { ChangeList } from '../cache/changes.ts';
@@ -133,7 +134,7 @@ export class AccountSync {
 
   /** Downloads a body ahead of everything else. */
   body(messageId: number): Promise<Uint8Array> {
-    if (this.#isStopped) return Promise.reject(new Error('The account is not running.'));
+    if (this.#isStopped) return Promise.reject(notRunning());
     const { status } = this;
     if (status.state === 'sign-in-refused') return Promise.reject(notDownloaded(status));
     return new Promise((resolve, reject) => {
@@ -151,7 +152,7 @@ export class AccountSync {
   /** Resolves with the folder's path when it is in the cache. One that exists already is fine. */
   createFolder(path: string): Promise<string> {
     const { status } = this;
-    if (this.#isStopped) return Promise.reject(new Error('The account is not running.'));
+    if (this.#isStopped) return Promise.reject(notRunning());
     if (status.state === 'sign-in-refused') return Promise.reject(notCreated(status));
     return new Promise((resolve, reject) => {
       this.#folderRequests.push({ path, resolve, reject });
@@ -165,7 +166,7 @@ export class AccountSync {
     this.#nextCheck?.cancel();
     this.#wake();
     await Promise.all([this.#worker.stop(), this.#watcher?.stop()]);
-    const error = new Error('The account was stopped.');
+    const error = notRunning();
     this.#rejectRequests(error, error);
   }
 
@@ -258,7 +259,10 @@ export class AccountSync {
       this.#folderRequests = this.#folderRequests.filter((one) => one !== request);
       this.#isCheckWanted = true;
       if (isThere) request.resolve(path);
-      else request.reject(new Error('The server refused to create the folder.'));
+      else
+        request.reject(
+          new CallError('folder-not-created', 'The server refused to create the folder.'),
+        );
     }
   }
 
@@ -293,7 +297,12 @@ export class AccountSync {
         request.resolve(body);
       } else {
         this.#isCheckWanted = true;
-        request.reject(new Error('The message is no longer where it was. Checking for changes.'));
+        request.reject(
+          new CallError(
+            'message-gone',
+            'The message is no longer where it was. Checking for changes.',
+          ),
+        );
       }
     }
   }
@@ -346,11 +355,13 @@ export class AccountSync {
   }
 }
 
+const notRunning = () => new CallError('account-not-running', 'The account is not running.');
+
 const notDownloaded = (status: AccountStatus) =>
-  new Error(`The message could not be downloaded. ${describeStatus(status)}`);
+  new CallError('not-downloaded', `The message could not be downloaded. ${describeStatus(status)}`);
 
 const notCreated = (status: AccountStatus) =>
-  new Error(`The folder could not be created. ${describeStatus(status)}`);
+  new CallError('folder-not-created', `The folder could not be created. ${describeStatus(status)}`);
 
 const describeStatus = (status: AccountStatus) =>
   status.state === 'offline' ? status.reason : 'The server refused the name or password.';

@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { DatabaseSync } from 'node:sqlite';
+import { CallError } from '../shared/callError.ts';
 import type {
   AccountStatus,
   ChangedEvent,
@@ -155,9 +156,9 @@ export class MailEngine extends EventEmitter<Events> {
     const body = this.#cache.body(id);
     if (body) return body;
     const account = this.#cache.accountOf(id);
-    if (!account) throw new Error('The message is not there any more.');
+    if (!account) throw new CallError('message-gone', 'The message is not there any more.');
     const sync = this.#accounts.get(account);
-    if (!sync) throw new Error('The account is not running.');
+    if (!sync) throw new CallError('account-not-running', 'The account is not running.');
     return sync.body(id);
   }
 
@@ -186,7 +187,7 @@ export class MailEngine extends EventEmitter<Events> {
   /** Needs a connection. Resolves with the folder's path when it can be used. */
   async createFolder(account: string, path: string): Promise<string> {
     const sync = this.#accounts.get(account);
-    if (!sync) throw new Error('The account is not running.');
+    if (!sync) throw new CallError('account-not-running', 'The account is not running.');
     return sync.createFolder(path);
   }
 

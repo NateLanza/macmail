@@ -33,3 +33,17 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: in quotes, and in an address, only the last word may be the beginning of a longer one. SQLite's search offers no more, and it still fits someone who is typing.
 - 2026-12-25, stage 1: a search uses the first 1,000 characters and 32 different words of what was typed, so that a pasted page cannot hold up the engine. A text that is cut can find more than it should.
 - 2026-12-25, stage 1: the engine takes the text out of HTML with its own code. The parser's version adds the addresses of links. For search only letters matter, so of the named entities it knows those of letters, and every other one ends a word.
+- 2026-12-25, stage 1: the fake servers of the demo run in the engine process. A process of their own would need its own start, stop and restart, and a slow one cannot hold up the main process here either.
+- 2026-12-25, stage 1: a fake server saves its state before the answer to a command leaves, and not some time later. The demo's mail is small, so this is quick, and after a crash the server still has every change that the app has crossed off its list.
+- 2026-12-25, stage 1: when a file of the demo is damaged or missing, the whole demo starts anew. What was downloaded fits only the servers it came from.
+- 2026-12-25, stage 1: the engine process gets the demo's folder when it is started, so the main process can start it again after a crash without telling it anything more.
+- 2026-12-25, stage 1: a failed call reaches a window as a plain object with a code, because an error loses everything but its message on the way. Only errors written for the user keep their words. All others become one sentence.
+- 2026-12-25, stage 1: each page has calls of its own, and the main process refuses them to every other page. The self-test cannot read mail, and the main window cannot run the self-test.
+- 2026-12-25, stage 1: remote pictures are counted in the window, where DOMPurify takes them out, and not in the engine. Two ways of counting could disagree, and the marks in the message have to fit the number. Fonts and style sheets count too.
+- 2026-12-25, stage 1: a message keeps its own styles, apart from everything they would load. Rules for a dark system never apply, because the message is on white.
+- 2026-12-25, stage 1: plain text is shown in the same frame as HTML, so there is one way to show mail and one to open links.
+- 2026-12-25, stage 1: a link opens only after a mouse button or the Return key was let through by the main process within the last second, whatever the page says. A second click of a double click does not count.
+- 2026-12-25, stage 1: a picture inside the message that its text does not show is listed as an attachment, so that no part of a message goes unseen.
+- 2026-12-25, stage 1: a saved attachment is marked as downloaded while it is still empty, so there is no moment in which macOS would run it unchecked.
+- 2026-12-25, stage 1: Electron keeps the size and place of the main window (`windowStatePersistence`). Electron calls it experimental, but it works in the tests and needs no code of ours.
+- 2026-12-25, stage 1: the tests reach the fake servers through a function in the main process that exists only in a build with `--test-hooks`. The packed app is built without it, and the package check looks for its name.

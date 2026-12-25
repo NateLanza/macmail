@@ -136,6 +136,39 @@ export type AccountStatus =
   /** Not tried again until someone says so. */
   | { state: 'sign-in-refused' };
 
+export interface Account {
+  id: string;
+  /** What the user calls it. */
+  name: string;
+  address: string;
+  status: AccountStatus;
+}
+
+export interface AttachmentInfo {
+  /** Names it in calls. It stays the same for as long as the message exists. */
+  index: number;
+  /** Cleaned, so it is the name the file is saved under. */
+  name: string;
+  /** What the sender says it is, such as `application/pdf`. */
+  type: string;
+  /** In bytes. */
+  size: number;
+}
+
+/** One message, taken apart. */
+export interface ReadableMessage {
+  id: number;
+  /** As the sender wrote it, so it is not safe to show. Null when there is only plain text. */
+  html: string | null;
+  text: string;
+  /** The pictures the HTML asks for with a `cid:` address, as `data:` addresses. */
+  pictures: { cid: string; address: string }[];
+  /** All other parts. */
+  attachments: AttachmentInfo[];
+  /** All headers as they were sent, one or more lines each. */
+  headers: string;
+}
+
 export interface ChangedEvent {
   account: string;
   /** The paths of the folders whose messages or counts changed. */
@@ -155,3 +188,15 @@ export interface StatusEvent {
   account: string;
   status: AccountStatus;
 }
+
+/** What windows are told without asking. */
+export type MailEvent =
+  | ({ type: 'changed' } & ChangedEvent)
+  | ({ type: 'status' } & StatusEvent)
+  | ({ type: 'change-failed' } & ChangeFailedEvent)
+  /**
+   * Everything has to be read again: the background process was started anew, or the demo mail was
+   * reset. After a reset an id can stand for another message, so `sameIds` is false and what a
+   * window remembers by id is no longer good.
+   */
+  | { type: 'everything-changed'; sameIds: boolean };

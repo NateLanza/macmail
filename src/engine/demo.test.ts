@@ -1,0 +1,134 @@
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { TestClock } from './clock.ts';
+import { Demo } from './demo.ts';
+import { elsewhere, rawMail, startTime, until } from './testing.ts';
+
+let folder: string;
+let running: Demo[];
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'mail-demo-'));
+  running = [];
+});
+afterEach(async () => {
+  await Promise.all(running.map((demo) => demo.stop()));
+  rmSync(folder, { recursive: true });
+});
+
+const directory = () => join(folder, 'demo');
+const gmailFile = () => join(directory(), 'demo-gmail.json');
+
+type Options = Partial<Parameters<typeof Demo.start>[0]>;
+
+async function start(options: Options = {}): Promise<Demo> {
+  const clock = new TestClock(startTime);
+  const demo = await Demo.start({ directory: directory(), clock, ...options });
+  running.push(demo);
+  return demo;
+}
+
+async function stop(demo: Demo): Promise<void> {
+  running = running.filter((one) => one !== demo);
+  await demo.stop();
+}
+
+const upToDate = (demo: Demo) =>
+  until(() => demo.accounts().every(({ status }) => status.state === 'up-to-date'), 20_000);
+
+/** Counts and messages of every folder, but for the ids. */
+const contents = (demo: Demo) =>
+  demo.accounts().map(({ id }) =>
+    demo.engine.folders(id).map((one) => ({
+      ...one,
+      messages: demo.engine.page(id, one.path, 0, 1_000).messages.map(({ id, ...rest }) => rest),
+    })),
+  );
+
+const subjects = (demo: Demo) =>
+  demo.engine.page('demo-gmail', 'INBOX', 0, 1_000).messages.map(({ subject }) => subject);
+
+test('starts two accounts and finds the same mail the next time', async () => {
+  const first = await start();
+  await upToDate(first);
+  expect(first.accounts().map(({ name, address }) => [name, address])).toEqual([
+    ['Gmail demo', 'alex@gmail-like.test'],
+    ['Zoho demo', 'alex@studio.example'],
+  ]);
+  const before = contents(first);
+  expect(before.flat().flatMap(({ messages }) => messages).length).toBeGreaterThan(50);
+  await stop(first);
+
+  // A later day must not make the invented mail newer.
+  const second = await start({ clock: new TestClock(startTime + 1_000_000_000) });
+  await upToDate(second);
+  expect(contents(second)).toEqual(before);
+});
+
+test('what a server has confirmed is on the disk already', async () => {
+  const demo = await start();
+  const server = await demo.switchServer('demo-gmail', true);
+  const crashed = join(folder, 'crashed');
+  await elsewhere(server, 'INBOX', async (client) => {
+    await client.append('INBOX', rawMail('Just before the crash'), ['\\Flagged']);
+    cpSync(directory(), crashed, { recursive: true });
+  });
+  // What was being written when the power went does no harm.
+  writeFileSync(join(crashed, 'demo-gmail.json.new'), '{"storage":');
+
+  const again = await start({ directory: crashed });
+  await upToDate(again);
+  const [newest] = again.engine.page('demo-gmail', 'INBOX', 0, 1).messages;
+  expect(newest).toMatchObject({ subject: 'Just before the crash', flagged: true });
+});
+
+test.each([
+  ['cut off', () => writeFileSync(gmailFile(), readFileSync(gmailFile(), 'utf8').slice(0, 5_000))],
+  ['of another kind', () => writeFileSync(gmailFile(), '{"storage":{"INBOX":{"messages":7}}}')],
+  ['gone', () => rmSync(gmailFile())],
+])('a file that is %s brings back the invented mail', async (_, damage) => {
+  const first = await start();
+  await elsewhere(await first.switchServer('demo-gmail', true), 'INBOX', (client) =>
+    client.append('INBOX', rawMail('Lost')),
+  );
+  await until(() => subjects(first).includes('Lost'));
+  await stop(first);
+  damage();
+  const second = await start();
+  await upToDate(second);
+  expect(subjects(second)).toContain('Walk on Saturday?');
+  expect(subjects(second)).not.toContain('Lost');
+});
+
+test('a new start throws everything away', async () => {
+  const first = await start();
+  await upToDate(first);
+  const invented = contents(first);
+  const { messages } = first.engine.page('demo-gmail', 'INBOX', 0, 5);
+  first.engine.act(
+    'demo-gmail',
+    'INBOX',
+    messages.map(({ id }) => id),
+    { type: 'trash' },
+  );
+  expect(contents(first)).not.toEqual(invented);
+  writeFileSync(join(directory(), 'more'), '');
+  await stop(first);
+
+  const second = await start({ isNew: true });
+  await upToDate(second);
+  expect(contents(second)).toEqual(invented);
+  expect(existsSync(join(directory(), 'more'))).toBe(false);
+});
+
+test('a server that is off refuses connections and comes back with its mail', async () => {
+  const demo = await start({ areServersOn: false });
+  const state = () => demo.accounts().map(({ status }) => status.state);
+  await until(() => state().every((one) => one === 'offline'));
+  await demo.switchServer('demo-gmail', true);
+  demo.engine.checkNow('demo-gmail');
+  await until(() => state()[0] === 'up-to-date', 20_000);
+  expect(state()[1]).toBe('offline');
+  expect(subjects(demo)).toContain('Walk on Saturday?');
+});

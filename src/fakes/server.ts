@@ -26,6 +26,8 @@ export interface FakeOptions {
   state?: FakeState;
   /** False leaves out IDLE, so that new mail is found only by checking. */
   idle?: boolean;
+  /** Called after every change to a message or a folder, whoever made it. */
+  onChanged?: () => void;
 }
 
 type Server = ReturnType<typeof imapkit>;
@@ -49,7 +51,7 @@ export async function startServer(
   user: string,
   plugins: (string | Plugin)[],
   state: FakeState,
-  { now, port = 0, idle = true }: FakeOptions,
+  { now, port = 0, idle = true, onChanged }: FakeOptions,
 ): Promise<{ server: Server; fake: FakeServer }> {
   // Demo accounts are reachable from this computer only and hold invented mail.
   const password = 'demo';
@@ -59,8 +61,11 @@ export async function startServer(
     plugins: idle ? ['IDLE', ...plugins] : plugins,
     now,
     journal: true,
+    // The server says that something changed only when it keeps a list of the changes.
+    ...(onChanged ? { changeLog: { max: 1 } } : {}),
     ...(state.lastMessageId ? { 'HIGHESTX-GM-MSGID': state.lastMessageId } : {}),
   });
+  if (onChanged) server.on('change', onChanged);
   // Its answers are many small writes. Waiting to join them costs 40 ms for each command.
   server.server.on('connection', (socket: Socket) => socket.setNoDelay(true));
   const openPort = await server.start(port, host);

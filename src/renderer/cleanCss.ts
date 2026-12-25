@@ -1,0 +1,102 @@
+import { contentId, isPictureData } from '../shared/pictures.ts';
+
+export interface CleanedCss {
+  css: string;
+  /** How many addresses of other computers were taken out. */
+  remote: number;
+}
+
+/** The parts of a style text that matter here. Everything else is a part of one character. */
+const parts = new RegExp(
+  [
+    String.raw`(?<comment>/\*.*?(?:\*/|$)|<!--|-->)`,
+    String.raw`(?<text>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)`,
+    // A name, such as a property, a keyword, `@import` or the beginning of `url(`.
+    String.raw`(?<name>[@#]?(?:[\w\-\u0080-\uffff]|\\[\da-f]{1,6}\s?|\\[^\n\da-f])+\(?)`,
+    '.',
+  ].join('|'),
+  'isy',
+);
+const urlEnd = /\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\\)])*))[^)]*\)?/sy;
+
+/** Functions that load what a plain text inside them names. */
+const loaders = new Set(['image-set(', '-webkit-image-set(', 'image(', 'src(', 'cross-fade(']);
+
+/**
+ * Takes out of a style everything that would be loaded from elsewhere, and puts the pictures of
+ * the message in their places. It reads the style once from the beginning to the end. The frame's
+ * policy would not load anything either, so a trick that gets past this shows nothing.
+ */
+export function cleanCss(
+  style: string,
+  pictures: ReadonlyMap<string, string> = new Map(),
+): CleanedCss {
+  let css = '';
+  let remote = 0;
+  let at = 0;
+  /** While something is left out: what has been read of it, and how deep in brackets it is. */
+  let left: { isImport: boolean; text: string; depth: number } | undefined;
+
+  while (at < style.length) {
+    parts.lastIndex = at;
+    const found = parts.exec(style);
+    const part = found?.[0] ?? '';
+    const name = found?.groups?.name ? decodeEscapes(part).toLowerCase() : '';
+    at = parts.lastIndex;
+
+    let kept = part;
+    if (found?.groups?.comment !== undefined) {
+      kept = ' ';
+    } else if (name === 'url(') {
+      urlEnd.lastIndex = at;
+      const [, double, single, plain = ''] = urlEnd.exec(style) ?? [];
+      at = urlEnd.lastIndex;
+      const address = decodeEscapes(double ?? single ?? plain.replace(/^["']/, '')).trim();
+      const picture = pictures.get(contentId(address) ?? '');
+      if (left) {
+        left.text += ` ${address}`;
+        continue;
+      }
+      if (isRemote(address)) remote += 1;
+      // A name in quotes cannot end early: these addresses have no quote in them.
+      const shown = picture ?? (isPictureData(address) ? encodeQuotes(address) : undefined);
+      kept = shown ? `url("${shown}")` : 'none';
+    } else if (name === 'prefers-color-scheme') {
+      // The message is on white whatever the system's setting is, so its dark colors must not come.
+      kept = 'no-color-scheme';
+    }
+
+    if (left) {
+      left.text += decodeEscapes(part);
+      if (part.endsWith('(')) left.depth += 1;
+      if (part === ')') left.depth -= 1;
+      if (left.isImport ? part !== ';' : left.depth > 0) continue;
+      if (namesRemote(left.text)) remote += 1;
+      css += left.isImport ? ' ' : 'none';
+      left = undefined;
+    } else if (name === '@import' || loaders.has(name)) {
+      left = { isImport: name === '@import', text: '', depth: 1 };
+    } else {
+      css += kept;
+    }
+  }
+  if (left && namesRemote(left.text)) remote += 1;
+  return { css, remote };
+}
+
+/** Whether an address leads to another computer. Browsers take `\` for `/` and skip line breaks. */
+export const isRemote = (address: string) =>
+  /^\s*(?:https?:|[/\\]{2})/i.test(address.replace(/[\t\r\n]/g, ''));
+
+/** The same for a text with several addresses in it. */
+export const namesRemote = (text: string) => /(?:^|[\s"',])(?:https?:|[/\\]{2})/i.test(text);
+
+const encodeQuotes = (address: string) => address.replace(/["\\\n\r\f]/g, encodeURIComponent);
+
+function decodeEscapes(text: string): string {
+  return text.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gis, (_, code?: string, character = '') => {
+    if (!code) return character === '\n' ? '' : character;
+    const point = Number.parseInt(code, 16);
+    return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : '\ufffd';
+  });
+}

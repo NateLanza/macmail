@@ -14,14 +14,14 @@
     "build": "node scripts/build.ts",
     "check:licenses": "node scripts/licenses.ts",
     "check:repo": "node scripts/repo-check.ts",
-    "e2e": "node scripts/build.ts && playwright test",
+    "e2e": "node scripts/build.ts --test-hooks && playwright test",
     "lint": "biome check .",
     "package": "node scripts/build.ts && node scripts/package.ts && node scripts/verify-package.ts",
     "setup:electron": "node node_modules/electron/install.js",
     "smoke": "npm run lint && npm run typecheck && npm run check:repo && npm run check:licenses && npm test",
     "start": "node scripts/build.ts && electron .",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.renderer-tests.json"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.12",

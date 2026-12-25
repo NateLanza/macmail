@@ -1,0 +1,440 @@
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type ElectronApplication, expect, type Page, test } from 'playwright/test';
+import { rawMail } from '../../src/engine/testing.ts';
+import { mailCallNames } from '../../src/shared/bridge.ts';
+import type { MailEvent } from '../../src/shared/mail.ts';
+import {
+  asOtherProgram,
+  chooseMenuItem,
+  deliver,
+  idOf,
+  launchApp,
+  root,
+  setServer,
+  subjects,
+  upToDate,
+} from './app.ts';
+
+let userData: string;
+let app: ElectronApplication;
+let window: Page;
+
+async function launch(...args: string[]): Promise<void> {
+  app = await launchApp(userData, ...args);
+  window = await app.firstWindow();
+}
+
+async function restart(...args: string[]): Promise<void> {
+  await app.close();
+  await launch(...args);
+}
+
+/** What the window is told from now on. */
+async function listen(): Promise<() => Promise<MailEvent[]>> {
+  await window.evaluate(() => {
+    const heard: MailEvent[] = [];
+    Object.assign(globalThis, { heard });
+    macmail.onMailEvent((event) => heard.push(event));
+  });
+  return () => window.evaluate(() => (globalThis as unknown as { heard: MailEvent[] }).heard);
+}
+
+const killEngine = () =>
+  app.evaluate(({ app }) => {
+    const engine = app.getAppMetrics().find(({ name }) => name === 'MacMail engine');
+    if (!engine) throw new Error('The engine is not running');
+    process.kill(engine.pid, 'SIGKILL');
+  });
+
+/** Everything a window can see of both accounts, but for the ids and the times of checks. */
+const everything = () =>
+  window.evaluate(async () => {
+    const all: Record<string, unknown> = {};
+    for (const { id } of await macmail.accounts()) {
+      for (const folder of await macmail.folders(id)) {
+        const { messages } = await macmail.page(id, folder.path, 0, 1_000);
+        all[`${id} ${folder.path}`] = {
+          ...folder,
+          messages: messages.map(({ subject, unread, flagged, answered, from }) => ({
+            subject,
+            unread,
+            flagged,
+            answered,
+            from,
+          })),
+        };
+      }
+    }
+    return all;
+  });
+
+const act = (subject: string, action: { type: 'flag' | 'archive' | 'read' }, folder = 'INBOX') =>
+  window.evaluate(
+    async ([subject, action, folder]) => {
+      const { messages } = await macmail.page('demo-gmail', folder, 0, 1_000);
+      const ids = messages.filter((one) => one.subject === subject).map(({ id }) => id);
+      if (ids.length === 0) throw new Error('No such message');
+      return macmail.act('demo-gmail', folder, ids, action);
+    },
+    [subject, action, folder] as const,
+  );
+
+/** The subjects of the messages in a folder of the Gmail server that match a search there. */
+const onServer = (folder: string, query: object) =>
+  asOtherProgram(app, 'demo-gmail', async (client) => {
+    await client.mailboxOpen(folder, { readOnly: true });
+    const found: string[] = [];
+    for await (const { envelope } of client.fetch(query, { envelope: true })) {
+      found.push(envelope?.subject ?? '');
+    }
+    return found;
+  });
+
+test.beforeEach(async () => {
+  userData = mkdtempSync(join(tmpdir(), 'macmail-e2e-'));
+  await launch();
+});
+test.afterEach(async () => {
+  await app.close();
+  rmSync(userData, { recursive: true, force: true });
+});
+
+test('the accounts are read without a window asking for anything', async () => {
+  const states = await window.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const ready = new Set<string>();
+        macmail.onMailEvent((event) => {
+          if (event.type !== 'status' || event.status.state !== 'up-to-date') return;
+          ready.add(event.account);
+          if (ready.size === 2) resolve([...ready].sort());
+        });
+      }),
+  );
+  expect(states).toEqual(['demo-gmail', 'demo-zoho']);
+});
+
+test('a window reads both demo accounts', async () => {
+  await upToDate(window);
+  const accounts = await window.evaluate(() => macmail.accounts());
+  expect(accounts).toEqual([
+    {
+      id: 'demo-gmail',
+      name: 'Gmail demo',
+      address: 'alex@gmail-like.test',
+      status: { state: 'up-to-date' },
+    },
+    {
+      id: 'demo-zoho',
+      name: 'Zoho demo',
+      address: 'alex@studio.example',
+      status: { state: 'up-to-date' },
+    },
+  ]);
+  expect(await subjects(window, 'demo-gmail', 'INBOX')).toContain('Walk on Saturday?');
+  const found = await window.evaluate(() =>
+    macmail.search({ text: 'lighthouse', offset: 0, limit: 10 }),
+  );
+  expect(found.messages[0]?.subject).toBe('Re: Walk on Saturday?');
+});
+
+test('new mail on the server is in the open window within 5 seconds', async () => {
+  await upToDate(window);
+  const heard = await listen();
+  for (const account of ['demo-gmail', 'demo-zoho'] as const) {
+    await deliver(app, account, rawMail(`News for ${account}`));
+    // Well below the 30 seconds between two checks, so it was the server that said so.
+    await expect
+      .poll(() => subjects(window, account, 'INBOX'), { timeout: 5_000 })
+      .toContain(`News for ${account}`);
+    expect(await heard()).toContainEqual(expect.objectContaining({ type: 'changed', account }));
+  }
+});
+
+test('actions show at once, can be undone, and create folders', async () => {
+  await upToDate(window);
+  await deliver(app, 'demo-gmail', rawMail('To be filed'));
+  await idOf(window, 'demo-gmail', 'To be filed');
+  const undo = await act('To be filed', { type: 'archive' });
+  expect(await subjects(window, 'demo-gmail', 'INBOX')).not.toContain('To be filed');
+  expect(await window.evaluate((id) => macmail.undo(id), undo)).toBe(true);
+  expect(await subjects(window, 'demo-gmail', 'INBOX')).toContain('To be filed');
+  expect(await window.evaluate((id) => macmail.undo(id), undo)).toBe(false);
+
+  // The Zoho account has no Archive folder yet.
+  const failure = await window.evaluate(async () => {
+    const [message] = (await macmail.page('demo-zoho', 'INBOX', 0, 1)).messages;
+    return macmail
+      .act('demo-zoho', 'INBOX', [message?.id ?? 0], { type: 'archive' })
+      .catch((error) => ({ ...error }));
+  });
+  expect(failure).toEqual({
+    code: 'missing-folder',
+    role: 'archive',
+    message: 'The account has no folder for that (archive).',
+  });
+  expect(await window.evaluate(() => macmail.createFolder('demo-zoho', 'Archive'))).toBe('Archive');
+  await window.evaluate(async () => {
+    const [message] = (await macmail.page('demo-zoho', 'INBOX', 0, 1)).messages;
+    await macmail.act('demo-zoho', 'INBOX', [message?.id ?? 0], { type: 'archive' });
+  });
+  expect(await subjects(window, 'demo-zoho', 'Archive')).toHaveLength(1);
+});
+
+test('an action made without the server survives a restart and reaches the server', async () => {
+  await deliver(app, 'demo-gmail', rawMail('Made offline'));
+  await idOf(window, 'demo-gmail', 'Made offline');
+  await upToDate(window);
+  await setServer(app, 'demo-gmail', false);
+  await act('Made offline', { type: 'flag' });
+  await act('Made offline', { type: 'archive' });
+
+  await restart('--demo-servers-off');
+  expect(await subjects(window, 'demo-gmail', 'INBOX')).not.toContain('Made offline');
+  const [message] = await window.evaluate(
+    async () => (await macmail.page('demo-gmail', '[Gmail]/All Mail', 0, 1)).messages,
+  );
+  expect(message).toMatchObject({ subject: 'Made offline', flagged: true });
+  await expect
+    .poll(() => window.evaluate(async () => (await macmail.accounts())[0]?.status.state))
+    .toBe('offline');
+
+  await setServer(app, 'demo-gmail');
+  await window.evaluate(() => macmail.checkNow('demo-gmail'));
+  await expect
+    .poll(() => onServer('[Gmail]/All Mail', { flagged: true }))
+    .toContain('Made offline');
+  expect(await onServer('INBOX', { all: true })).not.toContain('Made offline');
+});
+
+test('after the engine was killed the next call starts it again with the same mail', async () => {
+  await deliver(app, 'demo-gmail', rawMail('Before the crash'));
+  const id = await idOf(window, 'demo-gmail', 'Before the crash');
+  await upToDate(window);
+  const before = await everything();
+  const heard = await listen();
+
+  await killEngine();
+  await expect.poll(heard).toContainEqual({ type: 'everything-changed', sameIds: true });
+  expect(await everything()).toEqual(before);
+  expect(await idOf(window, 'demo-gmail', 'Before the crash')).toBe(id);
+
+  // Once with the change on its way, and once with a server that cannot take it yet.
+  await act('Before the crash', { type: 'flag' });
+  await killEngine();
+  await expect.poll(async () => (await heard()).filter(isRestart).length).toBe(2);
+  await expect.poll(() => onServer('INBOX', { flagged: true })).toContain('Before the crash');
+
+  await setServer(app, 'demo-gmail', false);
+  await act('Before the crash', { type: 'archive' });
+  await killEngine();
+  await expect.poll(async () => (await heard()).filter(isRestart).length).toBe(3);
+  expect(await subjects(window, 'demo-gmail', 'INBOX')).not.toContain('Before the crash');
+  await expect.poll(() => onServer('INBOX', { all: true })).not.toContain('Before the crash');
+  expect(await onServer('[Gmail]/All Mail', { all: true })).toContain('Before the crash');
+});
+
+const isRestart = ({ type }: MailEvent) => type === 'everything-changed';
+
+test('a call that the engine dies under fails with a code', async () => {
+  await upToDate(window);
+  await setServer(app, 'demo-gmail', false);
+  const waiting = window.evaluate(() =>
+    macmail.createFolder('demo-gmail', 'Never').then(
+      () => 'made',
+      ({ code }) => code,
+    ),
+  );
+  expect(['folder-not-created', 'engine-stopped']).toContain(
+    await Promise.all([waiting, killEngine()]).then(([code]) => code),
+  );
+});
+
+test('quitting and starting again finds the same mail, and a reset the invented one', async () => {
+  await upToDate(window);
+  const invented = await everything();
+  await deliver(app, 'demo-gmail', rawMail('Kept'));
+  await idOf(window, 'demo-gmail', 'Kept');
+  await act('Kept', { type: 'read' });
+  await act('Re: Walk on Saturday?', { type: 'archive' });
+  await window.evaluate(() => macmail.createFolder('demo-gmail', 'Mine'));
+  await upToDate(window);
+  await expect.poll(() => onServer('INBOX', { seen: true })).toContain('Kept');
+  const before = await everything();
+  expect(before).not.toEqual(invented);
+
+  await restart();
+  await upToDate(window);
+  expect(await everything()).toEqual(before);
+
+  const heard = await listen();
+  await chooseMenuItem(app, 'Reset Demo Mail');
+  await expect.poll(heard).toContainEqual({ type: 'everything-changed', sameIds: false });
+  await upToDate(window);
+  expect(await everything()).toEqual(invented);
+});
+
+test('every call refuses wrong arguments', async () => {
+  const text = { offset: 0, limit: 1 };
+  const page = ['demo-gmail', 'INBOX', 0, 10];
+  const wrong: Record<(typeof mailCallNames)[number], unknown[][]> = {
+    accounts: [['more']],
+    folders: [[], [1], [''], ['demo-gmail', 'more']],
+    page: [
+      page.with(3, 1_001),
+      page.with(3, 0),
+      page.with(2, -1),
+      page.with(2, 0.5),
+      page.with(2, Number.NaN),
+      ['demo-gmail', null, 0, 10],
+      page.slice(1),
+    ],
+    message: [[], ['1'], [0], [-1], [2 ** 60], [{ id: 1 }]],
+    search: [
+      [text],
+      [{ ...text, text: 'x'.repeat(10_001) }],
+      [{ text: 'x', offset: 0, limit: 1_001 }],
+      [{ ...text, text: 'x', more: 1 }],
+    ],
+    act: [
+      ['demo-gmail', 'INBOX', Array(10_001).fill(1), { type: 'read' }],
+      ['demo-gmail', 'INBOX', ['1'], { type: 'read' }],
+      ['demo-gmail', 'INBOX', [1], { type: 'burn' }],
+      ['demo-gmail', 'INBOX', [1], { type: 'move' }],
+      ['demo-gmail', 'INBOX', [1], { type: 'read', to: 'INBOX' }],
+    ],
+    undo: [[], [1], ['x'.repeat(101)]],
+    createFolder: [['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'x'.repeat(1_001)]],
+    checkNow: [[], [null]],
+    readMessage: [[], ['1']],
+    source: [[], ['1']],
+    showMessage: [[], ['html'], ['pdf', ''], ['html', 1]],
+    saveAttachment: [[1], [1, -1], [1, 0, '/tmp/x'], ['1', 0]],
+    saveAllAttachments: [[], [1, '/tmp']],
+    previewAttachment: [[1], [1, 'x']],
+  };
+  for (const name of mailCallNames) {
+    for (const values of wrong[name]) {
+      const code = await window.evaluate(
+        ([name, values]) =>
+          (macmail[name] as (...values: unknown[]) => Promise<unknown>)(...values).then(
+            () => 'answered',
+            (failure) => failure.code,
+          ),
+        [name, values] as const,
+      );
+      expect([name, code]).toEqual([name, 'wrong-arguments']);
+    }
+  }
+});
+
+test('calls are answered only for the page they are for, and not for a frame in it', async () => {
+  // A window like the app's own, but with a script that can ask for anything, in frames too.
+  const preload = join(userData, 'preload.cjs');
+  writeFileSync(
+    preload,
+    `const { contextBridge, ipcRenderer } = require('electron');
+    contextBridge.exposeInMainWorld('ask', (...values) => ipcRenderer.invoke(...values));`,
+  );
+  const opened = app.waitForEvent('window');
+  await app.evaluate(({ BrowserWindow }, preload) => {
+    const window = new BrowserWindow({
+      show: false,
+      webPreferences: { preload, sandbox: true, nodeIntegrationInSubFrames: true },
+    });
+    void window.loadURL('app://macmail/index.html');
+  }, preload);
+  const other = await opened;
+  type Asking = { ask(...values: unknown[]): Promise<{ ok: boolean; failure?: { code: string } }> };
+  const ask = async (page: Pick<Page, 'evaluate'>, name: string, ...values: unknown[]) => {
+    const answer = await page.evaluate(
+      (all) => (globalThis as unknown as Asking).ask(...all),
+      [`call:${name}`, ...values],
+    );
+    return answer.ok ? 'answered' : answer.failure?.code;
+  };
+
+  expect(await ask(other, 'accounts')).toBe('answered');
+  expect(await ask(other, 'version')).toBe('not-allowed');
+  await other.evaluate(`(async () => {
+    const answer = await ask('call:showMessage', 'html', '<p>Hello</p>');
+    const frame = document.createElement('iframe');
+    frame.src = answer.result;
+    document.body.append(frame);
+  })()`);
+  await expect.poll(() => other.frames().map((frame) => frame.url())).toHaveLength(2);
+  const [, inside] = other.frames();
+  if (!inside) throw new Error('There is no frame');
+  await expect(inside.locator('p')).toHaveText('Hello');
+  const values: Record<string, unknown[]> = {
+    folders: ['demo-gmail'],
+    page: ['demo-gmail', 'INBOX', 0, 1],
+    showMessage: ['html', ''],
+  };
+  for (const name of [...mailCallNames, 'version', 'copyResults']) {
+    expect([name, await ask(inside, name, ...(values[name] ?? []))]).toEqual([name, 'not-allowed']);
+  }
+
+  await other.goto('app://macmail/self-test.html');
+  expect(await ask(other, 'version')).toBe('answered');
+  expect(await ask(other, 'accounts')).toBe('not-allowed');
+  // A page that is not the app's own does not even open, apart from the empty one.
+  const load = (address: string) =>
+    app.evaluate(async ({ BrowserWindow }, address) => {
+      const [window] = BrowserWindow.getAllWindows().filter((one) => !one.isVisible());
+      return window?.loadURL(address).then(
+        () => 'open',
+        () => 'refused',
+      );
+    }, address);
+  expect(await load('data:text/html,<p>Another page')).toBe('refused');
+  expect(await load('about:blank')).toBe('open');
+  expect(await ask(other, 'accounts')).toBe('not-allowed');
+});
+
+test('a second start brings the first window forward and ends', async () => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
+  const electron = createRequire(import.meta.url)('electron') as string;
+  const second = spawn(
+    electron,
+    [
+      ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-gpu'] : []),
+      `--user-data-dir=${userData}`,
+      root,
+    ],
+    { stdio: 'ignore' },
+  );
+  expect(await new Promise((resolve) => second.once('exit', resolve))).toBe(0);
+  await expect
+    .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()))
+    .toBe(true);
+  expect(app.windows()).toHaveLength(1);
+});
+
+test('the main window opens where it was', async () => {
+  const wanted = { x: 60, y: 70, width: 640, height: 480 };
+  const bounds = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBounds());
+  await app.evaluate(
+    ({ BrowserWindow }, wanted) => BrowserWindow.getAllWindows()[0]?.setBounds(wanted),
+    wanted,
+  );
+  await expect.poll(bounds).toEqual(wanted);
+  // Electron writes it down a moment after the last change.
+  await window.waitForTimeout(1_000);
+  await restart();
+  expect(await bounds()).toEqual(wanted);
+});
+
+test('on a Mac the app stays open without a window, and a click in the Dock opens it', async () => {
+  test.skip(process.platform !== 'darwin', 'Elsewhere the app ends with its last window.');
+  await window.close();
+  const opened = app.waitForEvent('window');
+  await app.evaluate(({ app }) => app.emit('activate', {}, false));
+  window = await opened;
+  await upToDate(window);
+});

@@ -10,61 +10,20 @@ body {
 }
 
 main {
-  padding: 24px 28px;
-}
-
-h1 {
-  margin: 0 0 8px;
-  font-size: 20px;
-  font-weight: 600;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 12px;
 }
 
 p {
-  margin: 0 0 16px;
-}
-
-ul {
-  margin: 0 0 20px;
-  padding: 0;
-  list-style: none;
-}
-
-li {
-  display: grid;
-  grid-template-columns: 150px 70px 1fr;
-  gap: 12px;
-  padding: 8px 0;
-  border-top: 1px solid light-dark(#d8d8dc, #3a3a3d);
-}
-
-li strong {
-  font-weight: 600;
-}
-
-li[data-status="pass"] .status {
-  color: light-dark(#0b6b2e, #5fd38a);
-}
-
-li[data-status="fail"] .status {
-  color: light-dark(#b3150a, #ff8a80);
-}
-
-.detail {
-  overflow-wrap: anywhere;
-}
-
-.actions {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-button {
-  padding: 4px 14px;
-  font: inherit;
-}
-
-#version {
   margin: 0;
-  color: light-dark(#5b5b60, #a5a5ab);
+}
+
+.message {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid light-dark(#d8d8dc, #3a3a3d);
 }
