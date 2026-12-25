@@ -1,7 +1,12 @@
-import type { MenuItem } from 'electron';
+import type { Menu, MenuItem } from 'electron';
 import { expect, test, vi } from 'vitest';
-import type { MenuCommand } from '../shared/commands.ts';
-import { menuTemplate } from './menu.ts';
+import {
+  type CommandName,
+  type MenuCommand,
+  type MenuState,
+  menuCommands,
+} from '../shared/commands.ts';
+import { menuTemplate, messageMenuTemplate, showMenuState } from './menu.ts';
 
 const commands: MenuCommand[] = [
   { name: 'archive', menu: 'Message', label: 'Archive', shortcut: 'CmdOrCtrl+E' },
@@ -12,10 +17,10 @@ function setUp(platform: NodeJS.Platform, list = commands) {
   const actions = { sendCommand: vi.fn(), resetDemo: vi.fn(), checkThisMac: vi.fn() };
   const menus = menuTemplate(platform, list, actions);
   const items = menus.flatMap(({ submenu }) => (Array.isArray(submenu) ? submenu : []));
-  const choose = (label: string) =>
+  const choose = (label: string, triggeredByAccelerator = false) =>
     items
       .find((one) => one.label === label)
-      ?.click?.({} as MenuItem, undefined, { triggeredByAccelerator: false });
+      ?.click?.({} as MenuItem, undefined, { triggeredByAccelerator });
   return { actions, choose, items, names: menus.map(({ label, role }) => label ?? role) };
 }
 
@@ -31,14 +36,76 @@ test('has the standard menus, and those of the commands after View', () => {
   expect(setUp('linux').names).toEqual(['File', 'Edit', 'View', 'Message', 'windowMenu', 'help']);
 });
 
-test('a command is in its menu with its shortcut and sends its name', () => {
+test('a command is in its menu with its shortcut, and sends its name and how it was chosen', () => {
   const { actions, choose, items } = setUp('darwin');
   expect(items.find(({ label }) => label === 'Archive')?.accelerator).toBe('CmdOrCtrl+E');
   choose('Archive');
-  choose('Find');
-  expect(actions.sendCommand.mock.calls).toEqual([['archive'], ['find']]);
+  choose('Find', true);
+  expect(actions.sendCommand.mock.calls).toEqual([
+    ['archive', false],
+    ['find', true],
+  ]);
   choose('Reset Demo Mail');
   choose('Check This Mac…');
   expect(actions.resetDemo).toHaveBeenCalledOnce();
   expect(actions.checkThisMac).toHaveBeenCalledOnce();
+});
+
+test('the commands of the Edit menu take the places of the standard items', () => {
+  const edit = menuTemplate('darwin', menuCommands, {
+    sendCommand: vi.fn(),
+    resetDemo: vi.fn(),
+    checkThisMac: vi.fn(),
+  }).find(({ label }) => label === 'Edit')?.submenu;
+  const items = Array.isArray(edit) ? edit : [];
+  expect(items.map(({ label, role, type }) => label ?? role ?? type)).toEqual([
+    'Undo',
+    'Redo',
+    'separator',
+    'cut',
+    'copy',
+    'paste',
+    'pasteAndMatchStyle',
+    'Delete',
+    'Select All',
+    'separator',
+    'Search Mail',
+  ]);
+});
+
+test('no two commands have the same name or shortcut', () => {
+  const commands: readonly MenuCommand[] = menuCommands;
+  const shortcuts = commands.flatMap(({ shortcut }) => shortcut ?? []);
+  expect(new Set(shortcuts).size).toBe(shortcuts.length);
+  expect(new Set(commands.map(({ name }) => name)).size).toBe(commands.length);
+});
+
+const state: MenuState = { enabled: ['archive', 'read'], other: ['read'] };
+
+test('the menu bar offers what the window can do, and text can always be edited', () => {
+  const items = new Map(menuCommands.map(({ name }) => [name, { enabled: true, label: '' }]));
+  const menu = { getMenuItemById: (id: CommandName) => items.get(id) ?? null };
+  showMenuState(menu as unknown as Menu, state);
+  const on = [...items].filter(([, { enabled }]) => enabled).map(([name]) => name);
+  expect(on).toEqual(['undo', 'redo', 'delete', 'select-all', 'read', 'archive']);
+  expect(items.get('read')?.label).toBe('Mark as Unread');
+  expect(items.get('flag')?.label).toBe('Flag');
+  showMenuState(null, state);
+});
+
+test('the menu of a message has its commands, and deleting forever only where that is possible', () => {
+  const choose = vi.fn();
+  const items = messageMenuTemplate(state, choose);
+  expect(items.map(({ label, enabled }) => `${label} ${enabled}`)).toEqual([
+    'Mark as Unread true',
+    'Flag false',
+    'Archive true',
+    'Move to Junk false',
+    'Move To… false',
+    'Delete false',
+  ]);
+  items[2]?.click?.({} as MenuItem, undefined, { triggeredByAccelerator: false });
+  expect(choose).toHaveBeenCalledWith('archive');
+  const inTrash = messageMenuTemplate({ enabled: ['delete-forever'], other: [] }, choose);
+  expect(inTrash.at(-1)?.label).toBe('Delete Forever…');
 });

@@ -28,6 +28,8 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 
 A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy. The menu commands are listed in `src/shared/commands.ts`.
 
+What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
+
 The demo keeps everything in the folder `demo` of the app's data. "Reset Demo Mail" in the File menu brings back the invented mail, and "Check This Mac…" in the Help menu opens the self-test.
 
 Other folders: `scripts/` builds, packs, installs and checks the app. `tests/e2e/` starts the whole app and uses it. Unit tests sit next to the code they test.

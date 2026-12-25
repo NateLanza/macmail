@@ -63,6 +63,21 @@ export function readPage(
   return { total: Number(count?.total), messages: rows.map(readSummary) };
 }
 
+/** The ids of a folder's messages, in the order of its pages. */
+export function readIds(database: DatabaseSync, account: string, path: string): number[] {
+  return database
+    .prepare(`
+      SELECT message_id, date, uid, 0 AS shown_id FROM placements
+      WHERE is_hidden = 0
+        AND folder_id = (SELECT id FROM folders WHERE account = ?1 AND path = ?2)
+      UNION ALL
+      SELECT message_id, date, uid, message_id FROM shown
+      WHERE folder_id = (SELECT id FROM folders WHERE account = ?1 AND path = ?2)
+      ORDER BY date DESC, uid DESC, shown_id`)
+    .all(account, path)
+    .map((row) => Number(row.message_id));
+}
+
 export function readDetails(database: DatabaseSync, id: number): MessageDetails | undefined {
   const row = database
     .prepare(`

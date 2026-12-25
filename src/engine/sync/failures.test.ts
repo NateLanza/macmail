@@ -88,6 +88,40 @@ test('waits longer after each failure, and not at all when the network returns',
   await bench.upToDate('zoho');
 });
 
+test('checkNow connects at once when the account is offline, and ends when that fails', async () => {
+  const fake = await startZohoFake({ now });
+  await fake.stop();
+  bench.start('zoho', fake);
+  await until(() => offline() === 1);
+  await bench.engine.checkNow('zoho');
+  expect(offline()).toBe(2);
+
+  const back = await bench.fake(startZohoFake({ now, port: fake.port }));
+  back.control.addMessage('Sent', { raw: rawMail('Sent meanwhile') });
+  // The clock stands still, so no planned try can have come.
+  await bench.engine.checkNow('zoho');
+  expect(offline()).toBe(2);
+  await bench.upToDate('zoho');
+  expect(bench.subjects('zoho', 'Sent')).toContain('Sent meanwhile');
+});
+
+test('checkNow ends also when the engine stops or the connection is lost', async () => {
+  const fake = await bench.fake(startZohoFake({ now }));
+  bench.start('zoho', fake);
+  await bench.upToDate('zoho');
+  const lost = fake.script.add({ on: 'command', command: 'LIST', close: 'reset', times: 1 });
+  await bench.engine.checkNow('zoho');
+  expect(lost.hits).toBe(1);
+  expect(bench.state('zoho')).toBe('offline');
+
+  const slow = fake.script.add({ on: 'command', command: 'LIST', delay: 60_000 });
+  const waiting = bench.engine.checkNow('zoho');
+  await until(() => slow.hits === 1);
+  await bench.engine.stopAccount('zoho');
+  await waiting;
+  await bench.engine.checkNow('zoho');
+});
+
 test('after sleep the connections are made anew at once', async () => {
   const fake = await bench.fake(startZohoFake({ now }));
   bench.start('zoho', fake);
@@ -111,7 +145,7 @@ test('a refused sign-in is tried again only when someone says so', async () => {
   await until(() => bench.state('zoho') === 'sign-in-refused');
   fake.control.clearJournal();
   bench.clock.advance(day);
-  bench.engine.checkNow('zoho');
+  await bench.engine.checkNow('zoho');
   bench.engine.networkReturned();
   await settle();
   expect(commands(fake)).toEqual([]);

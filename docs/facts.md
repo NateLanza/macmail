@@ -14,6 +14,11 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - `prefers-color-scheme` in a frame from another origin follows the system and not the `color-scheme` of the frame element. (Linux, 2026-12-25)
 - A plain object that a preload function rejects with reaches the page with all its properties. An `Error` keeps only its message. (2026-12-25)
 - Electron's `windowStatePersistence` writes a window's place down about 0.3 seconds after it changed. (Linux, 2026-12-25)
+- In the main window with 50,000 messages in the Inbox, no row in sight was ever empty with the wheel. In ten runs the longest time that one was empty was 153 ms while the scroll bar was dragged to the middle, 119 ms while it was dragged to the end, and 47 ms while Page Down was held. Most runs stayed below 65 ms, and no time between two frames was longer than 45 ms. `tests/e2e/window.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- Reading the ids of 50,000 messages from the cache takes 60 to 130 ms. (Linux, 2026-12-25)
+- An archived message was gone from the list after 27 to 29 ms while its server was off. (Linux, 2026-12-25)
+- An engine that is killed each time it has started ran again after 0.03 seconds three times, and then after 1, 2, 4 and 8 seconds. (Linux, 2026-12-25)
+- A menu shortcut that has only the Command key cannot be set in Electron away from a Mac. `Ctrl+Meta+A` can, on every system. (2026-12-25)
 - gitleaks 8.30.1 always keeps its built-in list of skipped paths when a configuration extends the built-in one. It reads a stream in pieces: of 8,000 invented tokens in a text without empty lines it missed 9, and with an empty line after every 50 lines none. (2026-12-24)
 
 ## Read, not measured

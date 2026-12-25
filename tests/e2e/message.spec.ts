@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { deliver, idOf, launchApp, openSelfTest } from './app.ts';
+import { deliver, idOf, launchApp, openSelfTest, row } from './app.ts';
 import { hostile, type Sample } from './hostile.ts';
 
 let userData: string;
@@ -87,16 +87,17 @@ const attachment = (name: string, content: Buffer, type = 'application/octet-str
   content,
 });
 
-/** Delivers a message and shows it the way the app does. */
+/** Delivers a message and chooses it in the list. */
 async function show(subject: string, raw: string): Promise<Frame> {
   await deliver(app, 'demo-gmail', raw);
-  const id = await idOf(window, 'demo-gmail', subject);
-  await window.getByLabel('Message').first().fill(String(id));
-  await expect(window.getByText(/^Remote pictures: /)).toBeVisible();
+  await row(window, subject).click();
   return messageFrame();
 }
 
-/** Shows HTML in the frame as it is, without cleaning it and without `sandbox` on the element. */
+/**
+ * Shows HTML in the frame as it is, without cleaning it and without `sandbox` on the element. It
+ * takes the place of a message that is open.
+ */
 async function showUncleaned(html: string): Promise<Frame> {
   await window.evaluate(`(async () => {
     const element = document.createElement('iframe');
@@ -116,8 +117,14 @@ async function messageFrame(): Promise<Frame> {
   return frame;
 }
 
-const remotePictures = async () =>
-  Number((await window.getByText(/^Remote pictures: /).textContent())?.replace(/\D/g, ''));
+/** The line is only there when there are any. */
+async function remotePictures(): Promise<number> {
+  const line = window.getByText(/remote pictures? (was|were) not loaded/);
+  return (await line.count()) > 0 ? Number((await line.textContent())?.replace(/\D/g, '')) : 0;
+}
+
+/** Something of the app's own that a click reaches, and that does nothing by itself. */
+const searchField = () => window.getByRole('searchbox', { name: 'Search' });
 
 const isInFront = () =>
   app.evaluate(({ BrowserWindow }) =>
@@ -162,8 +169,8 @@ async function expectHarmless(sample: Sample, frame: Frame): Promise<void> {
   expect(frame.url(), sample.name).toBe(address);
 
   // The app's own button is on top, and a click reaches it.
-  await window.getByLabel('Message').first().click();
-  await expect(window.getByLabel('Message').first()).toBeFocused();
+  await searchField().click();
+  await expect(searchField()).toBeFocused();
 
   await bringForward();
   // A real click on everything in the message that can be clicked, where it can be seen.
@@ -220,6 +227,7 @@ test('hostile messages do nothing', async () => {
 test('the frame alone holds hostile messages that nothing has cleaned', async () => {
   const log = join(userData, 'network.json');
   await launch(`--log-net-log=${log}`);
+  await show('Open', rawMail('Open'));
   for (const sample of hostile) {
     await expectHarmless(sample, await showUncleaned(sample.html));
   }
@@ -236,6 +244,7 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
 
 test('nothing but the frame can load a message, and only while it is shown', async () => {
   await launch();
+  await show('Open', rawMail('Open'));
   const first = await showUncleaned('<p>First</p>');
   const address = first.url();
   await expect(first.locator('p')).toHaveText('First');
@@ -278,7 +287,7 @@ test('a link opens outside once for each real click, and its true address shows'
   const frame = await show('Links', mail('Links', html));
   await frame.locator('#web').hover();
   await expect(window.locator('.link')).toHaveText('https://real.example/path?a=1');
-  await window.getByLabel('Message').first().hover();
+  await searchField().hover();
   await expect(window.locator('.link')).toHaveText('');
   expect((await noted()).opened).toEqual([]);
 
@@ -488,5 +497,5 @@ test('a failure to save says why, in words without a path', async () => {
   await show('File', mail('File', '<p>One</p>', [attachment('a.txt', pixel)]));
   rmSync(saved, { recursive: true });
   await window.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(window.getByRole('status')).toHaveText('The attachment could not be saved.');
+  await expect(window.getByRole('alert')).toContainText('The attachment could not be saved.');
 });

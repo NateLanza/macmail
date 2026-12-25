@@ -18,7 +18,7 @@ import { Cache } from './cache/cache.ts';
 import { ChangeList } from './cache/changes.ts';
 import { openCache } from './cache/schema.ts';
 import { search } from './cache/search.ts';
-import { readDetails, readFolders, readPage } from './cache/views.ts';
+import { readDetails, readFolders, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { Indexer } from './indexer.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
@@ -114,9 +114,12 @@ export class MailEngine extends EventEmitter<Events> {
     return this.#accounts.get(id)?.status;
   }
 
-  /** Checks without waiting for the next time. It also ends the wait of an account that is offline. */
-  checkNow(id: string): void {
-    this.#accounts.get(id)?.checkNow();
+  /**
+   * Checks without waiting for the next time. It also ends the wait of an account that is offline.
+   * Resolves when the check has ended, also when the account could not be reached.
+   */
+  async checkNow(id: string): Promise<void> {
+    await this.#accounts.get(id)?.checkNow();
   }
 
   /** After a refused sign-in nothing is tried until this is called. */
@@ -136,6 +139,11 @@ export class MailEngine extends EventEmitter<Events> {
   /** Part of a folder, newest first. `offset` counts from the newest message. */
   page(account: string, folder: string, offset: number, limit: number): MessagePage {
     return readPage(this.#database, account, folder, offset, limit);
+  }
+
+  /** All of a folder, in the order of `page`. */
+  messageIds(account: string, folder: string): number[] {
+    return readIds(this.#database, account, folder);
   }
 
   /**

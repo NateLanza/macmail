@@ -1,6 +1,12 @@
 /** Helpers for the whole-app tests. */
 import { join } from 'node:path';
-import { _electron, type ElectronApplication, expect, type Page } from 'playwright/test';
+import {
+  _electron,
+  type ElectronApplication,
+  expect,
+  type Locator,
+  type Page,
+} from 'playwright/test';
 import { otherClient } from '../../src/engine/testing.ts';
 import type { Bridge } from '../../src/shared/bridge.ts';
 import type { DemoServer } from '../../src/shared/engineCalls.ts';
@@ -29,14 +35,19 @@ export function launchApp(userData: string, ...args: string[]): Promise<Electron
   });
 }
 
-/** Chooses an item of the menu bar by its label. */
-export function chooseMenuItem(app: ElectronApplication, label: string): Promise<void> {
-  return app.evaluate(({ Menu }, wanted) => {
+/** Chooses an item of the menu bar by its label, with the mouse or as its shortcut does it. */
+export function chooseMenuItem(
+  app: ElectronApplication,
+  label: string,
+  triggeredByAccelerator = false,
+): Promise<void> {
+  const choice = [label, triggeredByAccelerator] as const;
+  return app.evaluate(({ Menu }, [wanted, triggeredByAccelerator]) => {
     const items = Menu.getApplicationMenu()?.items.flatMap(({ submenu }) => submenu?.items ?? []);
     const item = items?.find((one) => one.label === wanted);
     if (!item) throw new Error(`The menu has no ${wanted}`);
-    item.click();
-  }, label);
+    item.click({ triggeredByAccelerator });
+  }, choice);
 }
 
 export async function openSelfTest(app: ElectronApplication): Promise<Page> {
@@ -105,3 +116,48 @@ export async function idOf(window: Page, account: DemoAccount, subject: string):
     .toBeDefined();
   return id ?? 0;
 }
+
+/** What a person sees and uses of the main window, found by what it is called. */
+export const list = (window: Page) => window.getByRole('listbox', { name: 'Messages' });
+
+export const rows = (window: Page) => list(window).getByRole('option');
+
+/** The rows with this subject. */
+export const row = (window: Page, subject: string) =>
+  rows(window).filter({ has: window.getByText(subject, { exact: true }) });
+
+export const selectedRows = (window: Page) => list(window).getByRole('option', { selected: true });
+
+const accountNames = { 'demo-gmail': 'Gmail demo', 'demo-zoho': 'Zoho demo' } as const;
+
+export const accountGroup = (window: Page, account: DemoAccount) =>
+  window.getByRole('group', { name: accountNames[account], exact: true });
+
+/** By its name alone, with or without a number behind it. */
+export const folder = (window: Page, account: DemoAccount, name: string): Locator =>
+  accountGroup(window, account).getByRole('treeitem', { name: new RegExp(`^${name}(,|$)`) });
+
+export async function openFolder(window: Page, account: DemoAccount, name: string): Promise<void> {
+  await folder(window, account, name).click();
+  await expect(window.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+}
+
+/** Presses keys the way the system does, so that the menu bar hears of them too. */
+export async function press(
+  app: ElectronApplication,
+  keyCode: string,
+  ...modifiers: ('control' | 'shift' | 'alt' | 'meta')[]
+): Promise<void> {
+  await app.evaluate(
+    ({ BrowserWindow }, [keyCode, modifiers]) => {
+      const contents = BrowserWindow.getFocusedWindow()?.webContents;
+      if (!contents) throw new Error('No window has the keyboard');
+      contents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: [...modifiers] });
+      contents.sendInputEvent({ type: 'keyUp', keyCode, modifiers: [...modifiers] });
+    },
+    [keyCode, modifiers] as const,
+  );
+}
+
+/** The Command key on a Mac, and the Control key elsewhere. */
+export const command = process.platform === 'darwin' ? 'meta' : 'control';

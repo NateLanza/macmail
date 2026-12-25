@@ -291,6 +291,42 @@ test('checkNow does not wait for the next check', async () => {
   bench.start('zoho', fake);
   await bench.upToDate('zoho');
   fake.control.addMessage('Sent', { raw: rawMail('Sent elsewhere') });
-  bench.engine.checkNow('zoho');
-  await until(() => bench.subjects('zoho', 'Sent').includes('Sent elsewhere'));
+  await bench.engine.checkNow('zoho');
+  expect(bench.subjects('zoho', 'Sent')).toContain('Sent elsewhere');
+});
+
+test('checkNow during a check finds what came after that check had passed its folder', async () => {
+  const fake = await bench.fake(startZohoFake({ now, idle: false }));
+  bench.start('zoho', fake);
+  await bench.upToDate('zoho');
+  // The check looks at the Inbox before Sent, and is held up there.
+  fake.control.addMessage('INBOX', { raw: rawMail('First') });
+  fake.control.addMessage('Sent', { raw: rawMail('Second') });
+  const opening = { on: 'command', command: 'EXAMINE', mailbox: 'Sent' } as const;
+  const slow = fake.script.add({ ...opening, delay: 300, times: 1 });
+  const order: string[] = [];
+  const first = bench.engine.checkNow('zoho').then(() => {
+    order.push(`first ${bench.subjects('zoho', 'INBOX').includes('Late')}`);
+  });
+  await until(() => slow.hits === 1);
+  expect(bench.subjects('zoho', 'INBOX')).toContain('First');
+  fake.control.addMessage('INBOX', { raw: rawMail('Late') });
+  const second = bench.engine.checkNow('zoho').then(() => {
+    order.push(`second ${bench.subjects('zoho', 'INBOX').includes('Late')}`);
+  });
+  await Promise.all([first, second]);
+  expect(order).toEqual(['first false', 'second true']);
+});
+
+test('checkNow comes before the next part of the first download', async () => {
+  const fake = await bench.fake(startZohoFake({ now, mail: manyMails(3_000), idle: false }));
+  bench.start('zoho', fake);
+  await until(() => bench.subjects('zoho', 'INBOX').length >= 200);
+  fake.control.addMessage('Sent', { raw: rawMail('Sent elsewhere') });
+  const before = bench.subjects('zoho', 'INBOX').length;
+  await bench.engine.checkNow('zoho');
+  expect(bench.subjects('zoho', 'Sent')).toContain('Sent elsewhere');
+  // The part that was on its way, and one that can have come before this test looked.
+  expect(bench.subjects('zoho', 'INBOX').length).toBeLessThanOrEqual(before + 400);
+  expect(bench.state('zoho')).toBe('downloading');
 });

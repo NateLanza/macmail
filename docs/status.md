@@ -4,7 +4,16 @@ Update this file in the pull request that changes what it says.
 
 ## What works
 
-Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. Its window is a plain stand-in for the real one: it shows one message by its number, with its pictures, links and attachments. Everything the real window needs from the rest of the app is there: lists, search, filing with undo, events for new mail, and the menu bar.
+Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. In the main window their mail can be read, searched and filed, with undo:
+
+- the folders of both accounts, with the state of each account;
+- a button in the toolbar that gets the new mail of all accounts at once, and tries to connect those that are offline;
+- a list that stays quick with 50,000 messages, and where new mail does not move what is being looked at;
+- a message with its pictures, links, attachments, headers and source;
+- archive, delete, junk, flag, read and move, from the toolbar, the menus, by shortcut and by dragging. A change that the server refuses is taken back and says why;
+- search in the mail that is downloaded, in every folder or in the open one.
+
+When the engine process stops, it is started again and the window goes on where it was. When it stops again and again, there are pauses of a second to a minute, and the window says that mail is not available.
 
 The self-test is a window of its own, "Check This Mac…" in the Help menu. It checks the macOS version, the app's signature, notifications, encrypted storage with a Keychain key, and writes that reach the drive.
 
@@ -13,9 +22,9 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 | Stage | What it brings | State |
 |---|---|---|
 | Setup | the repository, its checks, and an app that tests itself | in review |
-| 1 | read and file mail, with two demo accounts on fake servers | the engine downloads mail, keeps it current, files it, with undo, and searches what is downloaded; the app runs it with the demo accounts and shows a message safely; the design of the main window comes next |
+| 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
 | 2 | write and send, clean pasting, adding an account, a check of real accounts | not started |
-| 3 | everyday features: search on the server, folders, send later, signatures and more | not started |
+| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
 
@@ -28,7 +37,9 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - The app has Electron's icon.
 - Remote pictures in mail are never loaded. They are counted and marked, and loading them when the user allows it comes with stage 3.
 - Links inside a message to another place in the same message do nothing.
-- If the engine process stopped again each time soon after its start, the windows would start it again without a pause.
+- The main window has only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
+- The sidebar does not say when an account was last checked, because the engine does not keep that time.
+- Undo reaches back only to the last start of the engine process.
 - Quick Look, the mark on saved attachments and the Dock have been written on Linux. The `mac` job tests the mark and the Dock, and a person has to look at Quick Look.
 - Electron's own information file asks for camera, microphone and Bluetooth access texts. MacMail never uses them, and refuses every such request from a window.
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.

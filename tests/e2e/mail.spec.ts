@@ -43,12 +43,14 @@ async function listen(): Promise<() => Promise<MailEvent[]>> {
   return () => window.evaluate(() => (globalThis as unknown as { heard: MailEvent[] }).heard);
 }
 
-const killEngine = () =>
-  app.evaluate(({ app }) => {
+const signalEngine = (signal: 'SIGKILL' | 'SIGSTOP') =>
+  app.evaluate(({ app }, signal) => {
     const engine = app.getAppMetrics().find(({ name }) => name === 'MacMail engine');
     if (!engine) throw new Error('The engine is not running');
-    process.kill(engine.pid, 'SIGKILL');
-  });
+    process.kill(engine.pid, signal);
+  }, signal);
+
+const killEngine = () => signalEngine('SIGKILL');
 
 /** Everything a window can see of both accounts, but for the ids and the times of checks. */
 const everything = () =>
@@ -242,16 +244,18 @@ const isRestart = ({ type }: MailEvent) => type === 'everything-changed';
 
 test('a call that the engine dies under fails with a code', async () => {
   await upToDate(window);
-  await setServer(app, 'demo-gmail', false);
+  // It cannot answer any more, so the call waits in this engine and not in the one after it.
+  await signalEngine('SIGSTOP');
   const waiting = window.evaluate(() =>
     macmail.createFolder('demo-gmail', 'Never').then(
       () => 'made',
       ({ code }) => code,
     ),
   );
-  expect(['folder-not-created', 'engine-stopped']).toContain(
-    await Promise.all([waiting, killEngine()]).then(([code]) => code),
-  );
+  // The main process answers this without the engine, and after it was given the call before.
+  await window.evaluate(() => macmail.accentColor());
+  await killEngine();
+  expect(await waiting).toBe('engine-stopped');
 });
 
 test('quitting and starting again finds the same mail, and a reset the invented one', async () => {
@@ -293,6 +297,7 @@ test('every call refuses wrong arguments', async () => {
       ['demo-gmail', null, 0, 10],
       page.slice(1),
     ],
+    messageIds: [[], ['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'INBOX', 0]],
     message: [[], ['1'], [0], [-1], [2 ** 60], [{ id: 1 }]],
     search: [
       [text],
@@ -310,12 +315,17 @@ test('every call refuses wrong arguments', async () => {
     undo: [[], [1], ['x'.repeat(101)]],
     createFolder: [['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'x'.repeat(1_001)]],
     checkNow: [[], [null]],
+    networkReturned: [['demo-gmail']],
     readMessage: [[], ['1']],
     source: [[], ['1']],
     showMessage: [[], ['html'], ['pdf', ''], ['html', 1]],
     saveAttachment: [[1], [1, -1], [1, 0, '/tmp/x'], ['1', 0]],
     saveAllAttachments: [[], [1, '/tmp']],
     previewAttachment: [[1], [1, 'x']],
+    setMenuState: [[], [{ enabled: [] }], [{ enabled: ['burn'], other: [] }]],
+    openMessageMenu: [[], [{ enabled: [], other: ['burn'] }], [{ enabled: [], other: [], x: 1 }]],
+    editText: [[], ['paste']],
+    accentColor: [['red']],
   };
   for (const name of mailCallNames) {
     for (const values of wrong[name]) {
@@ -416,7 +426,7 @@ test('a second start brings the first window forward and ends', async () => {
 });
 
 test('the main window opens where it was', async () => {
-  const wanted = { x: 60, y: 70, width: 640, height: 480 };
+  const wanted = { x: 60, y: 70, width: 760, height: 480 };
   const bounds = () =>
     app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.getBounds());
   await app.evaluate(

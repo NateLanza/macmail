@@ -65,6 +65,8 @@ export class AccountSync {
   #status: AccountStatus | undefined;
   #requests: BodyRequest[] = [];
   #folderRequests: FolderRequest[] = [];
+  /** Those who wait for the end of a check that has not begun yet, or that is running. */
+  #checkRequests: (() => void)[] = [];
   #isCheckWanted = true;
   /** The server was too busy for a change, so none is asked for until the next regular check. */
   #areChangesHeld = false;
@@ -115,10 +117,17 @@ export class AccountSync {
     return this.#status ?? { state: 'connecting' };
   }
 
-  /** Looks for changes now, and tries to connect if that is what is missing. */
-  checkNow(): void {
-    this.#worker.retryNow();
-    this.#startCheck();
+  /**
+   * Looks for changes now, and tries to connect if that is what is missing. Resolves at the end of
+   * a check that began after this was called, or when there is no connection to make one.
+   */
+  checkNow(): Promise<void> {
+    if (this.#isStopped || this.status.state === 'sign-in-refused') return Promise.resolve();
+    return new Promise((resolve) => {
+      this.#checkRequests.push(resolve);
+      this.#worker.retryNow();
+      this.#startCheck();
+    });
   }
 
   /** The network came back or the computer woke up. */
@@ -168,6 +177,7 @@ export class AccountSync {
     await Promise.all([this.#worker.stop(), this.#watcher?.stop()]);
     const error = notRunning();
     this.#rejectRequests(error, error);
+    this.#endChecks(this.#checkRequests);
   }
 
   #onConnection(status: AccountStatus): void {
@@ -175,6 +185,7 @@ export class AccountSync {
       this.#rejectRequests(notDownloaded(status), notCreated(status));
     }
     this.#setStatus(status);
+    if (status.state !== 'connecting') this.#endChecks(this.#checkRequests);
   }
 
   async #work(client: ImapFlow): Promise<void> {
@@ -216,6 +227,8 @@ export class AccountSync {
 
   async #check(client: ImapFlow, lister: FolderLister): Promise<void> {
     this.#isCheckWanted = false;
+    // Who asks from now on gets another check, because this one may have passed their folder.
+    const requests = [...this.#checkRequests];
     this.#nextCheck?.cancel();
     if (this.#downloader.remaining === 0) this.#setStatus({ state: 'checking' });
     if (!(await this.#downloader.check(client, lister))) {
@@ -223,6 +236,7 @@ export class AccountSync {
       return;
     }
     this.#showProgress();
+    this.#endChecks(requests);
     this.#nextCheck = this.#options.clock.after(this.#options.checkEvery, () => this.#startCheck());
   }
 
@@ -314,6 +328,11 @@ export class AccountSync {
     this.#folderRequests = [];
     for (const { reject } of requests) reject(bodyError);
     for (const { reject } of folderRequests) reject(folderError);
+  }
+
+  #endChecks(requests: readonly (() => void)[]): void {
+    this.#checkRequests = this.#checkRequests.filter((one) => !requests.includes(one));
+    for (const resolve of requests) resolve();
   }
 
   /** For the timer and the user. News of mail alone does not make a busy server less busy. */

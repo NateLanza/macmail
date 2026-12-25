@@ -1,0 +1,218 @@
+import { type KeyboardEvent, useId, useState } from 'react';
+import type { Account } from '../shared/mail.ts';
+import {
+  type FolderNode,
+  folderCount,
+  folderKey,
+  folderName,
+  folderTree,
+  type SidebarRow,
+  visibleRows,
+} from './folders.ts';
+import { Icon, type IconName } from './icons.tsx';
+import type { MailWindow } from './mailWindow.ts';
+import { number, oneLine, statusDetails, statusText } from './words.ts';
+
+export function Sidebar({ mail }: { mail: MailWindow }) {
+  const accounts = mail.use((state) => state.accounts);
+  const folders = mail.use((state) => state.folders);
+  const openFolders = mail.use((state) => state.layout.openFolders);
+  const shown = mail.use(({ list }) => list && folderKey(list.view.account, list.view.folder));
+  /** Where the arrow keys are, when that is not the folder that is shown. */
+  const [active, setActive] = useState<string>();
+  const tree = useId();
+  /** An id must not have spaces in it. */
+  const idOf = (key: string) => tree + encodeURIComponent(key);
+  const open = new Set(openFolders);
+  const rows = visibleRows(accounts, folders, open);
+  const at = rows.find(({ key }) => key === active) ?? rows.find(({ key }) => key === shown);
+
+  const setOpen = (key: string, isOpen: boolean) =>
+    mail.setLayout({
+      openFolders: isOpen ? [...openFolders, key] : openFolders.filter((one) => one !== key),
+    });
+  const goTo = ({ account, node: { folder }, key }: SidebarRow) => {
+    setActive(key);
+    document.getElementById(idOf(key))?.scrollIntoView({ block: 'nearest' });
+    if (folder.selectable) mail.openFolder(account, folder.path);
+  };
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const index = at ? rows.indexOf(at) : -1;
+    const hasFolders = at !== undefined && at.node.children.length > 0;
+    const isOpen = at !== undefined && open.has(at.key);
+    let next: SidebarRow | undefined;
+    if (event.key === 'ArrowDown') next = rows[index + 1];
+    else if (event.key === 'ArrowUp') next = rows[index - 1];
+    else if (event.key === 'ArrowRight' && hasFolders) {
+      if (isOpen) next = rows[index + 1];
+      else setOpen(at.key, true);
+    } else if (event.key === 'ArrowLeft' && at) {
+      if (hasFolders && isOpen) setOpen(at.key, false);
+      else next = rows.find(({ key }) => key === at.parent);
+    } else if ((event.key === 'Enter' || event.key === ' ') && hasFolders) {
+      setOpen(at.key, !isOpen);
+    } else return;
+    event.preventDefault();
+    if (next) goTo(next);
+  }
+
+  const branch = (account: string, nodes: readonly FolderNode[], level: number) =>
+    nodes.map((node) => {
+      const { folder, children } = node;
+      const key = folderKey(account, folder.path);
+      return (
+        <FolderItem
+          key={key}
+          mail={mail}
+          id={idOf(key)}
+          account={account}
+          node={node}
+          level={level}
+          isOpen={open.has(key)}
+          isShown={key === shown}
+          isActive={key === at?.key}
+          onToggle={() => setOpen(key, !open.has(key))}
+          onChoose={() => {
+            setActive(undefined);
+            if (folder.selectable) mail.openFolder(account, folder.path);
+            else setOpen(key, !open.has(key));
+          }}
+        >
+          {open.has(key) && branch(account, children, level + 1)}
+        </FolderItem>
+      );
+    });
+
+  return (
+    <nav className="sidebar" aria-label="Mailboxes">
+      <div className="title-bar" />
+      <div
+        className="folders"
+        role="tree"
+        aria-label="Folders"
+        tabIndex={0}
+        aria-activedescendant={at && idOf(at.key)}
+        onKeyDown={onKeyDown}
+      >
+        {accounts.map((account) => (
+          // biome-ignore lint/a11y/useSemanticElements: a field set is for forms, and not a part of a tree.
+          <div key={account.id} role="group" aria-label={oneLine(account.name)}>
+            <AccountHead account={account} />
+            {branch(account.id, folderTree(folders[account.id] ?? []), 1)}
+          </div>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
+function AccountHead({ account: { name, address, status } }: { account: Account }) {
+  const text = statusText(status);
+  let icon: IconName | undefined;
+  if (status.state === 'offline') icon = 'offline';
+  if (status.state === 'sign-in-refused') icon = 'warning';
+  if (status.state === 'downloading' && status.paused) icon = 'paused';
+  return (
+    <div className="account" title={address}>
+      <h2>
+        <bdi>{oneLine(name)}</bdi>
+      </h2>
+      {text && (
+        <p className="account-status" title={statusDetails(status)}>
+          {icon && <Icon name={icon} />}
+          {text}
+        </p>
+      )}
+      {status.state === 'downloading' && (
+        <progress aria-label="Download" max={status.total} value={status.done} />
+      )}
+    </div>
+  );
+}
+
+interface FolderItemProps {
+  mail: MailWindow;
+  id: string;
+  account: string;
+  node: FolderNode;
+  level: number;
+  isOpen: boolean;
+  /** Its messages are in the list. */
+  isShown: boolean;
+  isActive: boolean;
+  onToggle(): void;
+  onChoose(): void;
+  children: React.ReactNode;
+}
+
+function FolderItem(props: FolderItemProps) {
+  const { mail, id, account, node, level, isOpen, isShown, isActive, children } = props;
+  const { folder } = node;
+  const canDrop = mail.use(
+    ({ dragged, list }) =>
+      dragged?.account === account && folder.selectable && !(isShown && !list?.view.search),
+  );
+  const [isOver, setIsOver] = useState(false);
+  const name = oneLine(folderName(folder));
+  const count = folderCount(folder);
+  const kind = folder.role === 'drafts' ? 'in all' : 'unread';
+  const classes = ['folder'];
+  if (isShown) classes.push('is-shown');
+  if (isActive) classes.push('is-active');
+  if (isOver && canDrop) classes.push('is-target');
+  const over = (event: React.DragEvent) => {
+    if (!canDrop) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setIsOver(true);
+  };
+  return (
+    // biome-ignore lint/a11y/useFocusableInteractive: the tree has the focus and names its active item.
+    <div
+      role="treeitem"
+      id={id}
+      aria-label={count > 0 ? `${name}, ${number(count)} ${kind}` : name}
+      aria-level={level}
+      aria-selected={isShown}
+      aria-expanded={node.children.length > 0 ? isOpen : undefined}
+    >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the item around it has the role, and the keys go to the tree. */}
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
+      <div
+        className={classes.join(' ')}
+        style={{ paddingInlineStart: 6 + (level - 1) * 14 }}
+        onClick={props.onChoose}
+        onDragEnter={over}
+        onDragOver={over}
+        onDragLeave={() => setIsOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setIsOver(false);
+          const { dragged } = mail.use.getState();
+          if (canDrop && dragged) void mail.moveInto(folder, dragged.ids);
+        }}
+      >
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrow keys do the same. */}
+        {/* biome-ignore lint/a11y/useKeyWithClickEvents: as above. */}
+        <span
+          className={node.children.length > 0 ? 'twist' : 'twist is-hidden'}
+          data-open={isOpen}
+          onClick={(event) => {
+            if (node.children.length === 0) return;
+            event.stopPropagation();
+            props.onToggle();
+          }}
+        >
+          <Icon name="chevron" />
+        </span>
+        <Icon name={folder.role ?? 'folder'} />
+        <bdi className="folder-name">{name}</bdi>
+        {count > 0 && <span className="count">{number(count)}</span>}
+      </div>
+      {/* biome-ignore lint/a11y/useSemanticElements: a field set is for forms, and not a part of a tree. */}
+      {isOpen && node.children.length > 0 && <div role="group">{children}</div>}
+    </div>
+  );
+}

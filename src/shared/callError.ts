@@ -15,7 +15,10 @@ export type CallErrorCode =
   | 'unreadable-message'
   | 'attachment-not-saved'
   | 'account-not-running'
-  /** The background process stopped in the middle of the call. The next call starts it again. */
+  /**
+   * The background process stopped in the middle of the call, or is about to be started again after
+   * it stopped several times. An `everything-changed` event says when it works.
+   */
   | 'engine-stopped'
   | 'wrong-arguments'
   /** The call did not come from a page that may make it. */

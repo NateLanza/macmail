@@ -47,3 +47,21 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: a saved attachment is marked as downloaded while it is still empty, so there is no moment in which macOS would run it unchecked.
 - 2026-12-25, stage 1: Electron keeps the size and place of the main window (`windowStatePersistence`). Electron calls it experimental, but it works in the tests and needs no code of ours.
 - 2026-12-25, stage 1: the tests reach the fake servers through a function in the main process that exists only in a build with `--test-hooks`. The packed app is built without it, and the package check looks for its name.
+- 2026-12-25, stage 1: the window has the ids of a whole folder in their order and reads the rows in parts. With the ids a range, Command-A and the next message after filing are right for messages that were never scrolled to, and a change moves nothing that is being looked at.
+- 2026-12-25, stage 1: the window changes a list only by reading it again. The engine answers quickly without a server, and a guess of the window could be wrong.
+- 2026-12-25, stage 1: after filing, the next message is found by comparing the list before and after, so it is right when other changes come in at the same time. A message that goes away by itself leaves nothing selected, because the next one would count as read without anyone asking for it.
+- 2026-12-25, stage 1: what the user files is done one after the other, each with the selection that the one before left. Two quick presses of the Delete key are for two messages.
+- 2026-12-25, stage 1: the first three stops of the engine in a row are made good at once, and only then come pauses of 1 to 60 seconds. A crash now and then should not be noticed. An engine that ran for 30 seconds was well, and the count begins again.
+- 2026-12-25, stage 1: after a pause the engine starts by itself, and the windows read everything again when it first says something. They need no timer of their own.
+- 2026-12-25, stage 1: Undo, Redo, Delete and Select All are commands of the app in the places of the standard items. The window decides whether they are about a text or about mail, because it knows where the keyboard is.
+- 2026-12-25, stage 1: Undo in the menu can always be chosen, also when there is nothing to undo. Otherwise the main process would have to know what was typed in the search field.
+- 2026-12-25, stage 1: the menu of a message is a menu of the system and not one drawn in the page, so it looks and works like every other one on the Mac.
+- 2026-12-25, stage 1: a message found by a search is filed from the Inbox if it is there, then from a label or folder, and from Gmail's All Mail only when it is nowhere else, because taking it out of All Mail means more than taking it out of a label.
+- 2026-12-25, stage 1: the system's accent color comes from the main process, and is made darker or lighter where text or marks in it could not be read.
+- 2026-12-25, stage 1: the widths of the panes and the folders that are open are in the page's local storage. They hold no mail, and losing them does no harm.
+- 2026-12-25, stage 1: the smallest window is 700 by 420 instead of 480 by 320, because three panes need the room.
+- 2026-12-25, stage 1: the button that gets new mail turns until the engine says that its check has ended, and not until the states of the accounts look quiet. An account that is still downloading shows no state for a check, and one account can end before the next has begun. After 30 seconds it stops anyway, for a server that says nothing.
+- 2026-12-25, stage 1: a check that is asked for while another one runs is made after it, because the running one may have passed the folder that the mail came to.
+- 2026-12-25, stage 1: in a small toolbar the title is cut off before a button or the search field gives way. What is cut off can be read in a wider window, but a button that is gone cannot be found.
+- 2026-12-25, stage 1: when moving, no folder is chosen until the user types or presses an arrow key. Return right after opening would otherwise move mail to whatever folder comes first.
+- 2026-12-25, stage 1: the menu bar says whether a command came from its shortcut. Command-Delete in a text field then deletes to the beginning of the line, as everywhere on a Mac, and the Delete item only what is selected.

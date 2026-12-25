@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest';
 import { Cache, type FolderMessage, type FolderState } from './cache.ts';
 import { ChangeList, type NewChange } from './changes.ts';
 import { openCache } from './schema.ts';
-import { readFolders, readPage } from './views.ts';
+import { readFolders, readIds, readPage } from './views.ts';
 
 let directory: string;
 let database: DatabaseSync;
@@ -99,6 +99,32 @@ test('a page from the middle of 50,000 messages takes under 20 ms with 500 waiti
   });
   // The median, because another program can take the processor at any moment.
   expect(times.sort((a, b) => a - b)[2]).toBeLessThan(20);
+}, 20_000);
+
+test('the ids of 50,000 messages come quickly and in the order of the pages', () => {
+  // Several with the same date, which only their numbers put in order.
+  const all = Array.from({ length: 50_000 }, (_, index) => ({
+    ...message(index + 1, index % 7 === 0 ? ['\\Deleted'] : []),
+    date: Math.floor(index / 3) * 1_000,
+  }));
+  fill(all);
+  const ids = page('INBOX', 0, 50_000).messages.map(({ id }) => id);
+  const oneIn200 = ids.filter((_, index) => index % 200 === 0);
+  change(oneIn200, { kind: 'move', flag: null, target: 'Archive' });
+  change(oneIn200.slice(0, 50), { kind: 'move', flag: null, target: 'INBOX' });
+  for (const path of ['INBOX', 'Archive']) {
+    const { total, messages } = page(path, 0, 50_000);
+    expect(messages.length).toBeGreaterThan(100);
+    expect(messages).toHaveLength(total);
+    expect(readIds(database, 'a', path)).toEqual(messages.map(({ id }) => id));
+  }
+  const times = Array.from({ length: 5 }, () => {
+    const start = performance.now();
+    readIds(database, 'a', 'INBOX');
+    return performance.now() - start;
+  });
+  // The window waits for it at every change to a folder.
+  expect(times.sort((a, b) => a - b)[2]).toBeLessThan(200);
 }, 20_000);
 
 test('messages marked as deleted are neither shown nor counted', () => {

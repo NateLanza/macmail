@@ -40,6 +40,7 @@ export interface EngineRequests {
     params: { account: string; folder: string; offset: number; limit: number };
     result: MessagePage;
   };
+  messageIds: { params: { account: string; folder: string }; result: number[] };
   message: { params: { id: number }; result: MessageDetails | null };
   search: { params: SearchQuery; result: SearchResults };
   act: {
@@ -49,6 +50,7 @@ export interface EngineRequests {
   undo: { params: { id: string }; result: boolean };
   createFolder: { params: { account: string; path: string }; result: string };
   checkNow: { params: { account: string }; result: null };
+  networkReturned: { params: null; result: null };
   readMessage: { params: { id: number }; result: ReadableMessage };
   source: { params: { id: number }; result: string };
   /** One attachment, or all of them. */

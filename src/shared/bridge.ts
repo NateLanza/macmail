@@ -1,4 +1,5 @@
 import type { CallFailure } from './callError.ts';
+import type { ChosenCommand, CommandName, MenuState, TextEdit } from './commands.ts';
 import type {
   Account,
   MailAction,
@@ -21,6 +22,8 @@ export interface MailCalls {
   folders(account: string): Promise<MailFolder[]>;
   /** Newest first, at most 1,000 rows. */
   page(account: string, folder: string, offset: number, limit: number): Promise<MessagePage>;
+  /** The ids of a whole folder, in the order of `page`. */
+  messageIds(account: string, folder: string): Promise<number[]>;
   /** Null when the message is gone. */
   message(id: number): Promise<MessageDetails | null>;
   search(query: SearchQuery): Promise<SearchResults>;
@@ -30,7 +33,10 @@ export interface MailCalls {
   undo(id: string): Promise<boolean>;
   /** Resolves with the folder's path. */
   createFolder(account: string, path: string): Promise<string>;
+  /** Resolves when the check has ended, also when the account could not be reached. */
   checkNow(account: string): Promise<void>;
+  /** Connects anew at once, without waiting for the next try. */
+  networkReturned(): Promise<void>;
 
   /** Downloads the message first if it has to. `frameMessage` in the renderer shows the answer. */
   readMessage(id: number): Promise<ReadableMessage>;
@@ -48,6 +54,14 @@ export interface MailCalls {
   saveAllAttachments(id: number): Promise<boolean>;
   /** Shows it with Quick Look, on a Mac. */
   previewAttachment(id: number, index: number): Promise<void>;
+
+  setMenuState(state: MenuState): Promise<void>;
+  /** Opens the menu of a message at the pointer. Resolves with what was chosen, when it closes. */
+  openMessageMenu(state: MenuState): Promise<CommandName | null>;
+  /** Does what the Edit menu does, where the keyboard is: in a text field or in the message. */
+  editText(edit: TextEdit): Promise<void>;
+  /** The system's accent color, such as `#007aff`, or an empty text when it has none. */
+  accentColor(): Promise<string>;
 }
 
 /** `text` follows the light or dark setting of the system. `html` is always on white. */
@@ -56,8 +70,8 @@ export type MessageKind = 'html' | 'text';
 /** Each takes a function to call, and gives back one that stops it. */
 export interface MailEvents {
   onMailEvent(listener: (event: MailEvent) => void): () => void;
-  /** A menu command, by its name in `commands.ts`. */
-  onCommand(listener: (name: string) => void): () => void;
+  /** A menu command. */
+  onCommand(listener: (command: ChosenCommand) => void): () => void;
   /** The true address of the link under the pointer in a message, or an empty text. */
   onLinkTarget(listener: (address: string) => void): () => void;
 }
@@ -79,18 +93,24 @@ export const mailCallNames = [
   'accounts',
   'folders',
   'page',
+  'messageIds',
   'message',
   'search',
   'act',
   'undo',
   'createFolder',
   'checkNow',
+  'networkReturned',
   'readMessage',
   'source',
   'showMessage',
   'saveAttachment',
   'saveAllAttachments',
   'previewAttachment',
+  'setMenuState',
+  'openMessageMenu',
+  'editText',
+  'accentColor',
 ] as const satisfies readonly (keyof MailCalls)[];
 
 export const selfTestCallNames = [

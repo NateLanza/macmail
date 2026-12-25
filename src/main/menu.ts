@@ -1,8 +1,15 @@
-import type { MenuItemConstructorOptions } from 'electron';
-import type { MenuCommand } from '../shared/commands.ts';
+import type { Menu, MenuItemConstructorOptions } from 'electron';
+import {
+  type CommandName,
+  isTextEdit,
+  type MenuCommand,
+  type MenuState,
+  menuCommands,
+  messageMenu,
+} from '../shared/commands.ts';
 
 interface Actions {
-  sendCommand(name: string): void;
+  sendCommand(name: string, isByShortcut: boolean): void;
   resetDemo(): void;
   checkThisMac(): void;
 }
@@ -15,6 +22,16 @@ export function menuTemplate(
 ): MenuItemConstructorOptions[] {
   const isMac = platform === 'darwin';
   const separator: MenuItemConstructorOptions = { type: 'separator' };
+  const item = ({ name, label, shortcut }: MenuCommand): MenuItemConstructorOptions => ({
+    id: name,
+    label,
+    ...(shortcut ? { accelerator: shortcut } : {}),
+    click: (_, _window, event) => actions.sendCommand(name, event.triggeredByAccelerator === true),
+  });
+  const standard = (role: NonNullable<MenuCommand['role']>): MenuItemConstructorOptions => {
+    const command = commands.find((one) => one.role === role);
+    return command ? item(command) : { role };
+  };
   const menus = new Map<string, MenuItemConstructorOptions[]>([
     [
       'File',
@@ -27,15 +44,15 @@ export function menuTemplate(
     [
       'Edit',
       [
-        { role: 'undo' },
-        { role: 'redo' },
+        standard('undo'),
+        standard('redo'),
         separator,
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
         { role: 'pasteAndMatchStyle' },
-        { role: 'delete' },
-        { role: 'selectAll' },
+        standard('delete'),
+        standard('selectAll'),
       ],
     ],
     [
@@ -49,19 +66,16 @@ export function menuTemplate(
       ],
     ],
   ]);
-  const own = new Map<string, MenuItemConstructorOptions[]>();
-  for (const { menu, name, label, shortcut } of commands) {
-    const items = own.get(menu) ?? [];
-    items.push({
-      label,
-      ...(shortcut ? { accelerator: shortcut } : {}),
-      click: () => actions.sendCommand(name),
-    });
-    own.set(menu, items);
-  }
-  for (const [menu, items] of own) {
-    const standard = menus.get(menu);
-    menus.set(menu, standard ? [...items, separator, ...standard] : items);
+  const own = Map.groupBy(
+    commands.filter(({ role }) => !role),
+    ({ menu }) => menu,
+  );
+  for (const [menu, ofMenu] of own) {
+    const items = ofMenu.map(item);
+    const others = menus.get(menu);
+    // In the Edit menu of a Mac, searching comes last.
+    if (menu === 'Edit' && others) menus.set(menu, [...others, separator, ...items]);
+    else menus.set(menu, others ? [...items, separator, ...others] : items);
   }
   return [
     ...(isMac ? [{ role: 'appMenu' } as const] : []),
@@ -69,4 +83,32 @@ export function menuTemplate(
     { role: 'windowMenu' },
     { role: 'help', submenu: [{ label: 'Check This Mac…', click: actions.checkThisMac }] },
   ];
+}
+
+const labelOf = ({ name, label, otherLabel }: MenuCommand, { other }: MenuState) =>
+  otherLabel && (other as string[]).includes(name) ? otherLabel : label;
+
+/** Fits the menu bar to what the main window can do now. */
+export function showMenuState(menu: Menu | null, state: MenuState): void {
+  for (const command of menuCommands) {
+    const item = menu?.getMenuItemById(command.name);
+    if (!item) continue;
+    // The self-test's window has text too, and there a list of mail has no say.
+    item.enabled = isTextEdit(command.name) || state.enabled.includes(command.name);
+    item.label = labelOf(command, state);
+  }
+}
+
+/** The menu that opens on a message. */
+export function messageMenuTemplate(
+  state: MenuState,
+  choose: (name: CommandName) => void,
+): MenuItemConstructorOptions[] {
+  return messageMenu.flatMap((name) => {
+    const command = menuCommands.find((one) => one.name === name);
+    const isEnabled = state.enabled.includes(name);
+    // Deleting forever is only for Trash and Junk, so elsewhere it is not even mentioned.
+    if (!command || (name === 'delete-forever' && !isEnabled)) return [];
+    return { label: labelOf(command, state), enabled: isEnabled, click: () => choose(name) };
+  });
 }

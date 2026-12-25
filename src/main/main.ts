@@ -1,16 +1,24 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app, BrowserWindow, clipboard, dialog, Menu, utilityProcess } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  Menu,
+  powerMonitor,
+  utilityProcess,
+} from 'electron';
 import { eventChannels, pages, type SelfTestCalls } from '../shared/bridge.ts';
-import { menuCommands } from '../shared/commands.ts';
+import { type ChosenCommand, menuCommands, textEdits } from '../shared/commands.ts';
 import type { MailEvent } from '../shared/mail.ts';
 import { product } from '../shared/product.ts';
 import { type CheckId, type CheckResult, checkIds, formatReport } from '../shared/selfTest.ts';
 import { Previews } from './attachments.ts';
-import { answerCalls, answerMailCalls, selfTestArguments } from './calls.ts';
+import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { menuTemplate } from './menu.ts';
+import { menuTemplate, showMenuState } from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import {
   closeChromiumNetwork,
@@ -63,14 +71,17 @@ function finishedResults(): CheckResult[] {
   return checkIds.flatMap((id) => results.get(id) ?? []);
 }
 
-/** Opens a page in its window, or brings that window forward. */
-function openWindow(page: string, options: Electron.BrowserWindowConstructorOptions): void {
+/** Opens a page in a window. Undefined when it has one, which comes forward. */
+function openWindow(
+  page: string,
+  options: Electron.BrowserWindowConstructorOptions,
+): BrowserWindow | undefined {
   const open = windows.get(page);
   if (open) {
     if (open.isMinimized()) open.restore();
     open.show();
     open.focus();
-    return;
+    return undefined;
   }
   const window = new BrowserWindow({
     ...options,
@@ -88,20 +99,48 @@ function openWindow(page: string, options: Electron.BrowserWindowConstructorOpti
   window.once('ready-to-show', () => window.show());
   // It fails only when the window is closed before its page is there.
   window.loadURL(`${windowOrigin}/${page}`).catch(() => {});
+  return window;
 }
 
-const openMainWindow = () =>
-  openWindow(pages.main, {
+function openMainWindow(): void {
+  const window = openWindow(pages.main, {
     width: 1_100,
     height: 720,
-    minWidth: 480,
-    minHeight: 320,
+    minWidth: 700,
+    minHeight: 420,
+    // The window's own toolbar stands in place of the title bar, with the buttons over the sidebar.
+    ...(process.platform === 'darwin'
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 19, y: 18 } }
+      : {}),
     // Electron keeps the size and place of a window under its name.
     name: 'main',
     windowStatePersistence: true,
   });
+  window?.webContents.on('before-input-event', (_, { type, key, control, meta, alt, shift }) => {
+    // The page does not hear the keys that are pressed inside the frame of the message.
+    const isInMessage = window.webContents.focusedFrame?.parent != null;
+    const isPlain = !(control || meta || alt || shift);
+    if (type === 'keyDown' && isPlain && isInMessage && ['Backspace', 'Delete'].includes(key)) {
+      const command: ChosenCommand = { name: 'delete', isByShortcut: true };
+      window.webContents.send(eventChannels.onCommand, command);
+    }
+  });
+  window?.once('closed', () =>
+    showMenuState(Menu.getApplicationMenu(), { enabled: [], other: [] }),
+  );
+}
 
-const openSelfTest = () => openWindow(pages.selfTest, { width: 640, height: 520 });
+const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
+
+function sendCommand(name: string, isByShortcut: boolean): void {
+  const window = BrowserWindow.getFocusedWindow();
+  if (window && window === windows.get(pages.main)) {
+    window.webContents.send(eventChannels.onCommand, { name, isByShortcut });
+    return;
+  }
+  const edit = textEdits.find((one) => one === name);
+  if (window && edit) editText(window.webContents, edit);
+}
 
 function resetDemo(): void {
   engine.request('resetDemo', null).catch(() => {
@@ -139,8 +178,6 @@ async function openApp(): Promise<void> {
     runCheck: (_, id) => check(id, { notificationMs: 45_000, otherMs: 60_000 }),
     copyResults: async () => clipboard.writeText(formatReport(BUILD_VERSION, finishedResults())),
   });
-  const sendCommand = (name: string) =>
-    BrowserWindow.getFocusedWindow()?.webContents.send(eventChannels.onCommand, name);
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       menuTemplate(process.platform, menuCommands, {
@@ -151,6 +188,12 @@ async function openApp(): Promise<void> {
     ),
   );
   engine.start();
+  for (const event of ['resume', 'unlock-screen'] as const) {
+    powerMonitor.on(event as 'resume', () => {
+      // When it fails, the engine is about to start anew and connects by itself.
+      engine.request('networkReturned', null).catch(() => {});
+    });
+  }
   openMainWindow();
   app.on('activate', () => {
     if (!windows.has(pages.main)) openMainWindow();

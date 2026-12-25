@@ -53,6 +53,7 @@ const handlers: Handlers = {
   folders: async ({ account }) => (await engine()).folders(account),
   page: async ({ account, folder, offset, limit }) =>
     (await engine()).page(account, folder, offset, limit),
+  messageIds: async ({ account, folder }) => (await engine()).messageIds(account, folder),
   message: async ({ id }) => (await engine()).message(id) ?? null,
   search: async (query) => (await engine()).search(query),
   act: async ({ account, folder, ids, action }) =>
@@ -60,7 +61,11 @@ const handlers: Handlers = {
   undo: async ({ id }) => (await engine()).undo(id),
   createFolder: async ({ account, path }) => (await engine()).createFolder(account, path),
   checkNow: async ({ account }) => {
-    (await engine()).checkNow(account);
+    await (await engine()).checkNow(account);
+    return null;
+  },
+  networkReturned: async () => {
+    (await engine()).networkReturned();
     return null;
   },
   readMessage: async ({ id }) => readMessage(id, await (await engine()).body(id)),
