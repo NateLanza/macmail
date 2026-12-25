@@ -174,3 +174,21 @@ One line for each choice made while building, newest last: date, stage, the choi
 - 2026-12-25, stage 1: on a Mac the whole-app tests choose the menu item of a shortcut themselves, after the page has heard the keys, because macOS does not pass made-up keys on to the menu bar. A person tries the shortcuts on a Mac.
 - 2026-12-25, stage 2: the checks on GitHub may take longer, 45 minutes on Linux and 60 on a Mac, because stage 2 has five times as many whole-app tests and they run one after the other.
 - 2026-12-25, stage 2: throwing unchanged drafts away when the engine starts may fail without a word. Mail works without it, and the next start tries again.
+- 2026-12-25, stage 3: which conversation a message belongs to is kept in the cache when the message arrives, with a table of the IDs that lead to it. A message that names IDs of two conversations makes them one, so the order of arrival makes no difference.
+- 2026-12-25, stage 3: of one message the ID, the one it answers, the first reference and the 20 newest count, and none that is longer than 1,000 characters. So no header can make joining slow, however long the chain is as a whole.
+- 2026-12-25, stage 3: on Gmail the server's thread ID decides alone, because Gmail has joined the messages by its own rules already.
+- 2026-12-25, stage 3: a conversation that lost the message which joined it stays one. Taking it apart would move rows without anything that the user did.
+- 2026-12-25, stage 3: what is done with a row is done with its messages in the mailbox shown, also when one message in the pane has the keyboard. Only Reply, Forward, the headers and the source are about that one. Its small menu is about it alone in everything.
+- 2026-12-25, stage 3: messages of a conversation that are only in Drafts, Trash or another folder are not shown in the pane, but those in Sent are. The pane marks them, and the row does not count them.
+- 2026-12-25, stage 3: at most 10 unread messages of a conversation are open at first, and 100 lines are drawn at a time, so that a conversation of thousands opens as quickly as a short one.
+- 2026-12-25, stage 3: a new message in the conversation that is open is a line and stays unread until it is opened. Nothing moves by itself while somebody reads.
+- 2026-12-25, stage 3: an address of a message for a frame can be loaded once, and not as long as the message is shown. Several messages are open at once now, and this is stricter than keeping them all.
+- 2026-12-25, stage 3: the combined mailboxes leave out Trash and Junk. "Flagged" has every folder but these, and files a message out of the Inbox or a label before All Mail, as a search does.
+- 2026-12-25, stage 3: a filter shows a whole conversation when for each filter that is on one of its messages fits. A message that stops fitting stays, because the window sends the ones that it keeps with the next question.
+- 2026-12-25, stage 3: "Search on the Server" asks only for folders of which not every message and its text is here. On Gmail that is All Mail alone, which has all but Trash and Junk.
+- 2026-12-25, stage 3: the search on the server takes the 200 newest messages of an account that the search here did not find. Within a folder the highest numbers count as the newest, because asking for the date of every hit could take minutes.
+- 2026-12-25, stage 3: a folder is deleted in steps that each lose nothing: list its messages, move those that the user was told of to Trash by number, ask the server how many are left, and delete it only at none. Outside Gmail the app never deletes a folder that it knows to have mail in it.
+- 2026-12-25, stage 3: renaming and deleting a folder make the engine forget what could be undone in that account, because an undo looks for the folder under its old name.
+- 2026-12-25, stage 3: special are the folders with a role, all of Gmail's own, and each folder that has such a one inside.
+- 2026-12-25, stage 3: emptying Trash or Junk is deleting forever of a list of messages that is made before the question. It has no undo and no command of its own for the server.
+- 2026-12-25, stage 3: where deleting forever is not allowed, emptying is grey in the Mailbox menu, whose items stay in their places, and is missing in the small menu of a folder.

@@ -79,6 +79,11 @@ export class Actions {
     return { id: undoId, paths };
   }
 
+  /** Nothing that was done in the account until now can be undone any more. */
+  forget(account: string): void {
+    for (const [id, done] of this.#done) if (done.account === account) this.#done.delete(id);
+  }
+
   /**
    * Takes back what one action changed and nothing else. Undefined when that cannot be done: it
    * was undone before, is too long ago, or was a deletion forever.

@@ -1,4 +1,5 @@
 @import "./base.css";
+@import "./conversation.css";
 @import "./outbox.css";
 
 /* The panes */
@@ -107,7 +108,7 @@ progress {
   accent-color: var(--mark);
 }
 
-[role="group"] + [role="group"] > .account {
+[role="group"]:not(:first-child) > .account {
   padding-top: 16px;
 }
 
@@ -307,6 +308,60 @@ progress {
   overflow: hidden auto;
 }
 
+/* What of the list is shown */
+
+.filters {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  /* Whole pixels, so that the list below shows whole rows. */
+  line-height: 16px;
+}
+
+.filters [role="group"] {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: -6px;
+}
+
+.filters [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.filters p {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  color: var(--soft);
+}
+
+.show-all {
+  flex: none;
+  align-self: start;
+  margin-inline-end: -6px;
+  padding-block: 0;
+  color: var(--mark);
+}
+
+/* What the servers have beyond the results of a search */
+
+.server-search {
+  flex: none;
+  max-height: 40%;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  overflow: hidden auto;
+  color: var(--soft);
+  font-size: 12px;
+  text-align: center;
+}
+
+.server-search button {
+  color: var(--text);
+}
+
 /* The list */
 
 .list-pane {
@@ -464,6 +519,20 @@ progress {
 
 .is-unread .who {
   font-weight: 700;
+}
+
+.thread-count {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--idle);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.row.is-selected .thread-count {
+  outline: 1px solid var(--soft);
 }
 
 .row time {
@@ -767,6 +836,26 @@ progress {
   color: var(--on-accent);
   --mark: var(--on-accent);
   --soft: var(--on-accent);
+}
+
+/* The name of a folder */
+
+.name-folder label {
+  display: block;
+  margin-top: 10px;
+  color: var(--soft);
+}
+
+.name-folder input {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.name-folder select {
+  display: block;
+  margin-top: 2px;
+  width: 100%;
+  height: 28px;
 }
 
 /* Drafts that the server does not have yet */

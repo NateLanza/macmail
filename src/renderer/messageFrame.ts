@@ -11,9 +11,8 @@ export interface MessageFrame {
 }
 
 /**
- * Turns the answer of `readMessage` into an element for the page. The window can show one message
- * at a time: the element of the one before stays empty when it is put into a page again. So check
- * that the user still wants this message before calling it, because an answer can come late.
+ * Turns the answer of `readMessage` into an element for the page. A message is loaded once: its
+ * element stays empty when it is taken out of the page and put in again.
  */
 export async function frameMessage(
   { showMessage }: Pick<Bridge, 'showMessage'>,

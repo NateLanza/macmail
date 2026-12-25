@@ -2,6 +2,7 @@ import type { Menu, MenuItemConstructorOptions } from 'electron';
 import {
   answers,
   type CommandName,
+  folderMenu,
   isTextEdit,
   type MenuCommand,
   type MenuState,
@@ -58,12 +59,20 @@ export function menuTemplate(
 ): MenuItemConstructorOptions[] {
   const isMac = platform === 'darwin';
   const separator: MenuItemConstructorOptions = { type: 'separator' };
-  const item = ({ name, label, shortcut }: MenuCommand): MenuItemConstructorOptions => ({
-    id: name,
-    label,
-    ...(shortcut ? { accelerator: shortcut } : {}),
-    click: (_, _window, event) => actions.sendCommand(name, event.triggeredByAccelerator === true),
-  });
+  const item = (command: MenuCommand): MenuItemConstructorOptions => {
+    const { name, label, shortcut, isCheck } = command;
+    return {
+      id: name,
+      label,
+      ...(shortcut ? { accelerator: shortcut } : {}),
+      ...(isCheck ? { type: 'checkbox' } : {}),
+      click: (menuItem, _window, event) => {
+        // The window says whether it is on. The system has changed the mark already.
+        if (isCheck) menuItem.checked = !menuItem.checked;
+        actions.sendCommand(name, event.triggeredByAccelerator === true);
+      },
+    };
+  };
   const standard = (role: NonNullable<MenuCommand['role']>): MenuItemConstructorOptions => {
     const command = commands.find((one) => one.role === role);
     return command ? item(command) : { role };
@@ -168,26 +177,47 @@ export function showMenuState(menu: Menu | null, state: MenuState): void {
     // The self-test's window has text too, and there a list of mail has no say.
     item.enabled = isTextEdit(command.name) || state.enabled.includes(command.name);
     item.label = labelOf(command, state);
+    if ((command as MenuCommand).isCheck) item.checked = state.other.includes(command.name);
   }
 }
 
+const deletingAll: readonly CommandName[] = ['empty-trash', 'empty-junk'];
+
+/** Emptying a folder is only offered where the settings allow deleting forever. */
+export const withoutDeleting = (state: MenuState): MenuState => ({
+  ...state,
+  enabled: state.enabled.filter((name) => !deletingAll.includes(name)),
+});
+
 /**
- * Deleting forever is only for Trash and Junk, a draft is edited and not answered, and only what
- * this app sent has a history of sending. Elsewhere they are not even mentioned.
+ * Deleting forever is only for Trash and Junk, a draft is edited and not answered, only what this
+ * app sent has a history of sending, and the headers and the source are those of an open message.
+ * Elsewhere they are not even mentioned.
  */
 const rare: readonly CommandName[] = [
   'delete-forever',
   'edit-draft',
   'sending-history',
+  'headers',
+  'source',
   ...answers,
+  ...deletingAll,
 ];
 
 /** The menu that opens on a message. */
-export function messageMenuTemplate(
+export const messageMenuTemplate = (state: MenuState, choose: (name: CommandName) => void) =>
+  smallMenu(messageMenu, state, choose);
+
+/** The menu that opens on a folder. */
+export const folderMenuTemplate = (state: MenuState, choose: (name: CommandName) => void) =>
+  smallMenu(folderMenu, state, choose);
+
+function smallMenu(
+  names: readonly CommandName[],
   state: MenuState,
   choose: (name: CommandName) => void,
 ): MenuItemConstructorOptions[] {
-  return messageMenu.flatMap((name) => {
+  return names.flatMap((name) => {
     const command = menuCommands.find((one) => one.name === name);
     const isEnabled = state.enabled.includes(name);
     if (!command || (rare.includes(name) && !isEnabled)) return [];

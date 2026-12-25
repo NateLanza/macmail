@@ -10,6 +10,12 @@ export type CallErrorCode =
   /** Deleting forever is turned off in the settings for the user's own accounts. */
   | 'deleting-forever-off'
   | 'folder-not-created'
+  | 'folder-not-renamed'
+  | 'folder-not-deleted'
+  /** The app or the server needs the folder as it is. */
+  | 'folder-fixed'
+  /** The servers could not be asked. */
+  | 'not-searched'
   | 'message-gone'
   /** There is no connection, or the server gave no answer. */
   | 'not-downloaded'

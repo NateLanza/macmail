@@ -15,6 +15,8 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - A plain object that a preload function rejects with reaches the page with all its properties. An `Error` keeps only its message. (2026-12-25)
 - Electron's `windowStatePersistence` writes a window's place down about 0.3 seconds after it changed. (Linux, 2026-12-25)
 - In the main window with 50,000 messages in the Inbox, no row in sight was ever empty with the wheel. In ten runs the longest time that one was empty was 153 ms while the scroll bar was dragged to the middle, 119 ms while it was dragged to the end, and 47 ms while Page Down was held. Most runs stayed below 65 ms, and no time between two frames was longer than 45 ms. `tests/e2e/window.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- "All Inboxes" with 100,000 messages of two accounts, by conversation, was on the screen 108 to 230 ms after the click, and after 122 to 172 ms in the middle of five clicks. No row in sight was empty for longer than 51 ms after a jump, and none with the wheel. `tests/e2e/lists.spec.ts` measures it again at every run. (Linux without a graphics card, 2026-12-25)
+- With 100,000 messages the engine makes that list in 56 to 140 ms, with a filter in 110 to 175 ms, and counts the flagged messages in about 20 ms. (Linux, 2026-12-25)
 - Reading the ids of 50,000 messages from the cache takes 60 to 130 ms. (Linux, 2026-12-25)
 - An archived message was gone from the list after 27 to 29 ms while its server was off. (Linux, 2026-12-25)
 - An engine that is killed each time it has started ran again after 0.03 seconds three times, and then after 1, 2, 4 and 8 seconds. (Linux, 2026-12-25)
@@ -49,7 +51,8 @@ What has been measured or read, and what is still a guess. Dates are when it was
 - How long a fully flushed write takes on a Mac. The setup version reports it.
 - Whether macOS waits when the app holds back its quitting at a log-out or shutdown to finish a message, and for how long. The app takes about 15 seconds at most.
 - How Gmail and Zoho differ from the fake servers. The account check in stage 2 answers that on real accounts. These are guesses in the fakes:
-  - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Thread ids and label commands (`X-GM-LABELS`) are left out.
+  - Gmail: a message in Trash keeps its flag but is not in Starred; removing a message from All Mail deletes it everywhere. Label commands (`X-GM-LABELS`) are left out. The thread ids (`X-GM-THRID`) follow the references of a message, and Gmail's own rules also look at the subject.
   - Sending, for both: how long after its yes a server files the copy in Sent, and that a message whose connection is cut before the last line is thrown away.
   - Drafts, for both: that the server keeps the Message-ID and the app's own header of a draft as they were written. The line "Save, change and delete a draft" of the account check tells.
+  - Folders, for both: that a server refuses to delete a folder that has others inside or renames these with it, and that deleting a label on Gmail leaves its messages in All Mail.
   - Zoho: that it files sent copies by itself, the names of the `XLIST` flags, and that `CONDSTORE` works although `ENABLE` is not offered.

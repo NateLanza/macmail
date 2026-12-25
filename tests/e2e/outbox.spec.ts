@@ -572,7 +572,7 @@ test('resetting the demo with a message on its way leaves nothing of it', async 
   await send('Waiting', {}, 50_000);
   await openInOutbox('On its way');
   await chooseMenuItem(app, 'Reset Demo Mail');
-  await expect(window.getByRole('heading', { level: 1 })).toHaveText('Inbox');
+  await expect(window.getByRole('heading', { level: 1 })).toHaveText('All Inboxes');
   await upToDate(window);
   await expect(entry()).toHaveCount(0);
   await expect(window.locator('.sending-notices')).toHaveText('');

@@ -3,6 +3,16 @@ import type { CallFailure } from './callError.ts';
 import type { ChosenCommand, CommandName, MenuState, TextEdit } from './commands.ts';
 import type { AnswerKind, DraftSummary } from './drafts.ts';
 import type {
+  ConversationMessage,
+  FilingPlace,
+  FolderContents,
+  ListQuery,
+  ListRow,
+  Mailbox,
+  RowIds,
+  ServerFindings,
+} from './lists.ts';
+import type {
   Account,
   MailAction,
   MailEvent,
@@ -45,6 +55,31 @@ export interface MailCalls {
   undo(id: string): Promise<boolean>;
   /** Resolves with the folder's path. */
   createFolder(account: string, path: string): Promise<string>;
+
+  /** The rows of a list, newest first, as the messages that each of them stands for. */
+  list(query: ListQuery): Promise<RowIds[]>;
+  /** What at most 1,000 rows show. Those whose messages are all gone are left out. */
+  rows(rows: number[][]): Promise<ListRow[]>;
+  /** The folders to give to `act` for messages of a list. */
+  placesToFile(mailbox: Mailbox, ids: number[]): Promise<FilingPlace[]>;
+  /** The messages of a row, and those of the same conversation in Sent, oldest first. */
+  conversation(mailbox: Mailbox, ids: number[]): Promise<ConversationMessage[]>;
+  /** How many messages the mailbox of all flagged ones has. */
+  countFlagged(): Promise<number>;
+  /** Asks the servers for what `list` does not find. One search at a time, for all windows. */
+  searchServers(mailbox: Mailbox, text: string): Promise<ServerFindings>;
+  /** The answer of the search then comes soon, with what was found until now. */
+  stopServerSearch(): Promise<void>;
+
+  /** The next three need a connection. Resolves with the new path. */
+  renameFolder(account: string, path: string, newPath: string): Promise<string>;
+  /** What to ask the user about before deleting a folder. */
+  lookIntoFolder(account: string, path: string): Promise<FolderContents>;
+  /** Refused when the folder has got something since `lookIntoFolder`. No message is lost. */
+  deleteFolder(account: string, path: string, contents: FolderContents): Promise<void>;
+  /** Opens the menu of a folder or an account in the sidebar, like `openMessageMenu`. */
+  openFolderMenu(state: MenuState): Promise<CommandName | null>;
+
   /** Resolves when the check has ended, also when the account could not be reached. */
   checkNow(account: string): Promise<void>;
   /** Connects anew at once, without waiting for the next try. */
@@ -56,7 +91,7 @@ export interface MailCalls {
   source(id: number): Promise<string>;
   /**
    * Hands a cleaned message to the main process and gives back the address that the frame has to
-   * load. It holds until this window shows another message.
+   * load. It holds until this window has shown a number of others.
    */
   showMessage(kind: MessageKind, html: string): Promise<string>;
 
@@ -184,6 +219,17 @@ export const mailCallNames = [
   'act',
   'undo',
   'createFolder',
+  'list',
+  'rows',
+  'placesToFile',
+  'conversation',
+  'countFlagged',
+  'searchServers',
+  'stopServerSearch',
+  'renameFolder',
+  'lookIntoFolder',
+  'deleteFolder',
+  'openFolderMenu',
   'checkNow',
   'networkReturned',
   'readMessage',

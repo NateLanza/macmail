@@ -148,6 +148,20 @@ export class Downloader {
     }
   }
 
+  /** Downloads the headers of these messages now, ahead of their turn. */
+  async downloadThese(client: ImapFlow, path: string, uids: readonly number[]): Promise<void> {
+    const folder = this.#cache.folders(this.#options.account).find((one) => one.path === path);
+    if (!folder || uids.length === 0) return;
+    try {
+      const mailbox = await client.mailboxOpen(path, { readOnly: true });
+      const uidValidity = folder.state?.uidValidity ?? Number(mailbox.uidValidity);
+      await this.#saveHeaders(client, folder.id, path, uidValidity, uids);
+      this.#options.onChanged([path]);
+    } finally {
+      this.#countBytes(client);
+    }
+  }
+
   /** Downloads one body now, whatever the limit. Undefined when the message is not there. */
   async downloadBody(client: ImapFlow, messageId: number): Promise<Uint8Array | undefined> {
     try {
@@ -337,6 +351,7 @@ export class Downloader {
       return fetched.map((message) => ({
         ...toFolderMessage(message),
         gmailId: this.#gmailId(message.emailId),
+        threadId: this.#gmailId(message.threadId),
         headers: toHeaders(message),
       }));
     };

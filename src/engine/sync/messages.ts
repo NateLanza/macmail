@@ -16,6 +16,7 @@ export const headerQuery: FetchQueryObject = {
   bodyStructure: true,
   internalDate: true,
   size: true,
+  threadId: true,
   headers: ['references'],
 };
 

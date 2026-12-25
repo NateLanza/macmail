@@ -896,7 +896,7 @@ test('without an Archive folder archiving says so, and the folder can be created
   expect(await bench.engine.createFolder('zoho', 'Archive')).toBe('Archive');
   fake.script.add({ on: 'command', command: 'CREATE', send: '$TAG NO No\r\n' });
   await expect(bench.engine.createFolder('zoho', 'Private')).rejects.toThrow(
-    /^The server refused to create the folder\.$/,
+    /^The server refused to create the folder\. It says: “No”$/,
   );
   await fake.stop();
   await until(() => bench.state('zoho') === 'offline');

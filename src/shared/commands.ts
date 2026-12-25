@@ -7,6 +7,8 @@ export interface MenuCommand {
   label: string;
   /** The label while the item does the opposite, such as for a message that is read. */
   otherLabel?: string;
+  /** Has a check mark while it is on, which the window says like that. */
+  isCheck?: true;
   /**
    * In Electron's form, such as `CmdOrCtrl+Shift+A`. `Meta` is the Command key on a Mac, and a key
    * that does no harm elsewhere.
@@ -36,6 +38,15 @@ export const menuCommands = [
     role: 'selectAll',
   },
   { name: 'search', menu: 'Edit', label: 'Search Mail', shortcut: 'Alt+CmdOrCtrl+F' },
+  { name: 'organize', menu: 'View', label: 'Organize by Conversation', isCheck: true },
+  { name: 'only-unread', menu: 'View', label: 'Show Only Unread', isCheck: true },
+  { name: 'only-flagged', menu: 'View', label: 'Show Only Flagged', isCheck: true },
+  {
+    name: 'only-attachments',
+    menu: 'View',
+    label: 'Show Only with Attachments',
+    isCheck: true,
+  },
   {
     name: 'sidebar',
     menu: 'View',
@@ -58,8 +69,13 @@ export const menuCommands = [
     shortcut: 'Alt+CmdOrCtrl+U',
   },
   { name: 'check', menu: 'Mailbox', label: 'Get New Mail', shortcut: 'CmdOrCtrl+Shift+N' },
-  { name: 'inbox', menu: 'Mailbox', label: 'Go to Inbox', shortcut: 'CmdOrCtrl+1' },
+  { name: 'inbox', menu: 'Mailbox', label: 'Go to All Inboxes', shortcut: 'CmdOrCtrl+1' },
   { name: 'outbox', menu: 'Mailbox', label: 'Go to Outbox' },
+  { name: 'new-folder', menu: 'Mailbox', label: 'New Folder…' },
+  { name: 'rename-folder', menu: 'Mailbox', label: 'Rename Folder…' },
+  { name: 'delete-folder', menu: 'Mailbox', label: 'Delete Folder…' },
+  { name: 'empty-trash', menu: 'Mailbox', label: 'Empty Trash…' },
+  { name: 'empty-junk', menu: 'Mailbox', label: 'Empty Junk…' },
   { name: 'reply', menu: 'Message', label: 'Reply', shortcut: 'CmdOrCtrl+R' },
   { name: 'reply-all', menu: 'Message', label: 'Reply All', shortcut: 'CmdOrCtrl+Shift+R' },
   { name: 'forward', menu: 'Message', label: 'Forward', shortcut: 'CmdOrCtrl+Shift+F' },
@@ -124,7 +140,7 @@ export const commandNames = menuCommands.map(({ name }) => name);
 /** The commands that open a writing window for the message that is selected. */
 export const answers = ['reply', 'reply-all', 'forward', 'again'] as const;
 
-/** The menu that opens on a message in the list. */
+/** The menu that opens on a message in the list, or on one that is open. */
 export const messageMenu = [
   'edit-draft',
   'reply',
@@ -139,12 +155,23 @@ export const messageMenu = [
   'delete',
   'delete-forever',
   'sending-history',
+  'headers',
+  'source',
+] as const satisfies readonly CommandName[];
+
+/** The menu that opens on a folder in the sidebar, or on the name of an account. */
+export const folderMenu = [
+  'new-folder',
+  'rename-folder',
+  'delete-folder',
+  'empty-trash',
+  'empty-junk',
 ] as const satisfies readonly CommandName[];
 
 /** What the window tells the main process, so that a menu offers only what can be done. */
 export interface MenuState {
   enabled: CommandName[];
-  /** Those that show their other label. */
+  /** Those that show their other label or a check mark. */
   other: CommandName[];
 }
 

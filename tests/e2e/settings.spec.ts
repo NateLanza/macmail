@@ -163,7 +163,7 @@ test('the password of an account is nowhere but encrypted, and works after a res
   await expect(ownGroup().getByRole('treeitem', { name: /^Inbox/ })).toBeVisible();
   const rows = window.getByRole('listbox', { name: 'Messages' }).getByRole('option');
   await rows.first().click();
-  await expect(window.locator('iframe')).toBeVisible();
+  await expect(window.locator('iframe').first()).toBeVisible();
   await button('Change…').click();
   await expect(settings.getByLabel('Password')).toHaveValue('');
   await settings.getByLabel('Name', { exact: true }).fill('Work');
@@ -469,6 +469,26 @@ test('deleting forever is refused for own accounts until it is allowed', async (
   await expect.poll(() => savedSettings()?.allowsDeletingForever).toBe(true);
   await deleteFirst();
   await expect(rows).toHaveCount(count - 1);
+});
+
+test('emptying Trash is offered only while deleting forever is allowed', async () => {
+  await server.start(password);
+  await openSettings();
+  await addOwnAccount();
+  const isOffered = () =>
+    app.evaluate(({ Menu }) => {
+      const menu = Menu.getApplicationMenu();
+      return ['empty-trash', 'empty-junk'].map((id) => menu?.getMenuItemById(id)?.enabled);
+    });
+  await ownGroup().getByRole('treeitem', { name: 'Trash' }).click();
+  await expect(window.getByRole('heading', { level: 1, name: 'Trash' })).toBeVisible();
+  await expect.poll(isOffered).toEqual([false, false]);
+  await goTo('Writing');
+  const allowing = settings.getByRole('switch', { name: 'Allow deleting forever' });
+  await allowing.check();
+  await expect.poll(isOffered).toEqual([true, true]);
+  await allowing.uncheck();
+  await expect.poll(isOffered).toEqual([false, false]);
 });
 
 test('the settings are saved at once and are there after a restart', async () => {

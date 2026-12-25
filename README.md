@@ -24,7 +24,7 @@ MacMail is an Electron app written in TypeScript. It runs as three kinds of proc
 | Engine | `src/engine/` | the databases and every mail connection, and the demo with its fake servers. A crash in a window cannot take a message with it |
 | Windows | `src/renderer/`, `src/preload/` | what you see. Windows are sandboxed: they have no Node, no network and no disk, and ask the main process through the short list of calls in `src/shared/bridge.ts` |
 
-`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, `smtp.ts` takes the mail that is sent, and `bounceReports.ts` writes what comes back when somebody does not exist, which is anybody at `bounce.example`.
+`src/shared/` holds the types and names that more than one part uses. `src/fakes/` holds the fake Gmail and Zoho servers, for the demo and the tests: `server.ts` is what both share for reading mail, `smtp.ts` takes the mail that is sent, and `bounceReports.ts` writes what comes back when somebody does not exist, which is anybody at `bounce.example`. `gmailThreads.ts` and `searchText.ts` add thread ids and the search in encoded text.
 
 The engine has two databases. `src/engine/cache/` is for `cache.db`, which can be downloaded again, and `src/engine/sync/` keeps it like the server. `src/engine/sending/` is for `outbox.db`, which holds the drafts, the messages to send and the history of those that were sent, and which the app never deletes:
 
@@ -42,7 +42,22 @@ The engine has two databases. `src/engine/cache/` is for `cache.db`, which can b
 
 `src/engine/sync/sentFolder.ts` finds copies in Sent and files our own, and `draftsFolder.ts` beside it does what drafts need in Drafts and Trash. `src/engine/draftStarter.ts` makes drafts from messages of the mail folders, and `src/engine/errands.ts` marks those that were answered.
 
-A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy. The menu commands are listed in `src/shared/commands.ts`.
+A message is shown in a frame of its own, from `app://message`, where no script runs and nothing is loaded. `src/renderer/messageFrame.ts` cleans it and makes the frame, and `src/main/messagePages.ts` serves what is in it with the frame's policy, once. The menu commands are listed in `src/shared/commands.ts`.
+
+Lists, conversations and folders have these parts:
+
+| File | Does |
+|---|---|
+| `src/shared/lists.ts` | what a window asks for a list, and what it gets: rows of one or more messages |
+| `src/shared/folderRules.ts` | which names a folder can have, and which folders stay as they are |
+| `src/engine/cache/conversations.ts` | which messages belong together |
+| `src/engine/cache/lists.ts` | the mailboxes of all accounts, the filters, the rows, and where a message in such a list is filed from |
+| `src/engine/serverSearches.ts`, `sync/serverSearch.ts` | the search on the servers, for all accounts and for one |
+| `src/engine/folders.ts`, `sync/folderWork.ts` | making, renaming and deleting folders: what has to be true first, and the steps on the server |
+| in `src/renderer/`: `listRows.ts` | which messages a row has, and which rows stay selected |
+| `reading.ts`, `Conversation.tsx` | what is open in the pane, and how a conversation looks there |
+| `folderActions.ts`, `FolderDialogs.tsx` | the questions about folders |
+| `ListEnds.tsx` | the filters above the list and the search on the server below it |
 
 What the main window knows and does is in `src/renderer/mailWindow.ts`, apart from drawing it, so that tests can use it without a page. The files beside it are its parts: `Sidebar.tsx`, `MessageList.tsx`, `MessagePane.tsx` and so on.
 

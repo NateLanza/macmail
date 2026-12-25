@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { CallFailure } from '../shared/callError.ts';
-import type { Address, AttachmentInfo, MessageDetails } from '../shared/mail.ts';
+import type { Address, AttachmentInfo, MessageDetails, MessageSummary } from '../shared/mail.ts';
+import { Conversation } from './Conversation.tsx';
 import { Icon } from './icons.tsx';
+import { messagesOf } from './listRows.ts';
 import { focusList } from './MessageList.tsx';
 import { type MailWindow, menuState, type OpenMessage } from './mailWindow.ts';
 import { frameMessage } from './messageFrame.ts';
@@ -14,17 +16,45 @@ const longestSource = 1_000_000;
 
 export function MessagePane({ mail, outbox }: { mail: MailWindow; outbox: OutboxWindow }) {
   const open = mail.use((state) => state.open);
-  const count = mail.use((state) => state.list?.selected.size ?? 0);
+  const thread = mail.use((state) => state.thread);
+  const count = mail.use(({ list }) => (list ? messagesOf(list, [...list.selected]).length : 0));
   const summary = mail.use(({ list }) => (open && list?.rows.get(open.id)) ?? open?.summary);
-  const place = useRef<HTMLDivElement>(null);
-  const [remotePictures, setRemotePictures] = useState(0);
   const [link, setLink] = useState('');
-  const body = open?.body;
   const isDraft = mail.use(
     (state) => open !== undefined && menuState(state, [open.id]).enabled.includes('edit-draft'),
   );
-
   useEffect(() => mail.macmail.onLinkTarget(setLink), [mail]);
+  return (
+    <main className="pane" aria-label="Message">
+      {thread && <Conversation key={thread.key} mail={mail} outbox={outbox} thread={thread} />}
+      {!thread && open && (
+        <OpenedMessage {...{ mail, outbox, open, summary, isDraft }} key={open.id} />
+      )}
+      {!thread && !open && (
+        <p className="empty">{count > 1 ? `${messages(count)} selected` : 'No Message Selected'}</p>
+      )}
+      <p className={link ? 'link' : 'link is-hidden'}>{link}</p>
+    </main>
+  );
+}
+
+interface OpenedProps {
+  mail: MailWindow;
+  outbox: OutboxWindow;
+  open: OpenMessage;
+  summary: MessageSummary | undefined;
+  isDraft: boolean;
+  /** What a conversation has in the head of each message. The subject is above them all there. */
+  headButtons?: ReactNode;
+}
+
+/** One message with everything about it. */
+export function OpenedMessage(props: OpenedProps) {
+  const { mail, outbox, open, summary, isDraft, headButtons } = props;
+  const place = useRef<HTMLDivElement>(null);
+  const [remotePictures, setRemotePictures] = useState(0);
+  const { id, body } = open;
+
   useEffect(() => {
     let isWanted = true;
     const frame = place.current;
@@ -46,41 +76,43 @@ export function MessagePane({ mail, outbox }: { mail: MailWindow; outbox: Outbox
     };
   }, [mail, body]);
 
-  const head = open?.details ?? summary;
+  const head = open.details ?? summary;
   return (
-    <main className="pane" aria-label="Message">
-      {open && head && <MessageHead key={open.id} mail={mail} open={open} head={head} />}
+    <>
+      {head && <MessageHead mail={mail} open={open} head={head} buttons={headButtons} />}
       {isDraft && (
         <p className="remote">
           This is a draft.
-          <button type="button" onClick={() => void mail.carryOut('edit-draft')}>
+          <button type="button" onClick={() => void mail.macmail.editMessage(id).catch(mail.tell)}>
             Edit Draft
           </button>
         </p>
       )}
       {summary?.sending && <BounceMark message={summary.sending} outbox={outbox} />}
-      {remotePictures > 0 && !open?.isSource && (
+      {remotePictures > 0 && !open.isSource && (
         <p className="remote">
           {remotePictures === 1
             ? '1 remote picture was not loaded.'
             : `${number(remotePictures)} remote pictures were not loaded.`}
         </p>
       )}
-      {open?.hasAllHeaders && body && (
+      {open.hasAllHeaders && body && (
         <TextBox className="headers" label="All headers" text={body.headers} />
       )}
-      {open?.isSource && <Source text={open.source} />}
-      <div className={open?.isSource || !body ? 'message is-hidden' : 'message'} ref={place} />
-      {open && !body && !open.isSource && <Waiting mail={mail} failure={open.failure} />}
-      {!open && (
-        <p className="empty">{count > 1 ? `${messages(count)} selected` : 'No Message Selected'}</p>
-      )}
-      <p className={link ? 'link' : 'link is-hidden'}>{link}</p>
-    </main>
+      {open.isSource && <Source text={open.source} />}
+      <div className={open.isSource || !body ? 'message is-hidden' : 'message'} ref={place} />
+      {!body && !open.isSource && <Waiting mail={mail} id={id} failure={open.failure} />}
+    </>
   );
 }
 
-function Waiting({ mail, failure }: { mail: MailWindow; failure: CallFailure | undefined }) {
+interface WaitingProps {
+  mail: MailWindow;
+  id: number;
+  failure: CallFailure | undefined;
+}
+
+function Waiting({ mail, id, failure }: WaitingProps) {
   if (!failure) {
     return (
       <p className="empty is-late" role="status">
@@ -105,7 +137,7 @@ function Waiting({ mail, failure }: { mail: MailWindow; failure: CallFailure | u
           onClick={() => {
             // The button is gone as soon as the message is asked for.
             focusList();
-            mail.readOpenAgain();
+            mail.readAgain(id);
           }}
         >
           Try Again
@@ -144,17 +176,21 @@ interface HeadProps {
   open: OpenMessage;
   head: Pick<MessageDetails, 'subject' | 'from' | 'to' | 'date'> &
     Partial<Pick<MessageDetails, 'cc' | 'bcc'>>;
+  buttons: ReactNode;
 }
 
-function MessageHead({ mail, open: { body }, head }: HeadProps) {
+function MessageHead({ mail, open: { body }, head, buttons }: HeadProps) {
   const { subject, from, to, cc = [], bcc = [], date } = head;
   return (
     <header className="message-head">
       <div className="message-title">
-        <h2>
-          <bdi>{subjectOf(subject)}</bdi>
-        </h2>
+        {!buttons && (
+          <h2>
+            <bdi>{subjectOf(subject)}</bdi>
+          </h2>
+        )}
         <time dateTime={new Date(date).toISOString()}>{fullDate(date)}</time>
+        {buttons}
       </div>
       <p className="sender">
         {from.length === 0 && 'No Sender'}

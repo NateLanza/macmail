@@ -187,6 +187,23 @@ const handlers: Handlers = {
     (await engine()).act(account, folder, ids, action),
   undo: async ({ id }) => (await engine()).undo(id),
   createFolder: async ({ account, path }) => (await engine()).createFolder(account, path),
+  list: async (query) => (await engine()).list(query),
+  rows: async ({ rows }) => (await engine()).rows(rows),
+  placesToFile: async ({ mailbox, ids }) => (await engine()).placesToFile(mailbox, ids),
+  conversation: async ({ mailbox, ids }) => (await engine()).conversation(mailbox, ids),
+  countFlagged: async () => (await engine()).countFlagged(),
+  searchServers: async (query) => (await engine()).searchServers(query),
+  stopServerSearch: async () => {
+    (await engine()).stopServerSearch();
+    return null;
+  },
+  renameFolder: async ({ account, path, newPath }) =>
+    (await engine()).folderWork.rename(account, path, newPath),
+  lookIntoFolder: async ({ account, path }) => (await engine()).folderWork.look(account, path),
+  deleteFolder: async ({ account, path, contents }) => {
+    await (await engine()).folderWork.delete(account, path, contents);
+    return null;
+  },
   checkNow: async ({ account }) => {
     await (await engine()).checkNow(account);
     return null;

@@ -7,9 +7,11 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { type ChosenCommand, isTextEdit } from '../shared/commands.ts';
+import { allAccounts } from '../shared/lists.ts';
 import { Dialogs } from './Dialogs.tsx';
-import { folderName } from './folders.ts';
+import { combinedFolder, mailboxName } from './folders.ts';
 import { Icon } from './icons.tsx';
 import { type Layout, paneWidths } from './layout.ts';
 import { focusList, MessageList } from './MessageList.tsx';
@@ -189,7 +191,7 @@ function keyOf(view: object): number {
 function Title({ mail, outbox }: Windows) {
   const isOutboxShown = mail.use((state) => state.isOutboxShown);
   const unsent = outbox.use((state) => parts(state.messages).unsent.length);
-  const folder = mail.use(folderOf);
+  const folder = mail.use(useShallow(folderOf));
   const list = mail.use((state) => state.list);
   if (isOutboxShown) {
     return (
@@ -208,15 +210,16 @@ function Title({ mail, outbox }: Windows) {
       </>
     );
   }
-  const unread =
-    folder && !['sent', 'trash', 'drafts'].includes(folder.role ?? '') && folder.unread;
+  const saysUnread =
+    list.view.filters.length === 0 && !['sent', 'trash', 'drafts'].includes(folder?.role ?? '');
+  const unread = saysUnread && folder?.unread;
   return (
     <>
       <h1>
-        <bdi>{folder && oneLine(folderName(folder))}</bdi>
+        <bdi>{folder && oneLine(mailboxName(list.view.account, folder))}</bdi>
       </h1>
       <p>
-        {list.isRead && messages(list.order.length)}
+        {list.isRead && messages(list.total)}
         {list.isRead && unread ? `, ${number(unread)} unread` : ''}
       </p>
     </>
@@ -225,10 +228,15 @@ function Title({ mail, outbox }: Windows) {
 
 function SearchScope({ mail }: { mail: MailWindow }) {
   const isEverywhere = mail.use((state) => state.isSearchEverywhere);
+  const hasAsked = mail.use((state) => state.serverSearch !== undefined);
   const name = mail.use(({ list, folders }) => {
-    const view = list?.view;
-    const folder = view && folders[view.account]?.find(({ path }) => path === view.folder);
-    return folder ? oneLine(folderName(folder)) : '';
+    if (!list) return '';
+    const { account, folder } = list.view;
+    const found =
+      account === allAccounts
+        ? combinedFolder(folder, folders, 0)
+        : folders[account]?.find(({ path }) => path === folder);
+    return found ? oneLine(mailboxName(account, found)) : '';
   });
   const choice = (value: boolean, label: string) => (
     <label>
@@ -247,7 +255,7 @@ function SearchScope({ mail }: { mail: MailWindow }) {
         {choice(true, 'All Mailboxes')}
         {choice(false, name)}
       </div>
-      <p>Only downloaded mail is searched.</p>
+      {!hasAsked && <p>Only downloaded mail is searched.</p>}
     </div>
   );
 }
