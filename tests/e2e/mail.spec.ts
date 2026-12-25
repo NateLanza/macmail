@@ -286,6 +286,10 @@ test('quitting and starting again finds the same mail, and a reset the invented 
 test('every call refuses wrong arguments', async () => {
   const text = { offset: 0, limit: 1 };
   const page = ['demo-gmail', 'INBOX', 0, 10];
+  const mailbox = { account: 'demo-gmail', folder: 'INBOX', isEverywhere: false };
+  const list = {
+    ...{ ...mailbox, text: null, isByConversation: true, filters: [], found: [], kept: [] },
+  };
   const wrong: Record<(typeof mailCallNames)[number], unknown[][]> = {
     accounts: [['more']],
     folders: [[], [1], [''], ['demo-gmail', 'more']],
@@ -315,6 +319,30 @@ test('every call refuses wrong arguments', async () => {
     ],
     undo: [[], [1], ['x'.repeat(101)]],
     createFolder: [['demo-gmail'], ['demo-gmail', ''], ['demo-gmail', 'x'.repeat(1_001)]],
+    list: [
+      [],
+      [{ ...list, text: 1 }],
+      [{ ...list, filters: ['burnt'] }],
+      [{ ...list, kept: ['1'] }],
+      [{ ...list, more: 1 }],
+    ],
+    rows: [[], [[1]], [[[]]], [[['1']]], [Array(1_001).fill([1])]],
+    placesToFile: [[mailbox], [{ ...mailbox, folder: '' }, [1]], [mailbox, [0]]],
+    conversation: [[mailbox], [{ ...mailbox, more: 1 }, [1]], [mailbox, ['1']]],
+    countFlagged: [['demo-gmail']],
+    searchServers: [[mailbox], [mailbox, 'x'.repeat(10_001)], [{}, 'x']],
+    stopServerSearch: [[1]],
+    renameFolder: [
+      ['demo-gmail', 'Travel'],
+      ['demo-gmail', 'Travel', ''],
+    ],
+    lookIntoFolder: [['demo-gmail'], ['demo-gmail', 1]],
+    deleteFolder: [
+      ['demo-gmail', 'Travel'],
+      ['demo-gmail', 'Travel', { count: 0, uidNext: 1 }],
+      ['demo-gmail', 'Travel', { count: -1, uidNext: 1, uidValidity: 1 }],
+    ],
+    openFolderMenu: [[], [{ enabled: ['burn'], other: [] }]],
     checkNow: [[], [null]],
     networkReturned: [['demo-gmail']],
     readMessage: [[], ['1']],

@@ -8,10 +8,15 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 
 - the folders of both accounts, with the state of each account;
 - a button in the toolbar that gets the new mail of all accounts at once, and tries to connect those that are offline;
-- a list that stays quick with 50,000 messages, and where new mail does not move what is being looked at;
+- "All Inboxes", "Flagged", "All Drafts" and "All Sent" above the accounts, with the mail of all of them. The window begins with the first, and Command-1 leads there;
+- one row for each conversation, with all its messages and the answers from Sent beside it. "Organize by Conversation" in the View menu turns that off;
+- a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at;
+- buttons above the list, and items in the View menu, that show only what is unread, flagged or has attachments;
 - a message with its pictures, links, attachments, headers and source;
 - archive, delete, junk, flag, read and move, from the toolbar, the menus, by shortcut and by dragging. A change that the server refuses is taken back and says why;
-- search in the mail that is downloaded, in every folder or in the open one.
+- search in the mail that is downloaded, in every folder or in the open one, and then on the servers for what is not here;
+- folders are made, renamed and deleted from the menu of the sidebar and the Mailbox menu. Deleting one keeps its messages: in All Mail on Gmail, and in Trash elsewhere;
+- "Empty Trash" and "Empty Junk", where deleting forever is allowed.
 
 Mail is written in windows of their own, as many as one likes:
 
@@ -56,7 +61,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 | Setup | the repository, its checks, and an app that tests itself | in review |
 | 1 | read and file mail, with two demo accounts on fake servers | built, with the checks of the plan that can be made on Linux; not yet looked at on a Mac |
 | 2 | write and send, clean pasting, adding an account, a check of real accounts | built and tested on Linux; not yet looked at on a Mac |
-| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | not started |
+| 3 | everyday features: conversations, the combined mailboxes, filters for the list, search on the server, folders, send later, signatures and more | in work: all up to and including folders is built and tested on Linux |
 
 [versions/v1/plan.md](versions/v1/plan.md) has the details and the checks for each stage.
 
@@ -66,6 +71,13 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 
 ## Known gaps
 
+- Mail from Gmail that was downloaded before there were conversations is joined by its headers, and not as Gmail does it, until it is downloaded again.
+- A message that a conversation has open has a fixed height and scrolls inside, because its frame cannot tell the page how high it is.
+- A message that arrives in the moment between the last look into a folder and its deletion, some thousandths of a second, is deleted with it by a server that is not Gmail.
+- On a server without the command for moving, the messages of a deleted folder are copied to Trash and then removed. When the connection breaks between the two, they are in both places.
+- The messages of a deleted folder are downloaded again in Trash.
+- When a folder is renamed while the list of a folder inside it is open, the window goes to the Inbox of the account.
+- The search on the server takes the messages with the highest numbers in each folder as the newest. In a folder that was filled in another order, older ones can be among the 200.
 - The app has Electron's icon.
 - Remote pictures in mail are never loaded. They are counted and marked, and loading them when the user allows it comes with stage 3.
 - Links inside a message to another place in the same message do nothing.

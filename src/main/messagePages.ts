@@ -37,31 +37,46 @@ function page(style: string): string {
     </style>`;
 }
 
-/** The message that each window shows, kept in memory and served to that window's frame alone. */
-export class MessagePages {
-  /** By the id of the window's contents. */
-  readonly #shown = new Map<number, { address: string; body: string }>();
+/** How many messages can wait for their frames in a window. Several open at once in a conversation. */
+const mostWaiting = 20;
 
-  /** Replaces what the window showed before. Returns the address for its frame. */
+/** Messages on their way to the frames of a window, in memory. Each can be loaded once. */
+export class MessagePages {
+  /** By the id of the window's contents, oldest first. */
+  readonly #waiting = new Map<number, { address: string; body: string }[]>();
+
+  /** Returns the address for the frame. */
   show(window: number, kind: MessageKind, html: string): string {
     const address = `${messageOrigin}/${randomUUID()}`;
-    this.#shown.set(window, { address, body: beginning[kind] + html });
+    const page = { address, body: beginning[kind] + html };
+    const before = this.#waiting.get(window) ?? [];
+    this.#waiting.set(window, [...before, page].slice(-mostWaiting));
     return address;
   }
 
   forget(window: number): void {
-    this.#shown.delete(window);
+    this.#waiting.delete(window);
   }
 
+  /** Whether the window shows this and its frame has not loaded it yet. */
   isShownIn(window: number | undefined, address: string): boolean {
-    return window !== undefined && this.#shown.get(window)?.address === address;
+    const pages = window === undefined ? undefined : this.#waiting.get(window);
+    return pages?.some((page) => page.address === address) === true;
   }
 
+  /** The frame keeps what it has loaded, and nothing else can get it afterwards. */
   answer(address: string): Response {
-    const page = [...this.#shown.values()].find((one) => one.address === address);
-    if (!page) return new Response(null, { status: 404 });
-    return new Response(page.body, {
-      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': policy },
-    });
+    for (const [window, pages] of this.#waiting) {
+      const page = pages.find((one) => one.address === address);
+      if (!page) continue;
+      this.#waiting.set(
+        window,
+        pages.filter((one) => one !== page),
+      );
+      return new Response(page.body, {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': policy },
+      });
+    }
+    return new Response(null, { status: 404 });
   }
 }

@@ -2,6 +2,7 @@ import {
   BrowserWindow,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   systemPreferences,
   type WebContents,
   type WebFrameMain,
@@ -26,6 +27,7 @@ import {
   textEdits,
 } from '../shared/commands.ts';
 import type { AnswerKind, DraftFields } from '../shared/drafts.ts';
+import { type FolderContents, type ListQuery, listFilters, type Mailbox } from '../shared/lists.ts';
 import type { MailAction, SearchQuery } from '../shared/mail.ts';
 import { largestFile } from '../shared/messageSize.ts';
 import type { OutgoingFile } from '../shared/outbox.ts';
@@ -34,7 +36,7 @@ import { checkIds } from '../shared/selfTest.ts';
 import type { WritingCalls } from '../shared/writing.ts';
 import { type Previews, saveAll, saveAs } from './attachments.ts';
 import type { EngineClient } from './engineClient.ts';
-import { messageMenuTemplate } from './menu.ts';
+import { folderMenuTemplate, messageMenuTemplate, withoutDeleting } from './menu.ts';
 import type { MessagePages } from './messagePages.ts';
 import { windowOrigin } from './security.ts';
 import { accountDetails, newAccount, settingSchemas } from './settingsFile.ts';
@@ -73,6 +75,33 @@ const query: z.ZodType<SearchQuery> = z.strictObject({
   limit,
 });
 
+/** An account can have more messages than this, but no window shows so many. */
+const messageIds = z.array(messageId).max(1_000_000);
+/** A path, or the kind of a mailbox of all accounts. */
+const mailbox: z.ZodType<Mailbox> = z.strictObject({
+  account,
+  folder: path,
+  isEverywhere: z.boolean(),
+});
+const searchText = z.string().max(10_000);
+
+const listQuery: z.ZodType<ListQuery> = z.strictObject({
+  account,
+  folder: path,
+  text: searchText.nullable(),
+  isEverywhere: z.boolean(),
+  found: messageIds,
+  isByConversation: z.boolean(),
+  filters: z.array(z.enum(listFilters)).max(listFilters.length),
+  kept: messageIds,
+});
+
+const folderContents: z.ZodType<FolderContents> = z.strictObject({
+  count: z.int().nonnegative(),
+  uidNext: z.int().nonnegative(),
+  uidValidity: z.int().nonnegative(),
+});
+
 const menuState: z.ZodType<MenuState> = z.strictObject({
   enabled: z.array(z.enum(commandNames)).max(100),
   other: z.array(z.enum(commandNames)).max(100),
@@ -91,6 +120,17 @@ export const mailArguments: Arguments<MailCalls> = {
   act: z.tuple([account, path, z.array(messageId).max(10_000), action]),
   undo: z.tuple([z.string().max(100)]),
   createFolder: z.tuple([account, path]),
+  list: z.tuple([listQuery]),
+  rows: z.tuple([z.array(messageIds.min(1)).max(1_000)]),
+  placesToFile: z.tuple([mailbox, messageIds]),
+  conversation: z.tuple([mailbox, messageIds]),
+  countFlagged: z.tuple([]),
+  searchServers: z.tuple([mailbox, searchText]),
+  stopServerSearch: z.tuple([]),
+  renameFolder: z.tuple([account, path, path]),
+  lookIntoFolder: z.tuple([account, path]),
+  deleteFolder: z.tuple([account, path, folderContents]),
+  openFolderMenu: z.tuple([menuState]),
   checkNow: z.tuple([account]),
   networkReturned: z.tuple([]),
   readMessage: z.tuple([messageId]),
@@ -203,6 +243,7 @@ export function answerMailCalls(
   openSettings: (account: string | null) => void,
   writing: Pick<WritingWindows, 'open' | 'openNew' | 'openAnswer' | 'openMessage'>,
   showState: (state: MenuState) => void,
+  allowsDeletingForever: () => boolean,
 ): void {
   const one = async (id: number, index: number) => {
     const [file] = await engine.request('attachments', { id, index });
@@ -221,6 +262,25 @@ export function answerMailCalls(
       engine.request('act', { account, folder, ids, action }),
     undo: (_, id) => engine.request('undo', { id }),
     createFolder: (_, account, path) => engine.request('createFolder', { account, path }),
+    list: (_, query) => engine.request('list', query),
+    rows: (_, rows) => engine.request('rows', { rows }),
+    placesToFile: (_, mailbox, ids) => engine.request('placesToFile', { mailbox, ids }),
+    conversation: (_, mailbox, ids) => engine.request('conversation', { mailbox, ids }),
+    countFlagged: () => engine.request('countFlagged', null),
+    searchServers: (_, mailbox, text) => engine.request('searchServers', { ...mailbox, text }),
+    stopServerSearch: async () => {
+      await engine.request('stopServerSearch', null);
+    },
+    renameFolder: (_, account, path, newPath) =>
+      engine.request('renameFolder', { account, path, newPath }),
+    lookIntoFolder: (_, account, path) => engine.request('lookIntoFolder', { account, path }),
+    deleteFolder: async (_, account, path, contents) => {
+      await engine.request('deleteFolder', { account, path, contents });
+    },
+    openFolderMenu: (window, state) =>
+      choose(window, (choose) =>
+        folderMenuTemplate(allowsDeletingForever() ? state : withoutDeleting(state), choose),
+      ),
     checkNow: async (_, account) => {
       await engine.request('checkNow', { account });
     },
@@ -245,20 +305,28 @@ export function answerMailCalls(
     editDraft: async (_, id) => writing.open(id),
     setMenuState: async (_, state) => showState(state),
     openMessageMenu: (window, state) =>
-      new Promise((resolve) => {
-        let chosen: CommandName | null = null;
-        const choose = (name: CommandName) => {
-          chosen = name;
-        };
-        Menu.buildFromTemplate(messageMenuTemplate(state, choose)).popup({
-          window,
-          // Some systems report the end before the choice.
-          callback: () => setImmediate(() => resolve(chosen)),
-        });
-      }),
+      choose(window, (choose) => messageMenuTemplate(state, choose)),
     editText: async ({ webContents }, edit) => editText(webContents, edit),
     accentColor: async () => accentColor(),
     openSettings: async (_, account) => openSettings(account),
+  });
+}
+
+/** Opens a menu at the pointer. */
+function choose(
+  window: BrowserWindow,
+  template: (choose: (name: CommandName) => void) => MenuItemConstructorOptions[],
+): Promise<CommandName | null> {
+  return new Promise((resolve) => {
+    let chosen: CommandName | null = null;
+    const items = template((name) => {
+      chosen = name;
+    });
+    Menu.buildFromTemplate(items).popup({
+      window,
+      // Some systems report the end before the choice.
+      callback: () => setImmediate(() => resolve(chosen)),
+    });
   });
 }
 

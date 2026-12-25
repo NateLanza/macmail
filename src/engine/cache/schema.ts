@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { applySteps, openDurable } from '../database.ts';
+import { joinOldMessages } from './conversations.ts';
 
 export { transaction } from '../database.ts';
 
@@ -178,6 +179,30 @@ const migrations = [
     PRIMARY KEY (account, minute)
   ) STRICT, WITHOUT ROWID;
   `,
+  `
+  -- Which messages belong together. A conversation has no table of its own, only a number.
+  CREATE TABLE conversation_members (
+    message_id INTEGER PRIMARY KEY REFERENCES messages ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL
+  ) STRICT;
+  CREATE INDEX members_by_conversation ON conversation_members (conversation_id);
+
+  -- What a message has to name to belong to a conversation. No key is in two of them.
+  CREATE TABLE conversation_keys (
+    account TEXT NOT NULL,
+    key TEXT NOT NULL,
+    conversation_id INTEGER NOT NULL,
+    PRIMARY KEY (account, key)
+  ) STRICT, WITHOUT ROWID;
+  CREATE INDEX keys_by_conversation ON conversation_keys (conversation_id);
+
+  -- With the message, so that a whole list is read from this index alone.
+  DROP INDEX placements_by_date;
+  CREATE INDEX placements_by_date ON placements (folder_id, is_hidden, date, uid, message_id);
+  CREATE INDEX placements_flagged ON placements (folder_id, message_id)
+    WHERE is_hidden = 0 AND instr(flags, '\\Flagged') > 0;
+  CREATE INDEX messages_with_attachments ON messages (id) WHERE has_attachments = 1;
+  `,
 ];
 
 export function openCache(path: string): DatabaseSync {
@@ -186,6 +211,7 @@ export function openCache(path: string): DatabaseSync {
     applySteps(database, migrations, {
       tooNew: 'The downloaded mail was saved by a newer version of MacMail',
     });
+    joinOldMessages(database);
     return database;
   } catch (error) {
     database.close();

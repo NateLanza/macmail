@@ -4,6 +4,8 @@ export interface Layout {
   sidebar: number;
   list: number;
   isSidebarShown: boolean;
+  /** In every list, the messages of a conversation are one row. */
+  isByConversation: boolean;
   /** The folders whose own folders can be seen, by `folderKey`. */
   openFolders: string[];
 }
@@ -12,6 +14,7 @@ export const usualLayout: Layout = {
   sidebar: 216,
   list: 344,
   isSidebarShown: true,
+  isByConversation: true,
   openFolders: [],
 };
 
@@ -38,12 +41,16 @@ const key = 'layout';
 export function readLayout(storage: Pick<Storage, 'getItem'>): Layout {
   try {
     const saved = JSON.parse(storage.getItem(key) ?? '{}') as Partial<Layout>;
-    const { sidebar, list, isSidebarShown, openFolders } = { ...usualLayout, ...saved };
+    const { sidebar, list, isSidebarShown, isByConversation, openFolders } = {
+      ...usualLayout,
+      ...saved,
+    };
     if (!Number.isFinite(sidebar) || !Number.isFinite(list)) return usualLayout;
     return {
       sidebar,
       list,
       isSidebarShown: isSidebarShown !== false,
+      isByConversation: isByConversation !== false,
       openFolders: Array.isArray(openFolders) ? openFolders.map(String) : [],
     };
   } catch {

@@ -8,14 +8,35 @@ import { readPlaces, readSummary } from './views.ts';
  */
 const longest = { characters: 1000, words: 32 } as const;
 
-const columns: Record<string, string> = {
-  from: 'sender',
-  to: 'recipients',
-  subject: 'subject',
-};
+const columns = { from: 'sender', to: 'recipients', subject: 'subject' } as const;
 
 /** The same for what is indexed and what is typed: one form for each letter, no soft hyphens. */
 export const normalize = (text: string) => text.normalize('NFC').replaceAll('\u00ad', '');
+
+/** One word, or words that stand together, and the part of the message that they have to be in. */
+export interface SearchTerm {
+  field: 'from' | 'to' | 'subject' | null;
+  text: string;
+}
+
+/** What was typed, as the words that all have to be there. */
+export function searchTerms(text: string): SearchTerm[] {
+  const typed = normalize(text.slice(0, longest.characters)).replaceAll('\0', ' ');
+  const terms = new Map<string, SearchTerm>();
+  for (const match of typed.matchAll(/(?:(from|to|subject):\s*)?(?:"([^"]*)"?|([^\s"]+))/gi)) {
+    const [, field, quoted, plain = ''] = match;
+    const word = quoted ?? plain;
+    // The name of a part with nothing after it yet.
+    if (field === undefined && /^(from|to|subject):$/i.test(plain)) continue;
+    if (!/[\p{L}\p{N}]/u.test(word)) continue;
+    const term: SearchTerm = {
+      field: (field?.toLowerCase() ?? null) as SearchTerm['field'],
+      text: word,
+    };
+    terms.set(`${term.field} ${word}`, term);
+  }
+  return [...terms.values()].slice(0, longest.words);
+}
 
 /**
  * What was typed, in the language of FTS5. Each word or quoted text becomes one FTS5 string, which
@@ -23,18 +44,10 @@ export const normalize = (text: string) => text.normalize('NFC').replaceAll('\u0
  * it, and a NUL, which ends the whole expression. Undefined when there is no word in the text.
  */
 export function toMatch(text: string): string | undefined {
-  const typed = normalize(text.slice(0, longest.characters)).replaceAll('\0', ' ');
-  const words = new Set<string>();
-  for (const match of typed.matchAll(/(?:(from|to|subject):\s*)?(?:"([^"]*)"?|([^\s"]+))/gi)) {
-    const [, field, quoted, plain = ''] = match;
-    const word = quoted ?? plain;
-    // The name of a part with nothing after it yet.
-    if (field === undefined && /^(from|to|subject):$/i.test(plain)) continue;
-    if (!/[\p{L}\p{N}]/u.test(word)) continue;
-    const column = field === undefined ? '' : `${columns[field.toLowerCase()]} : `;
-    words.add(`${column}"${word}" *`);
-  }
-  return words.size > 0 ? [...words].slice(0, longest.words).join(' ') : undefined;
+  const words = searchTerms(text).map(
+    ({ field, text }) => `${field === null ? '' : `${columns[field]} : `}"${text}" *`,
+  );
+  return words.length > 0 ? words.join(' ') : undefined;
 }
 
 /** Looks in what the user sees: the server's messages with the waiting changes laid over them. */

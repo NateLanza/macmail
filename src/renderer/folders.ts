@@ -1,3 +1,4 @@
+import { allAccounts, type CombinedRole, combinedRoles } from '../shared/lists.ts';
 import type { Account, FolderRole, MailFolder } from '../shared/mail.ts';
 
 /** The order of the special folders, and what Apple Mail calls them. */
@@ -16,6 +17,40 @@ const roleOrder = Object.keys(roleNames) as FolderRole[];
 
 export const folderName = ({ role, name }: Pick<MailFolder, 'role' | 'name'>) =>
   role ? roleNames[role] : name;
+
+/** The mailboxes that have the mail of all accounts. */
+const combinedNames: Record<CombinedRole, string> = {
+  inbox: 'All Inboxes',
+  flagged: 'Flagged',
+  drafts: 'All Drafts',
+  sent: 'All Sent',
+};
+
+const isCombined = (role: string): role is CombinedRole =>
+  (combinedRoles as readonly string[]).includes(role);
+
+type Folders = Readonly<Record<string, readonly MailFolder[]>>;
+
+/** What stands for the folder of a list when that is one of the mailboxes of all accounts. */
+export function combinedFolder(role: string, folders: Folders, flagged: number) {
+  if (!isCombined(role)) return undefined;
+  const all = Object.values(folders).flatMap((some) => some.filter((one) => one.role === role));
+  const sum = (of: 'total' | 'unread') => all.reduce((sum, folder) => sum + folder[of], 0);
+  const total = role === 'flagged' ? flagged : sum('total');
+  const unread = role === 'flagged' ? 0 : sum('unread');
+  const name = combinedNames[role];
+  return { path: role, name, delimiter: '', role, selectable: true, total, unread };
+}
+
+/** The number beside a mailbox of all accounts. Zero shows as nothing. */
+export function combinedCount({ role, total, unread }: MailFolder): number {
+  if (role === 'sent') return 0;
+  return role === 'inbox' ? unread : total;
+}
+
+/** What a mailbox is called above its list. */
+export const mailboxName = (account: string, folder: Pick<MailFolder, 'role' | 'name'>) =>
+  account === allAccounts ? folder.name : folderName(folder);
 
 /** The number beside a folder. Zero shows as nothing. */
 export function folderCount({ role, total, unread }: MailFolder): number {
@@ -71,7 +106,7 @@ export interface SidebarRow {
 /** What can be seen of the trees, from top to bottom, for the arrow keys. */
 export function visibleRows(
   accounts: readonly Account[],
-  folders: Readonly<Record<string, readonly MailFolder[]>>,
+  folders: Folders,
   open: ReadonlySet<string>,
 ): SidebarRow[] {
   const rows: SidebarRow[] = [];
@@ -84,20 +119,6 @@ export function visibleRows(
   };
   for (const { id } of accounts) add(id, folderTree(folders[id] ?? []));
   return rows;
-}
-
-/**
- * The folder to file a message from that was found by a search. A label or the Inbox comes before
- * the places where Gmail has everything, because leaving those means something else.
- */
-export function placeOf(paths: readonly string[], folders: readonly MailFolder[]): string {
-  const rank = (path: string) => {
-    const role = folders.find((folder) => folder.path === path)?.role;
-    if (role === 'inbox') return 0;
-    if (role === 'flagged') return 2;
-    return role === 'all' ? 3 : 1;
-  };
-  return paths.toSorted((a, b) => rank(a) - rank(b))[0] ?? '';
 }
 
 /** Where a found message is, in words. All Mail is only named when it is nowhere else. */

@@ -2,6 +2,7 @@ import type { StorageNamespace } from 'imapkit';
 import { gmailReports } from './bounceReports.ts';
 import { gmailDemoMail, gmailUser } from './demoMail.ts';
 import { allMail, gmailRules, spam, starred, trash } from './gmailRules.ts';
+import { gmailThreads } from './gmailThreads.ts';
 import {
   type FakeMessage,
   type FakeOptions,
@@ -96,6 +97,7 @@ export async function startGmailFake(options: GmailOptions): Promise<FakeServer>
     'SASL-IR',
     'AUTH=PLAIN',
     gmailRules,
+    gmailThreads,
   ];
   const { replacesId = false } = options;
   const sending = { copiesTo: '[Gmail]/Sent Mail', replacesId, writeReports: gmailReports };

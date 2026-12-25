@@ -130,6 +130,7 @@ const drawings = {
     </>
   ),
   hourglass: <path d="M5 3h10M5 17h10M6.5 3c0 5 7 9 7 14M13.5 3c0 5-7 9-7 14" />,
+  more: <path d="M5 10h.2M10 10h.2M15 10h.2" strokeWidth="2.4" />,
   chevron: <path d="m7.5 5 5 5-5 5" />,
   close: <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />,
   warning: (

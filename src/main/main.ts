@@ -29,7 +29,13 @@ import { Previews } from './attachments.ts';
 import { answerCalls, answerMailCalls, editText, selfTestArguments } from './calls.ts';
 import { EngineClient } from './engineClient.ts';
 import { macTools } from './macTools.ts';
-import { demoServersItem, menuTemplate, showDemoItems, showMenuState } from './menu.ts';
+import {
+  demoServersItem,
+  menuTemplate,
+  showDemoItems,
+  showMenuState,
+  withoutDeleting,
+} from './menu.ts';
 import { MessagePages } from './messagePages.ts';
 import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
 import { closeChromiumNetwork, protectWindows, registerWindowScheme } from './security.ts';
@@ -198,13 +204,18 @@ function openMainWindow(): Promise<BrowserWindow> {
 /** These are about all messages that are sent, also while the user writes the next one. */
 const fromAnywhere: readonly CommandName[] = ['undo-send', 'outbox'];
 
+/** The demo has only invented mail. */
+const allowsDeletingForever = () =>
+  settings?.settings.showsDemo === true || settings?.settings.allowsDeletingForever === true;
+
 /** While a message is being written, the menus are for that, and not for the list of mail. */
 function fitMenu(): void {
   const menu = Menu.getApplicationMenu();
   const isWriting = writing.isWriting(BrowserWindow.getFocusedWindow());
   const ofMail = mailState.enabled.filter((name) => fromAnywhere.includes(name));
   const enabled = [...noMail.enabled, ...ofMail];
-  showMenuState(menu, isWriting ? { ...mailState, enabled } : mailState);
+  const state = allowsDeletingForever() ? mailState : withoutDeleting(mailState);
+  showMenuState(menu, isWriting ? { ...mailState, enabled } : state);
   showWritingItems(menu, isWriting);
 }
 
@@ -321,10 +332,14 @@ async function openApp(settings: SettingsFile): Promise<void> {
   // Previews are left over when the app did not end properly.
   await Promise.allSettled([app.whenReady(), previews.removeAll()]);
   protectWindows(join(built, 'renderer'), messages);
-  answerMailCalls(engine, messages, previews, openSettings, writing, (state) => {
+  const showState = (state: MenuState) => {
     mailState = state;
     fitMenu();
-  });
+  };
+  answerMailCalls(
+    ...([engine, messages, previews, openSettings, writing] as const),
+    ...([showState, allowsDeletingForever] as const),
+  );
   writing.answerCalls();
   sending.answerCalls();
   answerSettingsCalls({
@@ -334,6 +349,7 @@ async function openApp(settings: SettingsFile): Promise<void> {
     onChanged: () => {
       tellSettings({ type: 'changed' });
       writing.pastingChanged(settings.settings.pasting);
+      fitMenu();
     },
     showOtherAccounts,
   });

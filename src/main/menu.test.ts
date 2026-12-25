@@ -6,7 +6,14 @@ import {
   type MenuState,
   menuCommands,
 } from '../shared/commands.ts';
-import { menuTemplate, messageMenuTemplate, showDemoItems, showMenuState } from './menu.ts';
+import {
+  folderMenuTemplate,
+  menuTemplate,
+  messageMenuTemplate,
+  showDemoItems,
+  showMenuState,
+  withoutDeleting,
+} from './menu.ts';
 
 const commands: MenuCommand[] = [
   { name: 'archive', menu: 'Message', label: 'Archive', shortcut: 'CmdOrCtrl+E' },
@@ -157,4 +164,32 @@ test('the menu of a message has its history only when there is one', () => {
     messageMenuTemplate({ enabled, other: [] }, vi.fn()).map(({ label }) => label);
   expect(labels(['read'])).not.toContain('Sending History');
   expect(labels(['read', 'sending-history'])).toContain('Sending History');
+});
+
+test('an item with a check mark shows what the window says, and not that it was chosen', () => {
+  const check: MenuCommand = { name: 'organize', menu: 'View', label: 'Organize', isCheck: true };
+  const { items, actions } = setUp('darwin', [check]);
+  const item = items.find(({ label }) => label === 'Organize');
+  expect(item?.type).toBe('checkbox');
+  // The system has turned it on before it says that it was chosen.
+  const chosen = { checked: true } as MenuItem;
+  item?.click?.(chosen, undefined, {});
+  expect(chosen.checked).toBe(false);
+  expect(actions.sendCommand).toHaveBeenCalledWith('organize', false);
+
+  const shown = { enabled: false, label: '', checked: false };
+  const menu = { getMenuItemById: (id: string) => (id === 'organize' ? shown : null) };
+  showMenuState(menu as unknown as Menu, { enabled: ['organize'], other: ['organize'] });
+  expect(shown).toMatchObject({ enabled: true, checked: true });
+  showMenuState(menu as unknown as Menu, { enabled: ['organize'], other: [] });
+  expect(shown.checked).toBe(false);
+});
+
+test('the menu of a folder names emptying only for Trash and Junk, and where it is allowed', () => {
+  const labels = (state: MenuState) =>
+    folderMenuTemplate(state, vi.fn()).map(({ label, enabled }) => `${label} ${enabled}`);
+  const inTrash: MenuState = { enabled: ['new-folder', 'empty-trash'], other: [] };
+  const others = ['New Folder… true', 'Rename Folder… false', 'Delete Folder… false'];
+  expect(labels(inTrash)).toEqual([...others, 'Empty Trash… true']);
+  expect(labels(withoutDeleting(inTrash))).toEqual(others);
 });

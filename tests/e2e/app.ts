@@ -140,6 +140,44 @@ export async function asOtherProgram<T>(
 export const deliver = (app: ElectronApplication, account: DemoAccount, raw: string) =>
   asOtherProgram(app, account, (client) => client.append('INBOX', Buffer.from(raw)));
 
+/** Puts messages into any folder of the server, as they would have come at that time. */
+export const appendTo = (
+  app: ElectronApplication,
+  account: DemoAccount,
+  path: string,
+  mails: readonly string[],
+  { flags = [], date = Date.now() }: { flags?: string[]; date?: number } = {},
+) =>
+  asOtherProgram(app, account, async (client) => {
+    for (const mail of mails) await client.append(path, Buffer.from(mail), flags, new Date(date));
+  });
+
+/** What the server has in a folder. */
+export const onServer = (app: ElectronApplication, account: DemoAccount, path: string) =>
+  asOtherProgram(app, account, async (client) => {
+    await client.mailboxOpen(path);
+    const found: { subject: string; flags: string[] }[] = [];
+    for await (const { envelope, flags } of client.fetch('1:*', { envelope: true, flags: true })) {
+      found.push({ subject: envelope?.subject ?? '', flags: [...(flags ?? [])] });
+    }
+    return found;
+  });
+
+/**
+ * Chooses from the next small menu that opens, such as that of a message. A test cannot reach the
+ * system's menu, so it does not open.
+ */
+export const chooseFromMenu = (app: ElectronApplication, label: string) =>
+  app.evaluate(({ Menu }, label) => {
+    const { popup } = Menu.prototype;
+    Menu.prototype.popup = function (options) {
+      Menu.prototype.popup = popup;
+      const item = this.items.find((one) => one.label === label);
+      if (item?.enabled) item.click();
+      options?.callback?.();
+    };
+  }, label);
+
 /** The subjects of a folder as a window sees them, newest first. */
 export const subjects = (window: Page, account: DemoAccount, folder: string) =>
   window.evaluate(
@@ -199,6 +237,20 @@ export const folder = (window: Page, account: DemoAccount, name: string): Locato
 export async function openFolder(window: Page, account: DemoAccount, name: string): Promise<void> {
   await folder(window, account, name).click();
   await expect(window.getByRole('heading', { level: 1, name, exact: true })).toBeVisible();
+}
+
+/** Turns `Organize by Conversation` on or off. */
+export async function organize(app: ElectronApplication, isOn: boolean): Promise<void> {
+  const isChecked = () =>
+    app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('organize')?.checked);
+  if ((await isChecked()) !== isOn) await chooseMenuItem(app, 'Organize by Conversation');
+  await expect.poll(isChecked).toBe(isOn);
+}
+
+/** The main window for a test about single messages: the Inbox of one account, a row for each. */
+export async function showSingleMessages(app: ElectronApplication, window: Page): Promise<void> {
+  await openFolder(window, 'demo-gmail', 'Inbox');
+  await organize(app, false);
 }
 
 /**

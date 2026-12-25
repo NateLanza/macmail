@@ -3,6 +3,16 @@ import type { AccountCheckLine, AccountCheckReport } from './accountCheck.ts';
 import type { CallErrorCode } from './callError.ts';
 import type { AnswerKind, Draft, DraftFields, DraftSummary, StartedDraft } from './drafts.ts';
 import type {
+  ConversationMessage,
+  FilingPlace,
+  FolderContents,
+  ListQuery,
+  ListRow,
+  Mailbox,
+  RowIds,
+  ServerFindings,
+} from './lists.ts';
+import type {
   Account,
   FolderRole,
   MailAction,
@@ -97,6 +107,19 @@ export interface EngineRequests {
   };
   undo: { params: { id: string }; result: boolean };
   createFolder: { params: { account: string; path: string }; result: string };
+  list: { params: ListQuery; result: RowIds[] };
+  rows: { params: { rows: number[][] }; result: ListRow[] };
+  placesToFile: { params: { mailbox: Mailbox; ids: number[] }; result: FilingPlace[] };
+  conversation: { params: { mailbox: Mailbox; ids: number[] }; result: ConversationMessage[] };
+  countFlagged: { params: null; result: number };
+  searchServers: { params: Mailbox & { text: string }; result: ServerFindings };
+  stopServerSearch: { params: null; result: null };
+  renameFolder: { params: { account: string; path: string; newPath: string }; result: string };
+  lookIntoFolder: { params: { account: string; path: string }; result: FolderContents };
+  deleteFolder: {
+    params: { account: string; path: string; contents: FolderContents };
+    result: null;
+  };
   checkNow: { params: { account: string }; result: null };
   networkReturned: { params: null; result: null };
   readMessage: { params: { id: number }; result: ReadableMessage };

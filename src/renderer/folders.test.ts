@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
+import { combinedRoles } from '../shared/lists.ts';
 import type { Account, FolderRole, MailFolder } from '../shared/mail.ts';
 import {
+  combinedCount,
+  combinedFolder,
   type FolderNode,
   folderChoices,
   folderCount,
@@ -8,7 +11,6 @@ import {
   folderName,
   folderTree,
   placeNames,
-  placeOf,
   visibleRows,
 } from './folders.ts';
 
@@ -89,11 +91,19 @@ test('only what is open can be reached with the arrow keys', () => {
   ]);
 });
 
-test('a found message is filed from the Inbox or a label before All Mail', () => {
-  expect(placeOf(['[Gmail]/All Mail', 'INBOX', 'Receipts'], gmail)).toBe('INBOX');
-  expect(placeOf(['[Gmail]/All Mail', '[Gmail]/Starred', 'Receipts'], gmail)).toBe('Receipts');
-  expect(placeOf(['[Gmail]/All Mail'], gmail)).toBe('[Gmail]/All Mail');
-  expect(placeOf([], gmail)).toBe('');
+test('the mailboxes of all accounts count what the folders of that kind have', () => {
+  const folders = { a: gmail, b: [folder('INBOX', 'inbox'), folder('Entwürfe', 'drafts')] };
+  const counts = combinedRoles.map((role) => {
+    const mailbox = combinedFolder(role, folders, 5);
+    return mailbox && [mailbox.name, combinedCount(mailbox)];
+  });
+  expect(counts).toEqual([
+    ['All Inboxes', 4],
+    ['Flagged', 5],
+    ['All Drafts', 18],
+    ['All Sent', 0],
+  ]);
+  expect(combinedFolder('trash', folders, 5)).toBeUndefined();
 });
 
 test('All Mail is only named for a message that is nowhere else', () => {

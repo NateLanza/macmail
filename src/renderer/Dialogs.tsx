@@ -1,4 +1,5 @@
 import { type KeyboardEvent, useId, useState } from 'react';
+import { FolderDialogs } from './FolderDialogs.tsx';
 import { folderChoices } from './folders.ts';
 import { Icon } from './icons.tsx';
 import { focusList } from './MessageList.tsx';
@@ -68,19 +69,21 @@ export function Dialogs({ mail, outbox }: { mail: MailWindow; outbox: OutboxWind
     return <HistoryDialog id={dialog.id} outbox={outbox} onClose={mail.closeDialog} />;
   }
   if (dialog?.kind === 'move') return <MoveDialog mail={mail} dialog={dialog} />;
-  return null;
+  if (!dialog) return null;
+  return <FolderDialogs mail={mail} dialog={dialog} />;
 }
 
 type Moving = Extract<Dialog, { kind: 'move' }>;
 
-function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dialog: Moving }) {
+function MoveDialog({ mail, dialog: { account, places } }: { mail: MailWindow; dialog: Moving }) {
   const folders = mail.use((state) => state.folders[account] ?? []);
-  const view = mail.use((state) => state.list?.view);
   const [text, setText] = useState('');
   /** None until the user has typed or pressed an arrow key, so that Return alone moves nothing. */
   const [chosen, setChosen] = useState(-1);
   const listId = useId();
-  const from = view?.search ? undefined : view?.folder;
+  const [first, another] = places;
+  const from = another ? undefined : first?.folder;
+  const count = places.reduce((sum, { ids }) => sum + ids.length, 0);
   const targets = folderChoices(folders, from, text);
   const at = Math.min(chosen, targets.length - 1);
 
@@ -88,7 +91,7 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
     const target = targets[at];
     if (event.key === 'ArrowDown') setChosen(Math.min(at + 1, targets.length - 1));
     else if (event.key === 'ArrowUp') setChosen(Math.max(at - 1, 0));
-    else if (event.key === 'Enter' && target) void mail.moveInto(target.folder, ids);
+    else if (event.key === 'Enter' && target) void mail.moveInto(account, target.folder, places);
     else return;
     event.preventDefault();
   }
@@ -98,7 +101,7 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
       {(titleId) => (
         <>
           <h2 className="dialog-title" id={titleId}>
-            Move {messages(ids.length)} to
+            Move {messages(count)} to
           </h2>
           <input
             data-first
@@ -129,7 +132,7 @@ function MoveDialog({ mail, dialog: { account, ids } }: { mail: MailWindow; dial
                 ref={(element) => {
                   if (index === at) element?.scrollIntoView({ block: 'nearest' });
                 }}
-                onClick={() => void mail.moveInto(folder, ids)}
+                onClick={() => void mail.moveInto(account, folder, places)}
               >
                 <Icon name={folder.role ?? 'folder'} />
                 <bdi>{name}</bdi>

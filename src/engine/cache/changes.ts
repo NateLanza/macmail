@@ -133,6 +133,16 @@ export class ChangeList {
     return row !== undefined;
   }
 
+  /** Whether changes wait that take place in one of these folders or bring something there. */
+  isWaitingIn(account: string, paths: readonly string[]): boolean {
+    const row = this.#database
+      .prepare(`
+        SELECT 1 FROM changes, json_each(?2) AS wanted
+        WHERE account = ?1 AND is_done = 0 AND wanted.value IN (changes.path, target) LIMIT 1`)
+      .get(account, JSON.stringify(paths));
+    return row !== undefined;
+  }
+
   /** Returns the ids of the new changes, in the same order. */
   add(account: string, changes: readonly NewChange[]): { ids: number[]; paths: string[] } {
     // Without a number when an earlier change that still waits takes the message into the folder or
@@ -418,7 +428,7 @@ export class ChangeList {
 
   /** What a move leaves behind is a message of its own. The one that moved keeps its id. */
   #duplicate(messageId: number): number | bigint {
-    return this.#database
+    const { lastInsertRowid } = this.#database
       .prepare(`
         INSERT INTO messages (
           account, gmail_id, date, size, has_attachments, subject, sender, recipients, cc, bcc,
@@ -428,7 +438,13 @@ export class ChangeList {
           account, NULL, date, size, has_attachments, subject, sender, recipients, cc, bcc,
           reply_to, sent_at, header_id, in_reply_to, reference_ids
         FROM messages WHERE id = ?`)
-      .run(messageId).lastInsertRowid;
+      .run(messageId);
+    this.#database
+      .prepare(`
+        INSERT INTO conversation_members (message_id, conversation_id)
+        SELECT ?, conversation_id FROM conversation_members WHERE message_id = ?`)
+      .run(lastInsertRowid, messageId);
+    return lastInsertRowid;
   }
 
   #write(account: string, work: () => void): string[] {

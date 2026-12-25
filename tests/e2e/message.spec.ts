@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { deliver, idOf, launchApp, openSelfTest, row } from './app.ts';
+import { deliver, idOf, launchApp, openSelfTest, row, rows } from './app.ts';
 import { hostile, type Sample } from './hostile.ts';
 
 let userData: string;
@@ -32,7 +32,7 @@ let saved: string;
 async function launch(...args: string[]): Promise<void> {
   app = await launchApp(userData, ...args);
   window = await app.firstWindow();
-  await window.locator('.message').waitFor({ state: 'attached' });
+  await rows(window).first().waitFor();
   await app.evaluate(({ dialog, shell }, saved) => {
     const noted: Noted = { opened: [], suggested: [] };
     Object.assign(globalThis, { noted });

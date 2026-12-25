@@ -4,6 +4,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { CallError } from '../shared/callError.ts';
 import type { AnswerKind, Draft, StartedDraft } from '../shared/drafts.ts';
 import type {
+  ConversationMessage,
+  FilingPlace,
+  ListQuery,
+  ListRow,
+  Mailbox,
+  RowIds,
+  ServerFindings,
+} from '../shared/lists.ts';
+import type {
   AccountStatus,
   ChangedEvent,
   ChangeFailedEvent,
@@ -20,15 +29,18 @@ import { hasBounced, type OutboxMessage } from '../shared/outbox.ts';
 import { Actions } from './actions.ts';
 import { Cache } from './cache/cache.ts';
 import { ChangeList } from './cache/changes.ts';
+import { countFlagged, placesToFile, readConversation, readList, readRows } from './cache/lists.ts';
 import { openCache } from './cache/schema.ts';
 import { search } from './cache/search.ts';
 import { readDetails, readFolders, readHeaderIds, readIds, readPage } from './cache/views.ts';
 import { type Clock, realClock } from './clock.ts';
 import { DraftStarter } from './draftStarter.ts';
 import { Errands } from './errands.ts';
+import { Folders } from './folders.ts';
 import { forgetMail } from './forgetMail.ts';
 import { Indexer } from './indexer.ts';
 import { Outbox } from './sending/outbox.ts';
+import { ServerSearches } from './serverSearches.ts';
 import { type AccountSettings, AccountSync } from './sync/accountSync.ts';
 import { isTestCopy, isTestDraft, isTestDraftCopy, isTestSubject } from './testMessage.ts';
 
@@ -65,6 +77,8 @@ interface Events {
  */
 export class MailEngine extends EventEmitter<Events> {
   readonly outbox: Outbox;
+  /** Makes, renames and deletes them. `folders()` reads them. */
+  readonly folderWork: Folders;
   /** While it is false, `act` refuses to delete anything forever. */
   allowsDeletingForever = true;
   readonly #database: DatabaseSync;
@@ -72,6 +86,7 @@ export class MailEngine extends EventEmitter<Events> {
   readonly #indexer: Indexer;
   readonly #changes: ChangeList;
   readonly #actions: Actions;
+  readonly #searches: ServerSearches;
   readonly #errands: Errands;
   readonly #starter: DraftStarter;
   readonly #clock: Clock;
@@ -97,6 +112,14 @@ export class MailEngine extends EventEmitter<Events> {
     this.#cache = new Cache(this.#database, () => this.#indexer.wake());
     this.#changes = new ChangeList(this.#database);
     this.#actions = new Actions(this.#changes);
+    this.#searches = new ServerSearches(this.#database, this.#cache);
+    this.folderWork = new Folders({
+      cache: this.#cache,
+      changes: this.#changes,
+      actions: this.#actions,
+      sync: (id) => this.#running(id),
+      onChanged: (id, paths) => this.#tellChanged(id, paths),
+    });
     this.#clock = clock;
     this.#checkEvery = checkEvery;
     this.#silenceLimit = silenceLimit;
@@ -241,6 +264,44 @@ export class MailEngine extends EventEmitter<Events> {
     return { total, messages: this.#withSending(messages, ({ account }) => account) };
   }
 
+  /** The rows of a list, newest first, as the messages that each of them stands for. */
+  list(query: ListQuery): RowIds[] {
+    return readList(this.#database, query);
+  }
+
+  /** What rows of a list show. Those whose messages are all gone are left out. */
+  rows(rows: readonly number[][]): ListRow[] {
+    return this.#withSending(readRows(this.#database, rows), ({ account }) => account);
+  }
+
+  /** The folders to give to `act` for messages of a list. */
+  placesToFile(mailbox: Mailbox, ids: readonly number[]): FilingPlace[] {
+    return placesToFile(this.#database, mailbox, ids);
+  }
+
+  /** The messages of a row, with those of the same conversation that are in Sent, oldest first. */
+  conversation(mailbox: Mailbox, ids: readonly number[]): ConversationMessage[] {
+    const messages = readConversation(this.#database, mailbox, ids);
+    return this.#withSending(messages, ({ account }) => account);
+  }
+
+  /** How many messages the mailbox of all flagged ones has. */
+  countFlagged(): number {
+    return countFlagged(this.#database);
+  }
+
+  /**
+   * Asks the servers for what `list` does not find for the same search. The answer is for `found`
+   * in the next query. The headers of these messages are in the cache then.
+   */
+  searchServers(query: Mailbox & { text: string }): Promise<ServerFindings> {
+    return this.#searches.search(this.#accounts, query);
+  }
+
+  stopServerSearch(): void {
+    this.#searches.stop();
+  }
+
   /** Undefined when the message is no longer in the cache. */
   message(id: number): MessageDetails | undefined {
     const details = readDetails(this.#database, id);
@@ -253,9 +314,13 @@ export class MailEngine extends EventEmitter<Events> {
     if (body) return body;
     const account = this.#cache.accountOf(id);
     if (!account) throw new CallError('message-gone', 'The message is not there any more.');
+    return this.#running(account).body(id);
+  }
+
+  #running(account: string): AccountSync {
     const sync = this.#accounts.get(account);
     if (!sync) throw new CallError('account-not-running', 'The account is not running.');
-    return sync.body(id);
+    return sync;
   }
 
   /**
@@ -342,9 +407,7 @@ export class MailEngine extends EventEmitter<Events> {
 
   /** Needs a connection. Resolves with the folder's path when it can be used. */
   async createFolder(account: string, path: string): Promise<string> {
-    const sync = this.#accounts.get(account);
-    if (!sync) throw new CallError('account-not-running', 'The account is not running.');
-    return sync.createFolder(path);
+    return this.folderWork.create(account, path);
   }
 
   /** Says of those that this app has sent from their account what became of them. */

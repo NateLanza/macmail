@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Socket } from 'node:net';
 import imapkit, { type Control, type Plugin, type StorageNamespace } from 'imapkit';
 import type { WriteReports } from './bounceReports.ts';
+import { searchText } from './searchText.ts';
 import { FakeSmtp, type FakeSmtpOptions, PostOffice, type TakenMail } from './smtp.ts';
 
 export interface FakeMessage {
@@ -97,7 +98,8 @@ export async function startServer(
   const { post = new PostOffice(), smtpEncryption } = options;
   // Demo accounts are reachable from this computer only and hold invented mail.
   const password = 'demo';
-  const all = options.changesFiled ? [...plugins, changeFiled(options.changesFiled)] : plugins;
+  const all = [...plugins, searchText];
+  if (options.changesFiled) all.push(changeFiled(options.changesFiled));
   const server = imapkit({
     storage: state.storage,
     users: { [user]: { password } },
