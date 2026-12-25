@@ -112,6 +112,15 @@ test('a line that needs more room in a narrow window makes the message higher', 
   await expectFitting(1);
 });
 
+test('no bar stays at the side of a message while the window gets narrower', async () => {
+  await show('Bars', ['<p>First.</p>', `<p>${'Many words in one paragraph. '.repeat(100)}</p>`]);
+  // At about one of seven widths a bar would need the lines that it makes itself.
+  for (let width = 1190; width > 960; width -= 11) {
+    await window.setViewportSize({ width, height: 800 });
+    await expectFitting(1);
+  }
+});
+
 test('a message cannot make itself as high as it likes', async () => {
   await show('Very high', [
     '<p>First.</p>',

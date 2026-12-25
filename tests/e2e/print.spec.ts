@@ -78,12 +78,14 @@ test('a message of several pages is printed whole, with its head, and no page is
   const pages = await print('pages');
   expect(pages.length).toBeGreaterThan(4);
   expect(pages[0]?.text).toMatch(/^The plan/);
+  // On a Mac the file has no space between two fonts, such as after a label in bold.
+  const joined = (text = '') => text.replaceAll(' ', '');
   for (const words of [
     ...['From: Pat Example <pat@prints.example>', 'To: Alex Marlow <alex@gmail-like.test>'],
     ...['Cc: Kim Example <kim@example.com>', 'Date: ', 'Attachments: plan.pdf'],
     'Paragraph 1 of it.',
   ]) {
-    expect(pages[0]?.text).toContain(words);
+    expect(joined(pages[0]?.text)).toContain(joined(words));
   }
   expect(pages.at(-1)?.text).toContain('The very last words.');
   for (const { text } of pages) expect(text.trim()).not.toBe('');

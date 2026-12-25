@@ -739,6 +739,15 @@ progress {
   height: 100%;
 }
 
+/* For a moment, so that a bar that is not needed goes. `measuring.ts` says why. */
+.message.is-settling {
+  overflow: hidden;
+}
+
+.message.is-settling .message-frame {
+  height: calc(150% + 200px);
+}
+
 /* The message is laid out in it as in the other frame, so that its height can be measured. */
 .measuring-frame {
   position: absolute;

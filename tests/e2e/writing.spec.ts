@@ -16,6 +16,7 @@ import {
   select,
   send,
   text,
+  toFront,
   toMainWindow,
   writer,
 } from './writing.ts';
@@ -310,7 +311,7 @@ test.describe('pasting', () => {
     await page.keyboard.press('Enter');
     const settings = await openSettings();
     await settings.getByRole('switch', { name: 'Bold' }).click();
-    await page.bringToFront();
+    await toFront(app, page);
     await select(page, 'link', true);
     await page.keyboard.press(cursorTo.end);
     await paste(app, { html });

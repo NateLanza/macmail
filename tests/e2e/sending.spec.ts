@@ -34,6 +34,7 @@ import {
   send,
   stored,
   text,
+  toFront,
   toMainWindow,
   writer,
 } from './writing.ts';
@@ -222,7 +223,7 @@ test('Undo Send and Go to Outbox work while another message is being written', a
   await chooseMenuItem(app, 'Go to Outbox');
   await expect(window.getByRole('heading', { level: 1 })).toHaveText('Outbox');
   await expect(window.getByRole('option').filter({ hasText: 'Sent too early' })).toBeVisible();
-  await page.bringToFront();
+  await toFront(app, page);
   const back = await writer(app, () => chooseMenuItem(app, 'Undo Send'));
   await expect(field(back, 'Subject')).toHaveValue('Sent too early');
   await expect.poll(enabled).toEqual(['outbox', 'new']);

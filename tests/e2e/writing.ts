@@ -73,12 +73,17 @@ export const newMessage = (app: ElectronApplication, window: Page) =>
 export const close = async (app: ElectronApplication, page: Page) =>
   (await app.browserWindow(page)).evaluate((window: BrowserWindow) => window.close());
 
+/** Gives a window the keyboard. What Playwright calls bringing to the front does not on a Mac. */
+export async function toFront(app: ElectronApplication, page: Page): Promise<void> {
+  await (await app.browserWindow(page)).evaluate((window: BrowserWindow) => window.focus());
+  await inFront(app, page);
+}
+
 /** Without a window manager, nothing comes forward by itself when a window has closed. */
 export async function toMainWindow(app: ElectronApplication): Promise<void> {
   const main = app.windows().find((one) => one.url().endsWith('/index.html'));
   if (!main) throw new Error('There is no main window');
-  await (await app.browserWindow(main)).evaluate((window: BrowserWindow) => window.focus());
-  await inFront(app, main);
+  await toFront(app, main);
 }
 
 export const text = (page: Page) => page.frameLocator('iframe').locator('#text');

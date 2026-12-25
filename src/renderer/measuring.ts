@@ -6,6 +6,9 @@ import type { CleanedMessage } from './messageFrame.ts';
 /** In CSS pixels. A message that says it is higher scrolls inside its frame. */
 export const heights = { least: 40, most: 100_000 } as const;
 
+/** Long enough for the page in the frame to be laid out, in milliseconds. */
+const settlingTime = 300;
+
 /**
  * Lays a message out a second time, in a frame that nobody sees. The frame that shows a message
  * tells nothing about it, not even its height. This one is a page of the app's own, so the window
@@ -66,6 +69,24 @@ export function followHeight(
   let isWanted = true;
   let frame: HTMLIFrameElement | undefined;
   let observer: ResizeObserver | undefined;
+  let settling: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * A frame that was too low for a moment has got a bar at the side. The bar takes room, so there
+   * are more lines, and those need the bar: it stays although the message would fit without it. It
+   * goes when the frame is much higher for a moment, which nobody sees.
+   */
+  const settle = () => {
+    if (!isWanted || barThickness() === 0) return;
+    clearTimeout(settling);
+    place.classList.add('is-settling');
+    settling = setTimeout(() => place.classList.remove('is-settling'), settlingTime);
+  };
+  // The frame that shows the message can come later than the height. It also has moments of its own
+  // when the window gets another width, without another height at their end.
+  place.addEventListener('load', settle, true);
+  window.addEventListener('resize', settle);
+  const placeObserver = new ResizeObserver(settle);
+  placeObserver.observe(place);
   void layOut(place, message).then((element) => {
     frame = element;
     if (!isWanted) element.remove();
@@ -84,6 +105,11 @@ export function followHeight(
     isWanted = false;
     observer?.disconnect();
     frame?.remove();
+    placeObserver.disconnect();
+    window.removeEventListener('resize', settle);
+    place.removeEventListener('load', settle, true);
+    clearTimeout(settling);
+    place.classList.remove('is-settling');
   };
 }
 

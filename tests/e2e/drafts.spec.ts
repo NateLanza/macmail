@@ -821,12 +821,14 @@ test.describe('a reply that nobody has changed is not left behind', () => {
       askSettings(settings, (macmail, change) => macmail.changeSettings(change), { showsDemo });
     await row(window, 'Quiz night moves to Thursday').click();
     const page = await writer(app, () => window.evaluate(() => macmail.newMessage('demo-gmail')));
-    // This page is slow to save, so the change takes a moment.
-    const isSlow = page.evaluate(() => {
-      const end = Date.now() + 2_500;
-      while (Date.now() < end) {}
+    // This page is slow to save, so the change takes a moment. It is busy before the change begins.
+    await page.evaluate(() => {
+      setTimeout(() => {
+        const end = Date.now() + 2_500;
+        while (Date.now() < end) {}
+      });
     });
-    const isOver = isSlow.catch(() => {});
+    const isOver = page.evaluate(() => {}).catch(() => {});
     const changed = show(false);
     await pause(500);
     await window.getByRole('button', { name: 'Reply', exact: true }).click();

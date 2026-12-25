@@ -276,8 +276,13 @@ export async function press(
       if (!contents) throw new Error('No window has the keyboard');
       if (isMac) {
         await contents.executeJavaScript(`globalThis.isTaken = new Promise((resolve) => {
-          addEventListener('keydown', (event) => resolve(event.defaultPrevented), { once: true });
-          // Keys that are pressed inside a frame are not heard here.
+          const heard = (event) => resolve(event.defaultPrevented);
+          addEventListener('keydown', heard, { once: true });
+          // The frame in which mail is written hears its keys itself.
+          for (const { contentDocument: inside } of document.querySelectorAll('iframe')) {
+            inside?.defaultView.addEventListener('keydown', heard, { once: true });
+          }
+          // Keys that are pressed inside a message are not heard here.
           setTimeout(() => resolve(false), 300);
         }); undefined`);
       }
