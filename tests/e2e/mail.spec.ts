@@ -487,25 +487,38 @@ const placeOf = (page: string) =>
   }, page);
 
 /**
- * Makes the main window small and puts it into a corner of the display. The machines of the tests
- * have one, and a Mac brings back what is beyond its edge, so which of several displays it is, is
- * tested in placement.test.ts.
+ * The machines of the tests have one display, and a Mac brings back what is beyond its edge. So the
+ * left or right part of it counts as a display of its own here, and the narrow rest is the primary
+ * one. The main window becomes small and stands in the outer corner of its display.
  */
-const toCorner = (corner: 'upper left' | 'lower right') =>
-  app.evaluate(({ screen, BrowserWindow }, corner) => {
-    const [display] = screen.getAllDisplays();
-    const main = BrowserWindow.getAllWindows()[0];
-    if (!display || !main) throw new Error('There is no display or no window');
-    const { x, y, width, height } = display.workArea;
-    const isLower = corner === 'lower right';
-    main.setMinimumSize(300, 300);
-    main.setBounds({
-      x: isLower ? x + width - 500 : x,
-      y: isLower ? y + height - 400 : y,
-      ...{ width: 500, height: 400 },
-    });
-    return { display: display.workArea, main: main.getBounds() };
-  }, corner);
+const toCorner = (corner: 'upper left' | 'lower right', rest = 300) =>
+  app.evaluate(
+    ({ screen, BrowserWindow }, [corner, rest]) => {
+      const main = BrowserWindow.getAllWindows()[0];
+      if (!main) throw new Error('There is no window');
+      const real = screen.getDisplayMatching(main.getBounds());
+      const { x, y, width, height } = real.workArea;
+      const isLower = corner === 'lower right';
+      const part = (x: number, width: number) => {
+        const area = { x, y, width, height };
+        return { ...real, bounds: area, workArea: area };
+      };
+      const own = part(isLower ? x + rest : x, width - rest);
+      const primary = part(isLower ? x : x + width - rest, rest);
+      Object.assign(screen, {
+        getAllDisplays: () => [primary, own],
+        getPrimaryDisplay: () => primary,
+      });
+      main.setMinimumSize(300, 300);
+      main.setBounds({
+        x: isLower ? x + width - 500 : x,
+        y: isLower ? y + height - 400 : y,
+        ...{ width: 500, height: 400 },
+      });
+      return { display: own.workArea, main: main.getBounds() };
+    },
+    [corner, rest] as const,
+  );
 
 /** Does this, and says where the window is that it opens, and what it is. */
 async function openedBy(page: string, open: () => Promise<unknown>) {
@@ -518,7 +531,7 @@ async function openedBy(page: string, open: () => Promise<unknown>) {
   return { other, place };
 }
 
-test('other windows open over the main window, wherever that is', async () => {
+test('other windows open on the display where the main window is, over it', async () => {
   const id = await idOf(window, 'demo-gmail', 'Quiz night moves to Thursday');
   const reply = () => window.evaluate((id) => macmail.answerMessage('reply', id), id);
   const openers = [
@@ -540,16 +553,14 @@ test('other windows open over the main window, wherever that is', async () => {
       const wantedY = within(y, display.y, display.height - place.height);
       expect(Math.abs(place.x - wantedX), `${page}, ${corner}`).toBeLessThan(3);
       expect(Math.abs(place.y - wantedY), `${page}, ${corner}`).toBeLessThan(3);
-      // Not where Electron puts a window without a place.
-      const middle = display.x + (display.width - place.width) / 2;
-      expect(Math.abs(place.x - middle), `${page}, ${corner}`).toBeGreaterThan(50);
       await other.close();
     }
   }
 });
 
 test('no new message lies exactly over another', async () => {
-  await toCorner('upper left');
+  // Room for the steps.
+  await toCorner('upper left', 60);
   await openedBy('/writing.html', () => chooseMenuItem(app, 'New Message'));
   const places = () =>
     app.evaluate(({ BrowserWindow }) =>
@@ -562,11 +573,12 @@ test('no new message lies exactly over another', async () => {
   await expect.poll(async () => (await places()).length).toBe(2);
   await chooseMenuItem(app, 'New Message');
   await expect.poll(async () => (await places()).length).toBe(3);
-  const found = await places();
-  for (const [at, one] of found.entries()) {
-    for (const other of found.slice(at + 1)) {
-      expect(Math.max(Math.abs(one.x - other.x), Math.abs(one.y - other.y))).toBeGreaterThan(12);
-    }
+  const found = (await places()).sort((one, other) => one.x - other.x);
+  for (const [at, one] of found.slice(1).entries()) {
+    const before = found[at] ?? one;
+    // To a point or two, as the system rounds.
+    expect(Math.abs(one.x - before.x - 24)).toBeLessThan(3);
+    expect(Math.abs(one.y - before.y - 24)).toBeLessThan(3);
   }
 });
 
@@ -579,8 +591,10 @@ test('without another window, a new message opens on the display with the mouse'
     const area = { x: x + width - 800, y, width: 800, height };
     const mouse = { ...display, bounds: area, workArea: area };
     const far = { ...area, x: x - 5_000 };
+    const primary = { ...display, bounds: far, workArea: far };
     Object.assign(screen, {
-      getAllDisplays: () => [{ ...display, bounds: far, workArea: far }, mouse],
+      getAllDisplays: () => [primary, mouse],
+      getPrimaryDisplay: () => primary,
       getDisplayNearestPoint: () => mouse,
     });
     // Elsewhere than on a Mac the app would end.
