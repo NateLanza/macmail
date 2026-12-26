@@ -148,8 +148,8 @@ async function bringForward(): Promise<void> {
 
 /**
  * For a click in a message that was just shown. On GitHub's computers nothing came of it once, for a
- * reason that is not known, and it never happened anywhere else. So it is done a second time, as a
- * person would, and the log says what was seen of the first.
+ * reason that is not known, and it never happened anywhere else. So when it fails, the log says what
+ * was seen of it.
  */
 async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<boolean>) {
   const seen = await app.evaluateHandle(({ BrowserWindow }) => {
@@ -163,24 +163,18 @@ async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<bool
     return seen;
   });
   await act();
-  const works = expect.poll(hasWorked).toBe(true);
-  if (
-    await works.then(
-      () => true,
-      () => false,
-    )
-  ) {
-    return;
+  try {
+    await expect.poll(hasWorked).toBe(true);
+  } catch (failure) {
+    const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
+    const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
+    const place = await window.locator('.message iframe').boundingBox();
+    const events = await seen.jsonValue();
+    // GitHub shows such a line as a warning beside the run.
+    const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
+    console.log(`\n::warning title=Nothing came of the mouse::${what}`);
+    throw failure;
   }
-  const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
-  const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
-  const place = await window.locator('.message iframe').boundingBox();
-  const events = await seen.jsonValue();
-  // GitHub shows such a line as a warning beside the run.
-  const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
-  console.log(`\n::warning title=Nothing came of the mouse::${what}`);
-  await searchField().hover();
-  await act();
 }
 
 async function expectHarmless(sample: Sample, frame: Frame): Promise<void> {
@@ -275,7 +269,6 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
   const frame = await showUncleaned('<a target="_self" href="https://evil.test/instead">Here</a>');
   const isEmpty = async () => window.frames()[1]?.url() === 'chrome-error://chromewebdata/';
   await withMouse(() => frame.locator('a').click(), isEmpty);
-  await expect.poll(isEmpty).toBe(true);
   expect((await noted()).opened).not.toContain('https://evil.test/instead');
   expect(await contacted(log)).toEqual([]);
 });
