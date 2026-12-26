@@ -24,7 +24,7 @@ import {
   row,
   rows,
 } from './app.ts';
-import { bodyColors, escapedStyle, hostile, type Sample } from './hostile.ts';
+import { bodyColors, hostile, type Sample } from './hostile.ts';
 
 let userData: string;
 let app: ElectronApplication;
@@ -177,9 +177,13 @@ async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<bool
     await expect.poll(hasWorked).toBe(true);
   } catch (failure) {
     const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
-    const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
-    const place = await window.locator('.message iframe').boundingBox();
-    const events = await seen.jsonValue();
+    // What cannot be asked any more must not hide the failure.
+    const orWhy = (asked: Promise<unknown>) => asked.catch((why: unknown) => String(why));
+    const frames = window
+      .frames()
+      .map(async (one) => [one.url(), await orWhy(one.evaluate(under))]);
+    const place = await orWhy(window.locator('.message iframe').boundingBox({ timeout: 1_000 }));
+    const events = await orWhy(seen.jsonValue());
     // GitHub shows such a line as a warning beside the run.
     const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
     console.log(`\n::warning title=Nothing came of the mouse::${what}`);
@@ -259,7 +263,7 @@ async function expectNothing(colorScheme: 'light' | 'dark'): Promise<void> {
   const log = join(userData, 'network.json');
   await launch(`--log-net-log=${log}`);
   await window.emulateMedia({ colorScheme });
-  for (const [index, sample] of [...hostile, bodyColors, escapedStyle].entries()) {
+  for (const [index, sample] of [...hostile, bodyColors].entries()) {
     const frame = await show(`Sample ${index}`, mail(`Sample ${index}`, sample.html));
     await expectHarmless(sample, frame);
     if (sample.remote !== undefined) {

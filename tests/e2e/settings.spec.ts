@@ -623,8 +623,12 @@ test('what is on the clipboard can be pasted into the sample and saved in a file
         .find((one) => one.webContents.getURL().endsWith('settings.html'))
         ?.webContents[name]();
     }, name);
+  const copied = () => app.evaluate(({ clipboard }) => clipboard.readText());
+  await app.evaluate(({ clipboard }) => clipboard.clear());
   await edit('selectAll');
   await edit('copy');
+  // The page copies in its own time.
+  await expect.poll(copied).toContain('A thermos of tea');
   await edit('paste');
   await expect(settings.getByText('What you pasted')).toBeVisible();
   await expect(sample).toContainText('A thermos of tea');
