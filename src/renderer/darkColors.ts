@@ -5,6 +5,8 @@
  * the message has.
  */
 
+import { decodeEscapes } from './cleanCss.ts';
+
 /**
  * How light each kind of color becomes. White becomes the color of the window. What can be read in
  * light mode can be read here too: no background is lighter than 0.49, and no text is darker than
@@ -43,8 +45,11 @@ const lines = /^(?:border-.+|outline|column-rule|text-decoration)-color$/;
 /** These follow another color, which is turned around itself. */
 const followers = ['inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent'];
 
-const isColorName = (name: string) =>
-  /^[a-z]+$/i.test(name) && !followers.includes(name.toLowerCase()) && CSS.supports('color', name);
+/** Whether it is a color of its own. */
+export const isColor = (value: string) =>
+  !followers.includes(value.toLowerCase()) && CSS.supports('color', value);
+
+const isColorName = (name: string) => /^[a-z]+$/i.test(name) && isColor(name);
 
 /** A bracket with others inside it, as deep as anybody would write them. */
 const bracket = Array.from({ length: 8 }).reduce<string>(
@@ -60,7 +65,7 @@ const bracket = Array.from({ length: 8 }).reduce<string>(
 const colors = new RegExp(
   [
     String.raw`"[^"\\]*(?:\\.[^"\\]*)*"`,
-    String.raw`(?<color>#[\da-f]+|\b(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark|var)${bracket})`,
+    String.raw`(?<color>#[\da-f]+|\b(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark|var|env|if|attr)${bracket})`,
     String.raw`(?<name>[\w-]+)`,
   ].join('|'),
   'gis',
@@ -71,25 +76,38 @@ const turnValue = (value: string, kind: Kind) =>
     color || (name && isColorName(name)) ? turned(part, kind) : part,
   );
 
-const hasVariable = (value: string) => /var\(/i.test(value);
+/** Such a value is not known before the page is drawn, and the browser keeps it as it is written. */
+const isOpen = (value: string) => /\b(?:var|env|if|attr)\(/i.test(value);
+
+/** Escapes of letters are written out, so that `v\61r(` is `var(`. */
+const writtenValue = (style: CSSStyleDeclaration, name: string) =>
+  style.getPropertyValue(name).replace(/\\(?:[\da-f]{1,6}\s?|.)/gis, (written) => {
+    const character = decodeEscapes(written);
+    return /^[a-z-]$/i.test(character) ? character : written;
+  });
+
+/** Those that are not taken apart when their value is open. */
+const wholes = [
+  ['background', 'background'],
+  ['border-color', 'line'],
+] as const;
 
 function turnStyle(style: CSSStyleDeclaration): void {
   // The message is dark whatever it says about itself.
   style.removeProperty('color-scheme');
   const background = style.getPropertyValue('background-color');
-  // With a variable in it, a `background` is not taken apart.
-  const whole = style.getPropertyValue('background');
-  if (!background && hasVariable(whole)) {
-    const priority = style.getPropertyPriority('background');
-    style.setProperty('background', turnValue(whole, 'background'), priority);
+  for (const [name, kind] of wholes) {
+    const value = writtenValue(style, name);
+    if (!isOpen(value)) continue;
+    style.setProperty(name, turnValue(value, kind), style.getPropertyPriority(name));
   }
   for (const name of [...style]) {
-    const value = style.getPropertyValue(name);
+    const value = writtenValue(style, name);
     // A thick border in the color of its button is a part of the button.
     const line = value === background ? 'background' : 'line';
     const kind = kinds.get(name) ?? (lines.test(name) ? line : undefined);
     if (!kind) continue;
-    const isWhole = name.endsWith('color') && hasVariable(value);
+    const isWhole = name.endsWith('color') && isOpen(value);
     const dark = isWhole ? turned(value, kind) : turnValue(value, kind);
     if (dark !== value) style.setProperty(name, dark, style.getPropertyPriority(name));
   }

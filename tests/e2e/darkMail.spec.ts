@@ -302,6 +302,8 @@ test('colors with variables in them are turned around too, or leave the page beh
     'hsl(0 0% calc(var(--one) * 20%))',
     'color-mix(in srgb, var(--ink) 90%, black)',
     'var(--missing)',
+    'env(--missing, #333)',
+    String.raw`v\61r(--ink)`,
     '#333',
   ];
   const papers = [
@@ -315,6 +317,9 @@ test('colors with variables in them are turned around too, or leave the page beh
     'background: linear-gradient(var(--paper), rgb(255 255 255 / var(--one)))',
     'background-image: linear-gradient(var(--turn), var(--paper), #fff)',
     'background: var(--picture)',
+    'background: env(--missing, white)',
+    'background: if(media(print): red; else: white)',
+    String.raw`background: v\61r(--paper)`,
   ];
   const rules = inks.map((ink, at) => `#ink${at} { color: ${ink} }`).join('\n');
   const frame = await show(
@@ -535,14 +540,34 @@ test('a picture of many megabytes behind the text is shown', async () => {
   await expect(rows(window).first()).toBeVisible();
 });
 
-test('of a message that cannot be cleaned the words are left', async () => {
+test('a message that was made to stop the window is read and answered', async () => {
   // While the browser looks for the end of a name, it has to remember each of these escapes.
-  for (const hook of ['cleanMail', 'darkMail']) {
-    const cleaned = await window.evaluate<string>(`testHooks.${hook}(
-      '<style>a { b: ' + '\\\\g'.repeat(12_000_000) + ' }</style><p>Only <b>in</b> &lt;i&gt; HTML</p>')`);
-    expect(cleaned).toContain('Only in &lt;i&gt; HTML');
-    expect(cleaned).not.toContain('<b>');
+  const style = `<style>a { b: ${'\\g'.repeat(12_000_000)} } p { display: none }</style>`;
+  const fields =
+    '<form><input name=childNodes><input name=classList><input name=attributes></form>';
+  for (const scheme of ['dark', 'light'] as const) {
+    await system(scheme);
+    const frame = await show(
+      `Trap ${scheme}`,
+      `${style}${fields}<p>Words of <b>it</b></p>`,
+      scheme,
+    );
+    await expect(frame.getByText('Words of it')).toBeVisible();
   }
+  const id = await idOf(window, 'demo-gmail', 'Trap dark');
+  const page = await writer(app, () =>
+    window.evaluate((id) => macmail.answerMessage('reply', id), id),
+  );
+  await expect(text(page).getByText('Words of it')).toBeVisible();
+});
+
+test('when the cleaning fails, the words are left that can be seen', async () => {
+  const cleaned = await window.evaluate<string>(
+    `testHooks.failMail('<style>p { color: red }</style><form><input name=childNodes></form>' +
+      '<img src="cid:any"><p>Only <b>in</b> &lt;i&gt; HTML</p><p style="display: none">Hidden</p>')`,
+  );
+  expect(cleaned).toContain('Only in &lt;i&gt; HTML');
+  expect(cleaned).not.toMatch(/<b>|<img|<input|red|Hidden/);
 });
 
 test('the last of many conversations does not wait for those before it', async () => {

@@ -50,9 +50,26 @@ export function cleanHtml(
   try {
     return cleanWhole(html, pictures, takenOut, isDark);
   } catch {
-    // HTML can be made so that nobody gets to its end. One message must not take the window along.
-    const { body } = new DOMParser().parseFromString(html, 'text/html');
-    return cleanWhole(textToHtml(textOf(body)), pictures, takenOut, isDark);
+    // One message must not take the window along.
+    return cleanWhole(textToHtml(wordsOf(html)), pictures, takenOut, isDark);
+  }
+}
+
+/** Without what a message can use against its reader, such as a form with a field `childNodes`. */
+function wordsOf(html: string): string {
+  try {
+    const body = DOMPurify(window).sanitize(html, {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: [...unwanted, 'style'],
+      RETURN_DOM: true,
+    }) as HTMLElement;
+    // The policy of the window keeps the browser from reading these.
+    for (const element of body.querySelectorAll('[style]')) {
+      if (/display\s*:\s*none/i.test(element.getAttribute('style') ?? '')) element.remove();
+    }
+    return textOf(body);
+  } catch {
+    return '';
   }
 }
 

@@ -16,8 +16,8 @@ const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 /**
  * The parts of a style text that matter here. Everything else is a part of one character. A text can
  * be a picture of many megabytes, so it is read without a choice at each character, for which the
- * browser would have to remember the way back. Only escapes are such a choice. With some millions of
- * them in one part this throws, and `cleanHtml` knows what to do then.
+ * browser would have to remember the way back. Only escapes are such a choice, and with some
+ * millions of them in one part this throws.
  */
 const parts = new RegExp(
   [
@@ -40,12 +40,24 @@ const loaders = new Set(['image-set(', '-webkit-image-set(', 'image(', 'src(', '
  * the message in their places, by their content ids or their web addresses. `addresses` is given
  * those of the pictures that can be loaded, as `pictureAddress` writes them. It reads the style
  * once from the beginning to the end. The frame's policy would not load anything either, so a
- * trick that gets past this shows nothing.
+ * trick that gets past this shows nothing. A style that nobody can read to its end is left out.
  */
 export function cleanCss(
   style: string,
   pictures: ReadonlyMap<string, string> = new Map(),
   addresses = new Set<string>(),
+): CleanedCss {
+  try {
+    return cleanWhole(style, pictures, addresses);
+  } catch {
+    return { css: '', remote: 0 };
+  }
+}
+
+function cleanWhole(
+  style: string,
+  pictures: ReadonlyMap<string, string>,
+  addresses: Set<string>,
 ): CleanedCss {
   let css = '';
   let remote = 0;
@@ -94,9 +106,10 @@ export function cleanCss(
     if (name.startsWith('@')) isNoPicture = { until: name === '@font-face' ? '}' : '{;' };
     else if (isNoPicture?.until.includes(part)) isNoPicture = undefined;
 
+    const bracket = found?.groups?.bracket ?? part;
     if (left) {
       left.text += decodeEscapes(part);
-      if (part.endsWith('(')) left.depth += 1;
+      if (bracket === '(') left.depth += 1;
       if (part === ')') left.depth -= 1;
       if (left.isImport ? part !== ';' : left.depth > 0) continue;
       if (namesRemote(left.text)) remote += 1;
@@ -107,7 +120,7 @@ export function cleanCss(
     } else {
       css += kept;
       if (name === 'url(') continue;
-      const end = ends[found?.groups?.bracket ?? part];
+      const end = ends[bracket];
       if (end) open.push(end);
       else if (part === open.at(-1)) open.pop();
       isTooDeep ||= open.length > deepest;
@@ -134,7 +147,7 @@ export const namesRemote = (text: string) => /(?:^|[\s"',])(?:https?:|[/\\]{2})/
 
 const encodeQuotes = (address: string) => address.replace(/["\\\n\r\f]/g, encodeURIComponent);
 
-function decodeEscapes(text: string): string {
+export function decodeEscapes(text: string): string {
   return text.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gis, (_, code?: string, character = '') => {
     if (!code) return character === '\n' ? '' : character;
     const point = Number.parseInt(code, 16);

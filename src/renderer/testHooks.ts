@@ -30,8 +30,17 @@ const cleanMail = (html: string) => cleanHtml(html, new Map()).html;
 /** The same message for a dark window. */
 const darkMail = (html: string) => cleanHtml(html, new Map(), undefined, true).html;
 
+/** What is left of a message with a picture when its cleaning fails. */
+const failMail = (html: string) => {
+  const pictures = new Map<string, string>();
+  pictures.get = () => {
+    throw new RangeError('Too much');
+  };
+  return cleanHtml(html, pictures).html;
+};
+
 /**
  * A script of its own that only a build with `--test-hooks` has. The whole-app tests load it into
  * a window, to try what needs a page but has no window yet.
  */
-Object.assign(globalThis, { testHooks: { clean, cleanMail, darkMail } });
+Object.assign(globalThis, { testHooks: { clean, cleanMail, darkMail, failMail } });

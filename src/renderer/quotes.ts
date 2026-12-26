@@ -1,6 +1,6 @@
 import { withoutTags } from './cleanCss.ts';
 import type { TakenOut } from './cleanHtml.ts';
-import { colorOf } from './darkColors.ts';
+import { colorOf, isColor } from './darkColors.ts';
 import { inertPage } from './inertPage.ts';
 import { quoted, textOf } from './writtenText.ts';
 
@@ -36,7 +36,7 @@ export class Quotes {
     const { body, head } = new DOMParser().parseFromString(cleaned, 'text/html');
     const quote = inertPage.createElement('blockquote');
     quote.append(...head.querySelectorAll('style'));
-    if (body.attributes.length > 0) quote.append(insideOf(body));
+    if (body.attributes.length > 0) quote.append(this.#insideOf(body));
     else quote.append(...body.childNodes);
     return this.#add(quote);
   }
@@ -46,6 +46,35 @@ export class Quotes {
     const copy = inertPage.createElement('blockquote');
     copy.append(...quote.childNodes);
     return this.#add(copy);
+  }
+
+  /**
+   * The look of a whole page is on its body, and a quote has none. A light text is made for its
+   * ground, and a picture behind it cannot always be taken along, so then the text has no color.
+   */
+  #insideOf(body: HTMLElement): HTMLElement {
+    const inside = inertPage.createElement('div');
+    const { bgcolor, text, background, ...others } = Object.fromEntries(
+      [...body.attributes].map(({ name, value }) => [name, value]),
+    );
+    for (const [name, value] of Object.entries(others)) {
+      if (!/^(?:link|vlink|alink)$/.test(name)) inside.setAttribute(name, value);
+    }
+    const { style } = inside;
+    const added: string[] = [];
+    const add = (name: string, value: string | undefined) => {
+      if (!value || style.getPropertyValue(name)) return;
+      style.setProperty(name, value);
+      added.push(`${name}: ${value};`);
+    };
+    const taken = this.takenOut.get(others['data-remote-picture'] ?? '');
+    add('background-color', colorOf(bgcolor));
+    if (isGround(style.backgroundColor)) add('color', colorOf(text));
+    else if (background ?? taken?.background ?? taken?.style) style.color = '';
+    // What it had itself comes back when it is sent, and counts more.
+    if (taken?.style) taken.style = [...added, taken.style].join(' ');
+    inside.append(...body.childNodes);
+    return inside;
   }
 
   #add(quote: HTMLElement): HTMLElement {
@@ -102,22 +131,8 @@ export class Quotes {
 const element = (quote: Element) =>
   `<blockquote type="cite" style="${quoteStyle}">${quote.innerHTML}</blockquote>`;
 
-/** The look of a whole page is on its body, and a quote has none. */
-function insideOf(body: HTMLElement): HTMLElement {
-  const inside = inertPage.createElement('div');
-  const { bgcolor, text, ...others } = Object.fromEntries(
-    [...body.attributes].map(({ name, value }) => [name, value]),
-  );
-  for (const [name, value] of Object.entries(others)) {
-    if (!/^(?:link|vlink|alink|background)$/.test(name)) inside.setAttribute(name, value);
-  }
-  const { style } = inside;
-  style.backgroundColor ||= colorOf(bgcolor) ?? '';
-  // A light text is made for its ground, and not every ground can be taken along.
-  if (style.backgroundColor) style.color ||= colorOf(text) ?? '';
-  inside.append(...body.childNodes);
-  return inside;
-}
+/** Whether something can be read on it, as far as the browser writes that down. */
+const isGround = (color: string) => isColor(color) && !/, 0\)$/.test(color);
 
 /** Read and written anew, so that nothing in it can end the block or the style sheet early. */
 function scoped(css: string, id: string): string {

@@ -17,5 +17,5 @@ Choices made without asking the owner, oldest first.
 - 2026-12-26: the settings are placed with their title bar, so their page is as high as before to a few points.
 - 2026-12-26: a color with a CSS variable in it is turned around too, because dark text on the dark page could not be read. The plan had left it out. A background whose variable is no color is left out, so that the text on it can be read.
 - 2026-12-26: the version review asked for a fix of the text color of a body in light mode in a later version, because this one promised the same light output. It is in this one, because "Show on Light Background" is the way out for mail that looks wrong in the dark.
-- 2026-12-26: of a message whose HTML cannot be cleaned, only the words are shown and quoted.
-- 2026-12-26: a quote takes the text color of a page along only together with its ground, so that no light text is sent on white.
+- 2026-12-26: a style that nobody can read to its end is left out, when reading and when pasting. When the cleaning of a message fails for another reason, only its words are shown and quoted.
+- 2026-12-26: a quote takes the text color of a page along only together with its ground, and drops a color when a picture was behind it, so that no light text stands on white. A page whose own style names a picture of another computer is sent with that style.

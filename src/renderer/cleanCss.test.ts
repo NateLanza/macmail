@@ -135,6 +135,8 @@ test('an escaped bracket is a part of a name, and what comes after too many is s
     200,
   );
   expect(clean(names).css).toBe(names);
+  const left = String.raw`a { background: image-set(\( 1x) } p { color: red }`;
+  expect(clean(left).css).toBe('a { background: none } p { color: red }');
   const deep = `${'a{'.repeat(200)}background: url(https://t.example/a.png)`;
   expect(clean(deep)).toEqual({ css: '', remote: 1 });
 });
