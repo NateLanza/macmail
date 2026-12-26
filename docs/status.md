@@ -4,7 +4,7 @@ Update this file in the pull request that changes what it says.
 
 ## What works
 
-Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. In the main window their mail can be read, searched and filed, with undo:
+Version 1.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. In the main window their mail can be read, searched and filed, with undo:
 
 - the folders of both accounts, with the state of each account;
 - a button in the toolbar that gets the new mail of all accounts at once, and tries to connect those that are offline;
