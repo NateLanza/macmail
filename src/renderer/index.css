@@ -684,14 +684,16 @@ progress {
 
 .attachments {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 0 12px;
   align-items: end;
   margin-top: 8px;
   user-select: none;
 }
 
+/* Where a line has no room for a file and "Save All" too, that button comes below the files. */
 .attachments ul {
-  flex: 1;
+  flex: 1 1 230px;
   min-width: 0;
   list-style: none;
 }
@@ -709,7 +711,7 @@ progress {
 
 /* In line with the last file. */
 .attachments > button {
-  margin-bottom: 2px;
+  margin: 0 0 2px auto;
 }
 
 .file-name {
