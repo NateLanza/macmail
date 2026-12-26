@@ -28,7 +28,7 @@ This is the second version of the plan. A reviewer read the first, and what it f
 
 ### Displays
 
-A pure function in the main process gets the size of the new window, the place of the window it belongs to, and the usable areas of the displays. It answers with a place: in the middle over that window, on the display that has most of it, moved so that it is whole inside the usable area, and no larger than that. A window for writing that is opened from another one still stands a step to the right and below it, and starts again at the top left of the area when it would leave it. The window it belongs to is the one in front, and without one the main window. Without a main window Electron chooses, as now. It is used for writing, the settings and the self-test. The main window keeps its own place.
+A pure function in the main process gets the size of the new window, the place of the window it belongs to, and the usable areas of the displays. It answers with a place: in the middle over that window, on the display that has most of it, moved so that it is whole inside the usable area, and no larger than that. A window for writing that is opened from another one still stands a step to the right and below it, and starts again at the top left of the area when it would leave it. The window it belongs to is the one in front, and without one the main window, and then any other that is open. When there is none, it opens on the display with the mouse. While another window for writing stands at that place already, it goes a step further. It is used for writing, the settings and the self-test. The main window keeps its own place.
 
 ### Reading in the dark
 

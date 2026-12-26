@@ -95,6 +95,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - The messages of a deleted folder are downloaded again in Trash.
 - When a folder is renamed while the list of a folder inside it is open, the window goes to the Inbox of the account.
 - The search on the server takes the messages with the highest numbers in each folder as the newest. In a folder that was filled in another order, older ones can be among the 200.
+- The app uses Electron 44, because 45 opens lists on the wrong display on a Mac with two. Its last security updates come on 2027-03-02. Before that day it has to go to 45 or later, with that fault mended or with a list of the page's own.
 - The app has Electron's icon.
 - Pictures that a message names only in `srcset` or `image-set` are never loaded, nor are style sheets and fonts.
 - When pictures arrive, a message that is open alone begins at its top again.
@@ -103,9 +104,8 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - When the server gives a folder new numbers, what came into it in the same moment has no notification.
 - In the dark, text on a background picture can be hard to read, because the picture stays as it is and dark text becomes light. Colors that a message keeps in CSS variables are not turned around. Neither are shadows of boxes. A gradient that is cut out in the shape of letters becomes dark. "Show on Light Background" helps with each.
 - Text that is copied from a message in the dark takes the turned colors along. Pasting in this app drops them unless the settings keep colors.
-- In the dark, a pale or yellow highlight is hardly lighter than the page around it.
+- In the dark, a pale highlight is hardly lighter than the page around it.
 - When the system changes between light and dark, or a message is shown on the other background, a message that is open alone begins at its top again.
-- In the dark, rules of a message for a width that is written with `<` do not apply, such as `@media (width < 600px)`. Those with `max-width` do.
 - Links inside a message to another place in the same message do nothing.
 - The main window and the settings have only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.

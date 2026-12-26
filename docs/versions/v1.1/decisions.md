@@ -10,3 +10,8 @@ Choices made without asking the owner, oldest first.
 - 2026-12-26: they are not in the tab order, because every one of them is in the menus, the toolbar and has a shortcut.
 - 2026-12-26: the plan's reviewer (Fable) found seven errors in the first version of the plan, and all are worked in. Its other remarks are too, except the colors in copied text, which are a known gap: no script runs in the frame, so nothing there can change what is copied.
 - 2026-12-26: the smoke test was not run again on the code of version 1 before the first change, because it is the same tree that passed all checks on GitHub the day before.
+- 2026-12-26: one writer built the dark for reading, and another the dark for writing, the buttons and the list, because these share few files.
+- 2026-12-26: the plan's numbers for turning colors around were changed, because with them more than a quarter of the pairs of colors that can be read in light mode could not be read in the dark. `docs/facts.md` has what was measured.
+- 2026-12-26: a bright background with a strong color stays a little lighter than the rule for grays gives, so that a yellow highlight can be seen.
+- 2026-12-26: a style with more than 100 brackets inside each other is left out everywhere, in light mode and when pasting too. Before, it stopped the window.
+- 2026-12-26: the settings are placed with their title bar, so their page is as high as before to a few points.
