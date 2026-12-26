@@ -63,10 +63,10 @@ function wordsOf(html: string): string {
       FORBID_TAGS: [...unwanted, 'style'],
       RETURN_DOM: true,
     }) as HTMLElement;
-    // The policy of the window keeps the browser from reading these.
+    // The policy of the window keeps the browser from reading styles, so this reads them itself.
     for (const element of body.querySelectorAll('[style], [hidden]')) {
-      const style = element.getAttribute('style') ?? '';
-      if (element.hasAttribute('hidden') || /display\s*:\s*none/i.test(style)) element.remove();
+      const [, own] = /display\s*:\s*(\w+)/i.exec(element.getAttribute('style') ?? '') ?? [];
+      if (own ? /none/i.test(own) : element.hasAttribute('hidden')) element.remove();
     }
     return textOf(body);
   } catch {

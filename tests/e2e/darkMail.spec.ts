@@ -174,6 +174,7 @@ test('a message is turned around: light grounds are dark, dark text is light', a
     <div id="header" style="background: #14213d; color: #fff">On dark blue</div>
     <a id="button" style="background: #1a73e8; border: 9px solid #1a73e8; color: #fff">Press</a>
     <a id="other" style="--own: #1a73e8; background-color: var(--own); border: 9px solid; border-color: var(--own); color: #fff">Press</a>
+    <a id="third" style="--own: #1a73e8; background: var(--own); border: 9px solid; border-top-color: var(--own); color: #fff">Press</a>
     <a id="link" href="https://example.com/">A link</a>
     <p id="plain" style="background: transparent; color: inherit; border-color: currentcolor">Clear</p>`,
   );
@@ -203,6 +204,8 @@ test('a message is turned around: light grounds are dark, dark text is light', a
   expect(button.line).toEqual(button.ground);
   const other = await look(frame, 'other');
   expect(other.line).toEqual(other.ground);
+  const third = await look(frame, 'third');
+  expect(third.line).toEqual(third.ground);
 
   expect(contrast(await look(frame, 'link'))).toBeGreaterThan(4.5);
   expect(await look(frame, 'plain')).toMatchObject({
@@ -327,13 +330,15 @@ test('colors with variables in them are turned around too, or leave the page beh
     String.raw`background: v\61r(--paper)`,
     'background: contrast-color(black)',
     'background: --white()',
+    'background: --weiß()',
     'background-color: --white()',
   ];
   const rules = inks.map((ink, at) => `#ink${at} { color: ${ink} }`).join('\n');
   const frame = await show(
     'Variables',
     `<style>:root { --ink: #222; --paper: rgb(255 255 255); --one: 1; --parts: 55 65 81;
-      --picture: url("cid:none"); --turn: 90deg } @function --white() { result: white } ${rules}</style>
+      --picture: url("cid:none"); --turn: 90deg } @function --white() { result: white }
+      @function --weiß() { result: white } ${rules}</style>
     ${inks.map((_, at) => `<p id="ink${at}">Ink ${at}</p>`).join('')}
     ${papers.map((paper, at) => `<p id="paper${at}" style='${paper}; padding: 9px'>Paper</p>`).join('')}`,
   );
@@ -572,9 +577,11 @@ test('a message that was made to stop the window is read and answered', async ()
 test('when the cleaning fails, the words are left', async () => {
   const cleaned = await window.evaluate<string>(
     `testHooks.failMail('<style>p { color: red }</style><form><input name=childNodes></form>' +
-      '<img src="cid:any"><p>Only <b>in</b> &lt;i&gt; HTML</p><p style="display: none">Hidden</p>')`,
+      '<img src="cid:any"><p>Only <b>in</b> &lt;i&gt; HTML</p><p style="display: none">Hidden</p>' +
+      '<p hidden>Hidden</p><p hidden style="display: block">Seen</p>')`,
   );
   expect(cleaned).toContain('Only in &lt;i&gt; HTML');
+  expect(cleaned).toContain('Seen');
   expect(cleaned).not.toMatch(/<b>|<img|<input|red|Hidden/);
 });
 

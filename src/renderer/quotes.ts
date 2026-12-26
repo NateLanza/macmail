@@ -68,9 +68,11 @@ export class Quotes {
       added.push(`${name}: ${value};`);
     };
     const taken = this.takenOut.get(others['data-remote-picture'] ?? '');
-    add('background-color', colorOf(bgcolor));
-    if (hasGround(style)) add('color', colorOf(text));
-    else if (background ?? taken?.background ?? taken?.style) style.color = '';
+    if (!style.background) add('background-color', colorOf(bgcolor));
+    const isPictureLost = (background ?? taken?.background ?? taken?.style) !== undefined;
+    if (hasGround(style, isPictureLost)) add('color', colorOf(text));
+    else if (isPictureLost) style.color = '';
+    if (style.color === style.backgroundColor) style.color = '';
     // What it had itself comes back when it is sent, and counts more.
     if (taken?.style) taken.style = [...added, taken.style].join(' ');
     inside.append(...body.childNodes);
@@ -131,10 +133,18 @@ export class Quotes {
 const element = (quote: Element) =>
   `<blockquote type="cite" style="${quoteStyle}">${quote.innerHTML}</blockquote>`;
 
-/** Whether there is a picture, a gradient or a color behind the text, and not one without any ink. */
-const hasGround = ({ backgroundImage, backgroundColor }: CSSStyleDeclaration) =>
-  backgroundImage.includes('(') ||
-  (isColor(backgroundColor) && !/^rgba\(.*, 0\)$|\/ 0\)$/.test(backgroundColor));
+/**
+ * Whether something is behind the text that comes along with it. When a picture is lost, a gradient
+ * may only have been a shade over it. A variable counts when the element itself gives it a value.
+ */
+function hasGround(style: CSSStyleDeclaration, isPictureLost: boolean): boolean {
+  const { backgroundColor, backgroundImage, background } = style;
+  const ground = backgroundColor || background;
+  const names = [...ground.matchAll(/var\(\s*(--[\w-]+)/gi)].map(([, name = '']) => name);
+  if (names.length > 0) return names.every((name) => style.getPropertyValue(name) !== '');
+  const hasColor = isColor(backgroundColor) && !/^rgba\(.*, 0\)$|\/ 0\)$/.test(backgroundColor);
+  return hasColor || (!isPictureLost && backgroundImage.includes('('));
+}
 
 /** Read and written anew, so that nothing in it can end the block or the style sheet early. */
 function scoped(css: string, id: string): string {

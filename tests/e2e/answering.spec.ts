@@ -229,6 +229,19 @@ test('a quote takes the text color of a page along only with its ground', async 
       'text="#ffffff" style="background-color: rgba(0, 0, 0, 0)"',
       'background-color: rgba(0, 0, 0, 0)',
     ],
+    [
+      'text="#ffffff" style="background: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1)), url(https://t.example/a.png)"',
+      'background: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1)), none',
+    ],
+    [
+      'bgcolor="#ffffff" text="#ffffff" background="https://t.example/a.png"',
+      'background-color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="#ffffff" text="#ffffff" style="--n: navy; background: var(--n)"',
+      '--n: navy; background: var(--n); color: rgb(255, 255, 255);',
+    ],
+    ['text="#ffffff" style="background: var(--elsewhere)"', 'background: var(--elsewhere)'],
     ['background="cid:none" text="#ffffff"', ''],
     ['bgcolor="no color" text="#ffffff"', ''],
     ['text="navy"', ''],

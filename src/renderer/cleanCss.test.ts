@@ -139,4 +139,7 @@ test('an escaped bracket is a part of a name, and what comes after too many is s
   expect(clean(left).css).toBe('a { background: none } p { color: red }');
   const deep = `${'a{'.repeat(200)}background: url(https://t.example/a.png)`;
   expect(clean(deep)).toEqual({ css: '', remote: 1 });
+  const addresses = new Set<string>();
+  cleanCss(deep, undefined, addresses);
+  expect(addresses.size).toBe(0);
 });

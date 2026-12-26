@@ -58,7 +58,7 @@ const bracket = Array.from({ length: 8 }).reduce<string>(
 );
 
 /** The name of a function that a style sheet defines itself. */
-const ownFunction = String.raw`(?<![\w-])--[\w-]+`;
+const ownFunction = String.raw`(?<![\w\-\u0080-\uffff\\.])--[\w\-\u0080-\uffff\\.]+`;
 
 /**
  * The colors in a value as the browser writes it, and what could only look like one. What a variable
@@ -95,17 +95,21 @@ function turnStyle(style: CSSStyleDeclaration): void {
   style.removeProperty('color-scheme');
   const background = writtenValue(style, 'background-color');
   const whole = writtenValue(style, 'background');
+  // A thick border in the color of its button is a part of the button.
+  const isGround = (value: string) => value === background || value === whole;
   // These are not taken apart when their value is open.
   for (const name of ['background', 'border-color']) {
     const value = writtenValue(style, name);
     if (!isOpen(value)) continue;
-    const kind = value === whole || value === background ? 'background' : 'line';
-    style.setProperty(name, turnValue(value, kind), style.getPropertyPriority(name));
+    style.setProperty(
+      name,
+      turnValue(value, isGround(value) ? 'background' : 'line'),
+      style.getPropertyPriority(name),
+    );
   }
   for (const name of [...style]) {
     const value = writtenValue(style, name);
-    // A thick border in the color of its button is a part of the button.
-    const line = value === background ? 'background' : 'line';
+    const line = isGround(value) ? 'background' : 'line';
     const kind = kinds.get(name) ?? (lines.test(name) ? line : undefined);
     if (!kind) continue;
     const isWhole = name.endsWith('color') && isOpen(value);

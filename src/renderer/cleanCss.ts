@@ -50,7 +50,8 @@ export function cleanCss(
   try {
     const found = new Set<string>();
     const cleaned = cleanWhole(style, pictures, found);
-    for (const address of found) addresses.add(address);
+    // Of a style that is left out, no picture is worth loading.
+    if (cleaned.css) for (const address of found) addresses.add(address);
     return cleaned;
   } catch {
     return { css: '', remote: 0 };
