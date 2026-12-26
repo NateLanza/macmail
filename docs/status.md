@@ -130,6 +130,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - A message that is moved to another folder counts once more in the order of the suggestions, except at Gmail.
 - A reply leaves out a signature of ours that is there twice only where the quote is HTML. In a quote of plain text it stays.
 - A person has to try on a Mac: making MacMail the app for mail links, a link while the app is closed, the spelling check, and a message for later while the Mac sleeps. Asking macOS and its answers are only imitated in the tests.
+- A quote loses the ground that only a style sheet gives to the page of the message (`body { background: navy }`). When the text has its light color from elsewhere, it stands on white.
 - In dark mode, a picture in a quote looks paler in the window for writing than it is: white is a light gray, black a dark one, and strong colors are off. A background picture in a quote is turned around with its colors. Both are sent as they were.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.

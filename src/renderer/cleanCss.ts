@@ -48,7 +48,10 @@ export function cleanCss(
   addresses = new Set<string>(),
 ): CleanedCss {
   try {
-    return cleanWhole(style, pictures, addresses);
+    const found = new Set<string>();
+    const cleaned = cleanWhole(style, pictures, found);
+    for (const address of found) addresses.add(address);
+    return cleaned;
   } catch {
     return { css: '', remote: 0 };
   }

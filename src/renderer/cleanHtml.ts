@@ -64,8 +64,9 @@ function wordsOf(html: string): string {
       RETURN_DOM: true,
     }) as HTMLElement;
     // The policy of the window keeps the browser from reading these.
-    for (const element of body.querySelectorAll('[style]')) {
-      if (/display\s*:\s*none/i.test(element.getAttribute('style') ?? '')) element.remove();
+    for (const element of body.querySelectorAll('[style], [hidden]')) {
+      const style = element.getAttribute('style') ?? '';
+      if (element.hasAttribute('hidden') || /display\s*:\s*none/i.test(style)) element.remove();
     }
     return textOf(body);
   } catch {

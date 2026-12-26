@@ -57,6 +57,9 @@ const bracket = Array.from({ length: 8 }).reduce<string>(
   String.raw`\([^()]*\)`,
 );
 
+/** The name of a function that a style sheet defines itself. */
+const ownFunction = String.raw`(?<![\w-])--[\w-]+`;
+
 /**
  * The colors in a value as the browser writes it, and what could only look like one. What a variable
  * stands for is not known here, but the browser knows it when it does the arithmetic. When it is no
@@ -65,7 +68,7 @@ const bracket = Array.from({ length: 8 }).reduce<string>(
 const colors = new RegExp(
   [
     String.raw`"[^"\\]*(?:\\.[^"\\]*)*"`,
-    String.raw`(?<color>#[\da-f]+|\b(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark|var|env|if|attr)${bracket})`,
+    String.raw`(?<color>#[\da-f]+|(?:${ownFunction}|\b(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark|contrast-color|var|env|if|attr))${bracket})`,
     String.raw`(?<name>[\w-]+)`,
   ].join('|'),
   'gis',
@@ -77,7 +80,8 @@ const turnValue = (value: string, kind: Kind) =>
   );
 
 /** Such a value is not known before the page is drawn, and the browser keeps it as it is written. */
-const isOpen = (value: string) => /\b(?:var|env|if|attr)\(/i.test(value);
+const open = new RegExp(String.raw`(?:${ownFunction}|\b(?:var|env|if|attr))\(`, 'i');
+const isOpen = (value: string) => open.test(value);
 
 /** Escapes of letters are written out, so that `v\61r(` is `var(`. */
 const writtenValue = (style: CSSStyleDeclaration, name: string) =>
@@ -86,19 +90,16 @@ const writtenValue = (style: CSSStyleDeclaration, name: string) =>
     return /^[a-z-]$/i.test(character) ? character : written;
   });
 
-/** Those that are not taken apart when their value is open. */
-const wholes = [
-  ['background', 'background'],
-  ['border-color', 'line'],
-] as const;
-
 function turnStyle(style: CSSStyleDeclaration): void {
   // The message is dark whatever it says about itself.
   style.removeProperty('color-scheme');
-  const background = style.getPropertyValue('background-color');
-  for (const [name, kind] of wholes) {
+  const background = writtenValue(style, 'background-color');
+  const whole = writtenValue(style, 'background');
+  // These are not taken apart when their value is open.
+  for (const name of ['background', 'border-color']) {
     const value = writtenValue(style, name);
     if (!isOpen(value)) continue;
+    const kind = value === whole || value === background ? 'background' : 'line';
     style.setProperty(name, turnValue(value, kind), style.getPropertyPriority(name));
   }
   for (const name of [...style]) {

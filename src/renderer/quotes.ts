@@ -69,7 +69,7 @@ export class Quotes {
     };
     const taken = this.takenOut.get(others['data-remote-picture'] ?? '');
     add('background-color', colorOf(bgcolor));
-    if (isGround(style.backgroundColor)) add('color', colorOf(text));
+    if (hasGround(style)) add('color', colorOf(text));
     else if (background ?? taken?.background ?? taken?.style) style.color = '';
     // What it had itself comes back when it is sent, and counts more.
     if (taken?.style) taken.style = [...added, taken.style].join(' ');
@@ -131,8 +131,10 @@ export class Quotes {
 const element = (quote: Element) =>
   `<blockquote type="cite" style="${quoteStyle}">${quote.innerHTML}</blockquote>`;
 
-/** Whether something can be read on it, as far as the browser writes that down. */
-const isGround = (color: string) => isColor(color) && !/, 0\)$/.test(color);
+/** Whether there is a picture, a gradient or a color behind the text, and not one without any ink. */
+const hasGround = ({ backgroundImage, backgroundColor }: CSSStyleDeclaration) =>
+  backgroundImage.includes('(') ||
+  (isColor(backgroundColor) && !/^rgba\(.*, 0\)$|\/ 0\)$/.test(backgroundColor));
 
 /** Read and written anew, so that nothing in it can end the block or the style sheet early. */
 function scoped(css: string, id: string): string {
