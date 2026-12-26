@@ -5,6 +5,7 @@ What has been measured or read, and what is still a guess. Dates are when it was
 ## Measured
 
 - Electron 45.8.2 contains Chromium 156, Node 24.24 and SQLite 3.54 with full-text search. The app needs no compiled add-on modules, which is why a Mac app can be built on Linux. (2026-12-24)
+- Electron 44.13.3 contains Chromium 152, Node 24.24 and SQLite 3.54. The app needed no change for it. (2026-12-26)
 - Packing an Apple Silicon app on Linux takes about 10 seconds. The app is about 260 MB on disk and 121 MB packed. (2026-12-24)
 - Away from a Mac, Electron requests a spelling dictionary from `redirector.gvt1.com` when a window opens. `session.setSpellCheckerLanguages([])` stops it. `setSpellCheckerEnabled(false)`, the `spellcheck: false` window setting and a `webRequest` filter do not. (2026-12-24)
 - A page can reach the network past Electron's `webRequest` filter and past the page's own content policy in two ways: WebRTC, over UDP and TCP and also from a frame, and a `dns-prefetch` link, which looks up a name of the page's choice. `setWebRTCIPHandlingPolicy('disable_non_proxied_udp')` stops only WebRTC's UDP. The Chromium switch `host-resolver-rules` with `MAP * ~NOTFOUND` stops the rest, for numeric addresses too. The policy directive `webrtc 'block'` and the switch `force-webrtc-ip-handling-policy` do nothing here. (Linux, 2026-12-24)
