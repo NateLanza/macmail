@@ -452,6 +452,29 @@ progress {
   content: "";
 }
 
+/* Under the mouse, here and in the Outbox. While something is dragged, the folders show where it
+   would go. */
+.list:not(.is-dragging) :is(.row, .outbox-row):hover:not(.is-selected) {
+  /* An accent color that is very bright in the dark, or very dark by day, would leave the soft text
+     too little contrast. */
+  --tint: light-dark(
+    oklch(from var(--mark) max(l, 0.45) c h),
+    oklch(from var(--mark) min(l, 0.75) c h)
+  );
+  background: linear-gradient(
+    90deg,
+    light-dark(
+      color-mix(in oklab, var(--tint) 20%, transparent),
+      color-mix(in oklab, var(--tint) 22%, transparent)
+    ),
+    light-dark(
+      color-mix(in oklab, var(--tint) 5%, transparent),
+      color-mix(in oklab, var(--tint) 6%, transparent)
+    )
+  );
+  box-shadow: inset 3px 0 0 var(--mark);
+}
+
 .row.is-selected {
   background: var(--idle);
 }
