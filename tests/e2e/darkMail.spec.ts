@@ -230,6 +230,7 @@ test('old attributes give the same colors as styles, and lose to every style', a
     <font id="fontNonsense" color="no color">None</font>
     <span id="text" style="color: #112233">Text</span>
     <a id="link" href="https://example.com/">Link</a> <span id="green" style="color: green">x</span>
+    <div id="ignored" bgcolor="#1a73e8">Only parts of a table have it</div>
     <hr id="rule" color="#000066"></body>`,
   );
   const all = new Map((await looks(frame)).map((one) => [one.id, one]));
@@ -239,7 +240,9 @@ test('old attributes give the same colors as styles, and lose to every style', a
   for (const id of ['hash', 'bare']) expect(ground(id), id).toEqual(ground('byStyle'));
   expect(ground('byName')).toEqual(ground('nameStyle'));
   expect(distance(ground('short') ?? [0, 0, 0], page)).toBeLessThanOrEqual(2);
-  for (const id of ['nonsense', 'inherit', 'font']) expect(ground(id), id).toEqual(page);
+  for (const id of ['nonsense', 'inherit', 'font', 'ignored']) {
+    expect(ground(id), id).toEqual(page);
+  }
   for (const id of ['styled', 'layered']) expect(ground(id), id).toEqual(ground('blue'));
   for (const id of ['font', 'fontBare']) expect(text(id), id).toEqual(text('fontStyle'));
   expect(text('fontStyle')).not.toEqual(text('text'));
@@ -285,6 +288,34 @@ test('style sheets are turned around too, and what they say about the dark count
     [(box?.width ?? 0) - 3, 2],
   ]);
   for (const one of [first, last]) expect(distance(one ?? [0, 0, 0], page)).toBeLessThanOrEqual(2);
+});
+
+test('a color that comes out of a variable is turned around too', async () => {
+  const frame = await show(
+    'Variables',
+    `<style>:root { --ink: #222; --paper: rgb(255 255 255); --none: ; --picture: url("cid:none") }
+      #both { color: var(--ink); background-color: var(--paper) }
+      #whole { color: var(--missing, #333); background: var(--paper) }
+      #inside { color: var(--missing, var(--ink, #111)); background: var(--other, white) !important }
+      #lost { color: var(--missing); background: var(--picture) }</style>
+    <p id="both">Both</p><p id="whole">Whole</p><p id="inside" style="background: red">Inside</p>
+    <p id="lost">Lost</p><p id="own" style="color: var(--ink); background: var(--paper)">Own</p>`,
+  );
+  for (const { id, ground, text } of await looks(frame, 'p')) {
+    expect(distance(ground, page), id).toBeLessThanOrEqual(2);
+    expect(lightness(text), id).toBeGreaterThan(75);
+  }
+});
+
+test('the colors of the page are there on light too, when they are those of its attributes', async () => {
+  await system('light');
+  const frame = await show(
+    'Body',
+    '<body bgcolor="#000080" text="#ffffff" link="#ffff00"><p id="words">Words <a id="link" href="https://example.com/">Link</a></p></body>',
+    'light',
+  );
+  expect(await look(frame, 'words')).toMatchObject({ text: [255, 255, 255], ground: [0, 0, 128] });
+  expect((await look(frame, 'link')).text).toEqual([255, 255, 0]);
 });
 
 /** The colors of points of a part of the window, as they are on the screen. */
@@ -431,6 +462,68 @@ test('a style with brackets without an end does not stop the window', async () =
     window.evaluate((id) => macmail.answerMessage('reply', id), id),
   );
   await expect(text(writing).getByText('Still here')).toBeVisible();
+});
+
+test('a picture of many megabytes behind the text is shown', async () => {
+  const dot =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  // What comes after its end does not matter to a picture.
+  const picture = Buffer.concat([Buffer.from(dot, 'base64'), Buffer.alloc(9_000_000, 'x')]);
+  const lines = [
+    'From: Pat Example <pat@prints.example>',
+    'Subject: Large',
+    'MIME-Version: 1.0',
+    'Content-Type: multipart/related; boundary=part',
+    '',
+    '--part',
+    'Content-Type: text/html; charset=utf-8',
+    '',
+    '<style>.hero { background-image: url(cid:hero@example.com) }</style>',
+    '<div class="hero"><p style="background: url(cid:hero@example.com)">Before it</p></div>',
+    '--part',
+    'Content-Type: image/png',
+    'Content-ID: <hero@example.com>',
+    'Content-Transfer-Encoding: base64',
+    '',
+    picture.toString('base64').replace(/.{76}/g, '$&\r\n'),
+    '--part--',
+    '',
+  ];
+  await deliver(app, 'demo-gmail', lines.join('\r\n'));
+  await row(window, 'Large').click();
+  for (const scheme of ['dark', 'light'] as const) {
+    await system(scheme);
+    const frame = await shown(scheme);
+    await expect(frame.getByText('Before it')).toBeVisible();
+    expect(
+      await frame.evaluate(
+        "getComputedStyle(document.querySelector('p')).backgroundImage.startsWith('url(\"data:image/png')",
+      ),
+    ).toBe(true);
+  }
+  await expect(rows(window).first()).toBeVisible();
+});
+
+test('the last of many conversations does not wait for those before it', async () => {
+  const count = 8;
+  for (let at = 0; at < count; at += 1) {
+    const bodies = Array.from({ length: 10 }, (_, part) => `<p>Part ${part + 1} of ${at}</p>`);
+    await open(`Quick ${at}`, ...bodies);
+    // The next time it is new again.
+    await chooseMenuItem(app, 'Mark as Unread').catch(() => {});
+    await expect(row(window, `Quick ${at}`)).toHaveAccessibleName(/^Unread /);
+  }
+  await row(window, `Quick ${count - 1}`).click();
+  for (let at = 1; at < count; at += 1) {
+    await window.keyboard.press('ArrowDown');
+    await window.waitForTimeout(170);
+  }
+  const started = Date.now();
+  await expect(
+    window.locator('.message-frame').last().contentFrame().getByText('Part 10 of 0'),
+  ).toBeVisible();
+  console.log(`The last of ${count} conversations was there after ${Date.now() - started} ms`);
+  expect(Date.now() - started).toBeLessThan(1_500);
 });
 
 /** A message with colors in all the places that are turned around. */

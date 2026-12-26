@@ -102,12 +102,12 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Notifications of new mail and the number in the Dock have only been tried on Linux, and the system's window for printing not at all, because no test can answer it. A person has to try all three on a Mac, and Command-Plus.
 - When a message was not delivered, there is a notification from the Outbox and one for the server's report, which is new mail too.
 - When the server gives a folder new numbers, what came into it in the same moment has no notification.
-- In the dark, text on a background picture can be hard to read, because the picture stays as it is and dark text becomes light. Colors that a message keeps in CSS variables are not turned around. Neither are shadows of boxes. A gradient that is cut out in the shape of letters becomes dark. "Show on Light Background" helps with each.
+- In the dark, text on a background picture can be hard to read, because the picture stays as it is and dark text becomes light. A border, a gradient or a shadow with a CSS variable in it is not turned around, and neither are shadows of boxes. A background picture that comes out of a variable alone is left out. Text that a sender made white on white, to hide it, can be read. A gradient that is cut out in the shape of letters becomes dark. "Show on Light Background" helps with each.
 - Text that is copied from a message in the dark takes the turned colors along. Pasting in this app drops them unless the settings keep colors.
 - In the dark, a pale highlight is hardly lighter than the page around it.
 - When the system changes between light and dark, or a message is shown on the other background, a message that is open alone begins at its top again.
 - Links inside a message to another place in the same message do nothing.
-- The main window and the settings have only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
+- The settings have only been seen on Linux, and the main window on a Mac by its owner alone. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.
 - Undo of filing reaches back only to the last start of the engine process.
 - When a server files its copy of a sent message in Sent more than 5 minutes after the connection was lost, the message can go out twice.
@@ -119,7 +119,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
-- The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
+- The windows for writing have been used on a Mac, but not tried in all they do. A person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
 - When the page of a writing window breaks down while nothing is being saved, what was typed in the last second or two is gone, and nothing says so. When it breaks down while it is saving, the window stays open with what was saved, and quitting asks about it.
 - When the engine stops after it has written a whole new draft and before its answer, that draft is there twice.
 - On GitHub's computers, a click in a message that was just shown came to nothing once, and more than 350 tries here did not show why. The test in `tests/e2e/message.spec.ts` clicks once and fails when that happens again, and then prints what was seen (“Nothing came of the mouse”). A person would probably notice only that a link needs a second click.

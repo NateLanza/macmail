@@ -105,6 +105,6 @@ In a quote in the window for writing, photos and logos with strong colors look p
 ## 7. What can go wrong
 
 - **Electron 44 lacks something the app uses, or is slower.** All 417 whole-app tests passed on it once, and once one of them was over its limit of time.
-- **A message looks bad in the dark.** Known: text on background pictures, colors in CSS variables, dark shadows. The way out is the command.
+- **A message looks bad in the dark.** Known: text on background pictures, dark shadows. The way out is the command.
 - **The filter slows typing.** The test measures it.
 - **Text copied from a message in the dark takes its turned colors along.** Pasting in this app drops colors unless the settings keep them. It is a known gap.

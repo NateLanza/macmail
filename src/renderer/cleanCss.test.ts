@@ -73,7 +73,7 @@ test('comments go, and so do the signs that hide a style from old browsers', () 
   expect(clean('a { background: url/**/(https://t.example/a) }').remote).toBe(0);
 });
 
-test('dark colors do not come, because the message is on white', () => {
+test('the colors that a message has for the dark do not come', () => {
   expect(clean('@media (prefers-color-scheme: dark) { a { color: white } }').css).toBe(
     '@media (no-color-scheme: dark) { a { color: white } }',
   );

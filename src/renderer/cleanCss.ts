@@ -6,18 +6,30 @@ export interface CleanedCss {
   remote: number;
 }
 
-/** The parts of a style text that matter here. Everything else is a part of one character. */
+/**
+ * How deep brackets can be inside others. Styles of people have less than ten. The browser follows
+ * each with a step of its own, and with some thousands of them it stops the whole window.
+ */
+const deepest = 100;
+const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+
+/**
+ * The parts of a style text that matter here. Everything else is a part of one character. A text can
+ * be a picture of many megabytes, so it is read without a choice at each character, for which the
+ * browser would have to remember the way back.
+ */
 const parts = new RegExp(
   [
     String.raw`(?<comment>/\*.*?(?:\*/|$)|<!--|-->)`,
-    String.raw`(?<text>"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?)`,
+    String.raw`(?<text>"[^"\\\n]*(?:\\.[^"\\\n]*)*"?|'[^'\\\n]*(?:\\.[^'\\\n]*)*'?)`,
     // A name, such as a property, a keyword, `@import` or the beginning of `url(`.
     String.raw`(?<name>[@#]?(?:[\w\-\u0080-\uffff]|\\[\da-f]{1,6}\s?|\\[^\n\da-f])+\(?)`,
     '.',
   ].join('|'),
   'isy',
 );
-const urlEnd = /\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|((?:\\.|[^\\)])*))[^)]*\)?/sy;
+const urlEnd =
+  /\s*(?:"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|([^\\)]*(?:\\.[^\\)]*)*))[^)]*\)?/sy;
 
 /** Functions that load what a plain text inside them names. */
 const loaders = new Set(['image-set(', '-webkit-image-set(', 'image(', 'src(', 'cross-fade(']);
@@ -41,6 +53,8 @@ export function cleanCss(
   let at = 0;
   /** While something is left out: what has been read of it, and how deep in brackets it is. */
   let left: { isImport: boolean; text: string; depth: number } | undefined;
+  /** The ends of the brackets that are open. */
+  const open: string[] = [];
 
   while (at < style.length) {
     parts.lastIndex = at;
@@ -71,7 +85,7 @@ export function cleanCss(
       const shown = picture ?? (isPictureData(address) ? encodeQuotes(address) : undefined);
       kept = shown ? `url("${shown}")` : 'none';
     } else if (name === 'prefers-color-scheme') {
-      // The message is on white whatever the system's setting is, so its dark colors must not come.
+      // The message is on white, or its light colors are turned around, so its dark ones must not come.
       kept = 'no-color-scheme';
     }
 
@@ -90,29 +104,15 @@ export function cleanCss(
       left = { isImport: name === '@import', text: '', depth: 1 };
     } else {
       css += kept;
+      const isBracket = found?.groups?.text === undefined && name !== 'url(';
+      const end = isBracket ? ends[part.at(-1) ?? ''] : undefined;
+      if (end) open.push(end);
+      else if (part === open.at(-1)) open.pop();
+      if (open.length > deepest) return { css: '', remote };
     }
   }
   if (left && namesRemote(left.text)) remote += 1;
-  return { css: isTooDeep(css) ? '' : css, remote };
-}
-
-/** How deep brackets can be inside others. Styles of people have less than ten. */
-const deepest = 100;
-
-/**
- * The browser follows each bracket with a step of its own, and with some thousands of them it stops
- * the whole window. For cleaned styles, which have no comments and only addresses in quotes.
- */
-function isTooDeep(css: string): boolean {
-  const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-  const open: string[] = [];
-  for (const [part] of css.matchAll(/"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|[()[\]{}]/gs)) {
-    const end = ends[part];
-    if (end) open.push(end);
-    else if (part === open.at(-1)) open.pop();
-    if (open.length > deepest) return true;
-  }
-  return false;
+  return { css, remote };
 }
 
 /**

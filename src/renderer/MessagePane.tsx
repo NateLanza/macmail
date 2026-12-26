@@ -77,23 +77,24 @@ export function OpenedMessage(props: OpenedProps) {
   const isInConversation = headButtons !== undefined;
 
   useEffect(() => {
-    let isWanted = true;
+    const wanted = new AbortController();
+    const { signal } = wanted;
     let shown: HTMLIFrameElement | undefined;
     if (message) {
-      frameMessage(mail.macmail, message).then(
+      frameMessage(mail.macmail, message, signal).then(
         (element) => {
-          if (!isWanted) return;
+          if (!element || signal.aborted) return;
           shown = element;
           place.current?.append(element);
           mail.picturesFound(id, message.addresses);
           if (seen.current !== body) mail.messageShown(id);
           seen.current = body;
         },
-        (failure: CallFailure) => isWanted && mail.tell(failure),
+        (failure: CallFailure) => !signal.aborted && mail.tell(failure),
       );
     }
     return () => {
-      isWanted = false;
+      wanted.abort();
       shown?.remove();
     };
   }, [mail, id, message, body]);

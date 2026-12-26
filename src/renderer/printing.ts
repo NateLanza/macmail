@@ -56,7 +56,7 @@ export async function printOpenMessage(
   const message = cleanMessage(body, pictures?.loaded ?? new Map());
   try {
     await macmail.printMessage({
-      kind: body.html === null ? 'text' : 'html',
+      kind: message.kind === 'text' ? 'text' : 'html',
       html: message.html,
       scale: await printScale(message),
       subject: subjectOf(head.subject),

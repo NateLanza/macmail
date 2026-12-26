@@ -138,6 +138,8 @@ export function cleanHtml(
     WHOLE_DOCUMENT: true,
     ALLOW_DATA_ATTR: false,
     FORBID_TAGS: unwanted,
+    // The colors of the page. They have an effect on its body only.
+    ADD_ATTR: ['text', 'link', 'vlink', 'alink'],
     FORBID_ATTR: ['action', 'cite', 'download', 'ping', 'poster', 'target'],
   });
   return {
