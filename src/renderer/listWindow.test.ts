@@ -4,7 +4,13 @@ import type { Bridge } from '../shared/bridge.ts';
 import type { FolderContents, ServerFindings } from '../shared/lists.ts';
 import { allAccounts } from '../shared/lists.ts';
 import type { Account } from '../shared/mail.ts';
-import { createMailWindow, isTouched, type MailWindow, menuState } from './mailWindow.ts';
+import {
+  createMailWindow,
+  isTouched,
+  type MailWindow,
+  menuState,
+  paneMenuState,
+} from './mailWindow.ts';
 import { only } from './selection.ts';
 import { failure, fakeMail, held } from './testing.ts';
 
@@ -131,6 +137,32 @@ test('an action in the pane is for that message alone', async () => {
   expect(acts()[1]).toEqual(['a', 'Sent', [60], { type: 'flag' }]);
   await mail.carryOutFor(message(1), 'move');
   expect(state().dialog).toMatchObject({ kind: 'move', places: [{ folder: 'INBOX', ids: [1] }] });
+});
+
+test('in a conversation the light background is for one message, and only while it is open', async () => {
+  fake.calls.readMessage.mockImplementation(async (id) => {
+    return { id, text: '', html: '<p>Hi</p>', attachments: [] };
+  });
+  mail.setDark(true);
+  await openThread();
+  const message = (id: number) => {
+    const found = state().thread?.messages.find((one) => one.id === id);
+    if (!found) throw new Error('The message is not in the pane');
+    return found;
+  };
+  const isOffered = (id: number) =>
+    paneMenuState(state(), message(id)).enabled.includes('light-background');
+  expect([4, 60, 1].map(isOffered)).toEqual([true, true, false]);
+  await mail.carryOutFor(message(4), 'light-background');
+  await mail.carryOutFor(message(1), 'light-background');
+  const { opened } = state().thread ?? {};
+  expect([...(opened ?? [])].map(([id, { isOnLight }]) => [id, isOnLight])).toEqual([
+    [4, true],
+    [60, false],
+  ]);
+  expect(paneMenuState(state(), message(4)).other).toContain('light-background');
+  mail.setDark(false);
+  expect([4, 60].map(isOffered)).toEqual([false, false]);
 });
 
 test('Reply answers the newest message of others, or the one that has the keyboard', async () => {

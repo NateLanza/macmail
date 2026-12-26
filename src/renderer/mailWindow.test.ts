@@ -496,6 +496,41 @@ test('the source is read once, and a failure is said', async () => {
   expect(fake.calls.source).toHaveBeenCalledTimes(2);
 });
 
+test('the light background is offered for an open HTML message in a dark window', async () => {
+  const offered = () => {
+    const { enabled, other } = menuState(state(), selectedIds(state()));
+    return [enabled.includes('light-background'), other.includes('light-background')];
+  };
+  const answer = async (id: number) => ({ id, text: '', html: '<p>Hi</p>', attachments: [] });
+  fake.calls.readMessage.mockImplementationOnce(answer).mockImplementationOnce(answer);
+  mail.select(only(3));
+  await settle();
+  expect(offered()).toEqual([false, false]);
+  mail.setDark(true);
+  expect(offered()).toEqual([true, false]);
+  await mail.carryOut('light-background');
+  expect(state().open?.isOnLight).toBe(true);
+  expect(offered()).toEqual([true, true]);
+  await mail.carryOut('outbox');
+  expect(offered()).toEqual([false, false]);
+  await mail.carryOut('light-background');
+  mail.showOutbox(false);
+  expect(offered()).toEqual([true, true]);
+
+  // It is not in the menu of a row, which can be another one.
+  await mail.openMenu(2);
+  expect(fake.calls.openMessageMenu.mock.lastCall?.[0].enabled).not.toContain('light-background');
+
+  // It ends with the message, and a plain text has nothing of the kind.
+  mail.select(only(2));
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(offered()).toEqual([true, false]);
+  mail.select(only(1));
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(state().open?.body).toBeDefined();
+  expect(offered()).toEqual([false, false]);
+});
+
 test('without accounts there is no list, and it comes back with an account', async () => {
   const [a, b] = fake.accounts.splice(0) as [Account, Account];
   mail.setSearchText('Subject');

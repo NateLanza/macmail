@@ -13,8 +13,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { command, deliver, idOf, launchApp, openSelfTest, press, row, rows } from './app.ts';
-import { hostile, type Sample } from './hostile.ts';
+import {
+  chooseMenuItem,
+  command,
+  deliver,
+  idOf,
+  launchApp,
+  openSelfTest,
+  press,
+  row,
+  rows,
+} from './app.ts';
+import { bodyColors, escapedStyle, hostile, type Sample } from './hostile.ts';
 
 let userData: string;
 let app: ElectronApplication;
@@ -241,10 +251,15 @@ test.afterEach(async () => {
   rmSync(userData, { recursive: true, force: true });
 });
 
-test('hostile messages do nothing', async () => {
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`hostile messages do nothing, in ${colorScheme} mode`, () => expectNothing(colorScheme));
+}
+
+async function expectNothing(colorScheme: 'light' | 'dark'): Promise<void> {
   const log = join(userData, 'network.json');
   await launch(`--log-net-log=${log}`);
-  for (const [index, sample] of hostile.entries()) {
+  await window.emulateMedia({ colorScheme });
+  for (const [index, sample] of [...hostile, bodyColors, escapedStyle].entries()) {
     const frame = await show(`Sample ${index}`, mail(`Sample ${index}`, sample.html));
     await expectHarmless(sample, frame);
     if (sample.remote !== undefined) {
@@ -253,7 +268,7 @@ test('hostile messages do nothing', async () => {
     }
   }
   expect(await contacted(log)).toEqual([]);
-});
+}
 
 test('the frame alone holds hostile messages that nothing has cleaned', async () => {
   const log = join(userData, 'network.json');
@@ -480,13 +495,17 @@ test('pictures of the message show, remote ones leave a mark, and styles stay', 
     <table id="back" background="https://pictures.example/c.png"><tr><td>Cell</td></tr></table>
     </body></html>`;
   await window.emulateMedia({ colorScheme: 'dark' });
-  const frame = await show(
+  const dark = await show(
     'Pictures',
     mail('Pictures', html, [
       inline('logo@example.com', pixel, 'image/png'),
       inline('drawing', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/svg+xml'),
     ]),
   );
+  // The colors of the message itself are there only on light.
+  await chooseMenuItem(app, 'Show on Light Background');
+  await expect.poll(() => dark.isDetached()).toBe(true);
+  const frame = await messageFrame();
   expect(await remotePictures()).toBe(2);
   const look = await frame.evaluate(`(() => {
     const of = (selector) => document.querySelector(selector);

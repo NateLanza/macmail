@@ -27,8 +27,11 @@ function clean(html: string, choices: PastingChoices) {
 /** What a quote of this HTML may have in it. */
 const cleanMail = (html: string) => cleanHtml(html, new Map()).html;
 
+/** The same message for a dark window. */
+const darkMail = (html: string) => cleanHtml(html, new Map(), undefined, true).html;
+
 /**
  * A script of its own that only a build with `--test-hooks` has. The whole-app tests load it into
  * a window, to try what needs a page but has no window yet.
  */
-Object.assign(globalThis, { testHooks: { clean, cleanMail } });
+Object.assign(globalThis, { testHooks: { clean, cleanMail, darkMail } });

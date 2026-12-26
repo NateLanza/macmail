@@ -1,6 +1,12 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallFailure } from '../shared/callError.ts';
-import type { Address, AttachmentInfo, MessageDetails, MessageSummary } from '../shared/mail.ts';
+import type {
+  Address,
+  AttachmentInfo,
+  MessageDetails,
+  MessageSummary,
+  ReadableMessage,
+} from '../shared/mail.ts';
 import { Conversation } from './Conversation.tsx';
 import { Icon } from './icons.tsx';
 import { messagesOf } from './listRows.ts';
@@ -57,7 +63,13 @@ export function OpenedMessage(props: OpenedProps) {
   const place = useRef<HTMLDivElement>(null);
   const { id, body } = open;
   const pictures = open.pictures?.loaded ?? noPictures;
-  const message = useMemo(() => body && cleanMessage(body, pictures), [body, pictures]);
+  const isDark = mail.use((state) => state.isDark) && !open.isOnLight && body?.html !== null;
+  const message = useMemo(
+    () => body && cleanMessage(body, pictures, isDark),
+    [body, pictures, isDark],
+  );
+  /** The one that was in sight. In other colors it is still the same. */
+  const seen = useRef<ReadableMessage>(undefined);
   const isInConversation = headButtons !== undefined;
 
   useEffect(() => {
@@ -70,7 +82,8 @@ export function OpenedMessage(props: OpenedProps) {
           shown = element;
           place.current?.append(element);
           mail.picturesFound(id, message.addresses);
-          mail.messageShown(id);
+          if (seen.current !== body) mail.messageShown(id);
+          seen.current = body;
         },
         (failure: CallFailure) => isWanted && mail.tell(failure),
       );
@@ -79,7 +92,7 @@ export function OpenedMessage(props: OpenedProps) {
       isWanted = false;
       shown?.remove();
     };
-  }, [mail, id, message]);
+  }, [mail, id, message, body]);
 
   // In a conversation the whole pane scrolls, and each message is as high as it is.
   useEffect(() => {

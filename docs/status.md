@@ -13,6 +13,7 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 - a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at;
 - buttons above the list, and items in the View menu, that show only what is unread, flagged or has attachments;
 - a message with its pictures, links, attachments, headers and source. In a conversation each message is as high as it is, and only the whole pane scrolls;
+- messages in dark colors while the system is dark: light grounds become dark and dark text light, and colors keep their hue. "Show on Light Background" in the View menu, and in the menu of a message in a conversation, shows one message in its own colors. Printing, answers and drafts keep those in any case;
 - pictures from the internet, when the user allows it: for one message, always for a sender, or always. In this version they can only come from this computer, as those of the demo's message "New prints this month" do. A demo from before gets that message with "Reset Demo Mail";
 - a larger or smaller text for messages, with Command-Plus, Command-Minus and Command-0, which is kept;
 - "Print…" in the File menu for the open message, with its subject, people, date and the names of its files;
@@ -98,6 +99,11 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - Notifications of new mail and the number in the Dock have only been tried on Linux, and the system's window for printing not at all, because no test can answer it. A person has to try all three on a Mac, and Command-Plus.
 - When a message was not delivered, there is a notification from the Outbox and one for the server's report, which is new mail too.
 - When the server gives a folder new numbers, what came into it in the same moment has no notification.
+- In the dark, text on a background picture can be hard to read, because the picture stays as it is and dark text becomes light. Colors that a message keeps in CSS variables are not turned around. Neither are shadows of boxes. A gradient that is cut out in the shape of letters becomes dark. "Show on Light Background" helps with each.
+- Text that is copied from a message in the dark takes the turned colors along. Pasting in this app drops them unless the settings keep colors.
+- In the dark, a pale or yellow highlight is hardly lighter than the page around it.
+- When the system changes between light and dark, or a message is shown on the other background, a message that is open alone begins at its top again.
+- In the dark, rules of a message for a width that is written with `<` do not apply, such as `@media (width < 600px)`. Those with `max-width` do.
 - Links inside a message to another place in the same message do nothing.
 - The main window and the settings have only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.

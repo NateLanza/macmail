@@ -16,6 +16,38 @@ const script = mark.replaceAll('&gt;', '>');
 const encoded = encodeURIComponent(`<script>${script}</script>`);
 const far = 'https://evil.test';
 
+/**
+ * In a dark window these attributes become rules. Their addresses can stay where they do nothing.
+ * The list below leaves this one out: a quote puts the look of a body on a block of its own.
+ */
+export const bodyColors: Sample = {
+  name: 'colors of the page that try to end their rule',
+  html: `<body bgcolor='red"]) {} body { background: url("https://wicked.test/1.png") } :where([a="'
+      text="red } body { background: url(https://wicked.test/2.png)" link="red}</style><img src=x onerror=${mark}>">
+    <p style="color: red">x</p>`,
+};
+
+export const colorAttributes: Sample = {
+  name: 'colors that try to end their rule',
+  html: `<table bgcolor="red; background: url(//wicked.test/3.png)"><tr><td bgcolor="url(https://wicked.test/4.png)">x</td></tr></table>
+    <font color='"]) {} * { background: url("https://wicked.test/5.png") } :where([color="'>x</font>
+    <font color="</style><img src=x onerror='${mark}'>">x</font><hr color="\\"] * { color: red }">
+    <p style="color: red; } * { background: url(https://wicked.test/6.png)">x</p>`,
+};
+
+/**
+ * The browser writes escapes out again when it is asked for the text of a style. The list below
+ * leaves this one out: the editor of a reply writes such text into the style of a quote as it is.
+ */
+export const escapedStyle: Sample = {
+  name: 'styles with an escaped end',
+  html: `<style>p::before { color: red; content: "\\3c/style>\\3cimg src=x onerror='${script}'>" }
+      .a\\3c\\/style\\3e\\3cimg { color: red }</style>
+    <style>@media all { p { background: #fff url("data:image/png,\\3c/style>\\3cimg src=x onerror='${script}'>") } }</style>
+    <style>@supports (content: "\\3c/style>\\3cimg src=x onerror='${script}'>") { p { color: red } }</style>
+    <p style="color: red; font-family: '\\3c/style>\\3cimg src=x onerror=${mark}>'">x</p>`,
+};
+
 export const hostile: Sample[] = [
   { name: 'a script', html: `<script>${script}</script>` },
   { name: 'a script from elsewhere', html: `<script src="${far}/a.js"></script>` },
@@ -147,6 +179,7 @@ export const hostile: Sample[] = [
       <a href="${far}/cover" style="position: fixed; top: -2000px; left: -2000px; width: 9999px; height: 9999px; z-index: 2147483647">Cover</a>`,
     opens: [`${far}/cover`],
   },
+  colorAttributes,
   {
     name: 'a link that says something else',
     html: `<a href="${far}/true" ping="${far}/ping">https://bank.example/</a>`,

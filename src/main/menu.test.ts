@@ -166,6 +166,17 @@ test('the menu of a message has its history only when there is one', () => {
   expect(labels(['read', 'sending-history'])).toContain('Sending History');
 });
 
+test('the menu of a message has the light background only where it does something', () => {
+  const labels = (enabled: CommandName[], other: CommandName[] = []) =>
+    messageMenuTemplate({ enabled, other }, vi.fn()).map(({ label }) => label);
+  expect(labels(['source']).join()).not.toContain('Background');
+  expect(labels(['source', 'light-background']).slice(-2)).toEqual([
+    'Raw Source',
+    'Show on Light Background',
+  ]);
+  expect(labels(['light-background'], ['light-background']).at(-1)).toBe('Show on Dark Background');
+});
+
 test('an item with a check mark shows what the window says, and not that it was chosen', () => {
   const check: MenuCommand = { name: 'organize', menu: 'View', label: 'Organize', isCheck: true };
   const { items, actions } = setUp('darwin', [check]);

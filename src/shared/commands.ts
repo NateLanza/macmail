@@ -72,6 +72,12 @@ export const menuCommands = [
     shortcut: 'Alt+CmdOrCtrl+U',
   },
   {
+    name: 'light-background',
+    menu: 'View',
+    label: 'Show on Light Background',
+    otherLabel: 'Show on Dark Background',
+  },
+  {
     name: 'bigger',
     menu: 'View',
     label: 'Make Text Bigger',
@@ -170,6 +176,7 @@ export const messageMenu = [
   'sending-history',
   'headers',
   'source',
+  'light-background',
 ] as const satisfies readonly CommandName[];
 
 /** The menu that opens on a folder in the sidebar, or on the name of an account. */

@@ -10,5 +10,8 @@ const { macmail } = window as unknown as { macmail: Bridge };
 
 followAccentColor(macmail.accentColor);
 const mail = createMailWindow(macmail, localStorage);
+const darkness = matchMedia('(prefers-color-scheme: dark)');
+mail.setDark(darkness.matches);
+darkness.addEventListener('change', ({ matches }) => mail.setDark(matches));
 const outbox = createOutboxWindow(macmail, mail);
 createRoot(rootOf(document)).render(createElement(MainWindow, { mail, outbox }));

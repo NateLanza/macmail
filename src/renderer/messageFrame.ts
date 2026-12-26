@@ -12,13 +12,40 @@ export interface CleanedMessage {
   addresses: string[];
 }
 
-/** `loaded` has the pictures of other computers that the user allows, by their addresses. */
+/**
+ * `loaded` has the pictures of other computers that the user allows, by their addresses. `isDark`
+ * is for HTML on the screen. A plain text follows the system by itself.
+ */
 export function cleanMessage(
   { html, text, pictures }: ReadableMessage,
   loaded: ReadonlyMap<string, string>,
+  isDark = false,
 ): CleanedMessage {
   const all = new Map([...loaded, ...pictures.map(({ cid, address }) => [cid, address] as const)]);
-  return { ...cleanHtml(html ?? textToHtml(text), all), kind: html === null ? 'text' : 'html' };
+  if (html === null) return { ...cleanHtml(textToHtml(text), all), kind: 'text' };
+  if (isDark) return { ...cleanHtml(html, all, undefined, true), kind: 'dark' };
+  return { ...cleanHtml(html, all), kind: 'html' };
+}
+
+/**
+ * The main process keeps the newest 20 messages for their frames. When the system turns dark or
+ * light, all open messages of a conversation are framed again at once, which can be more.
+ */
+const mostOnTheWay = 10;
+/** For a frame that is taken away before it has loaded, in milliseconds. */
+const longestWay = 1_000;
+let onTheWay = 0;
+const waiting: (() => void)[] = [];
+
+/** Resolves when it is this message's turn. */
+async function takeTurn(): Promise<void> {
+  if (onTheWay >= mostOnTheWay) await new Promise<void>((resolve) => waiting.push(resolve));
+  onTheWay += 1;
+}
+
+function endTurn(): void {
+  onTheWay -= 1;
+  waiting.shift()?.();
 }
 
 /**
@@ -35,6 +62,15 @@ export async function frameMessage(
   element.setAttribute('sandbox', 'allow-popups');
   element.title = 'Message';
   element.className = 'message-frame';
-  element.src = await showMessage(kind, html);
+  await takeTurn();
+  try {
+    element.src = await showMessage(kind, html);
+  } catch (failure) {
+    endTurn();
+    throw failure;
+  }
+  const isLoaded = new Promise((resolve) => element.addEventListener('load', resolve));
+  const isOver = new Promise((resolve) => setTimeout(resolve, longestWay));
+  void Promise.race([isLoaded, isOver]).then(endTurn);
   return element;
 }

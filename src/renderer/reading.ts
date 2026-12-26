@@ -14,6 +14,8 @@ export interface OpenMessage {
   hasAllHeaders: boolean;
   isSource: boolean;
   source: string | undefined;
+  /** In its own colors although the window is dark. */
+  isOnLight: boolean;
   /** Undefined while it is not known that the message asks for any. */
   pictures: MessagePictures | undefined;
 }
@@ -93,6 +95,7 @@ export function createReading(options: Options) {
   const blank = (id: number, summary: MessageSummary | undefined): OpenMessage => ({
     ...{ id, summary, details: undefined, body: undefined, failure: undefined },
     ...{ hasAllHeaders: false, isSource: false, source: undefined, pictures: undefined },
+    isOnLight: false,
   });
 
   const idsOf = (row: number) => get().list?.members.get(row) ?? [row];
@@ -315,6 +318,11 @@ export function createReading(options: Options) {
     if (open) change(open.id, { hasAllHeaders: !open.hasAllHeaders });
   }
 
+  function toggleBackground(id = get().open?.id): void {
+    const open = id === undefined ? undefined : openOne(id);
+    if (open) change(open.id, { isOnLight: !open.isOnLight });
+  }
+
   async function toggleSource(id = get().open?.id): Promise<void> {
     const open = id === undefined ? undefined : openOne(id);
     if (!open) return;
@@ -356,6 +364,7 @@ export function createReading(options: Options) {
     focus,
     toggleHeaders,
     toggleSource,
+    toggleBackground,
     answered,
     picturesFound: pictures.found,
     loadPictures: pictures.load,
