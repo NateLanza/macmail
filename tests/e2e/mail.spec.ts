@@ -486,50 +486,111 @@ const placeOf = (page: string) =>
     return found?.getBounds();
   }, page);
 
-test('other windows open on the display where the main window is', async () => {
-  // The machines of the tests have one display, so each half of it counts as one here.
-  const [left, right] = await app.evaluate(({ screen, BrowserWindow }) => {
+/** The machines of the tests have one display, so two parts of it count as one each. */
+async function splitDisplay() {
+  const parts = await app.evaluate(({ screen, BrowserWindow }) => {
     const [display] = screen.getAllDisplays();
     if (!display) throw new Error('There is no display');
     const { x, y, width, height } = display.workArea;
-    const half = Math.floor(width / 2);
+    // Wide enough for every window, and some steps. On a small display the second can go beyond the edge.
+    const half = Math.max(900, Math.floor(width / 2));
     const parts = [x, x + half].map((x) => {
       const area = { x, y, width: half, height };
       return { ...display, bounds: area, workArea: area };
     });
     Object.assign(screen, { getAllDisplays: () => parts });
-    const main = BrowserWindow.getAllWindows()[0];
-    main?.setMinimumSize(300, 300);
+    BrowserWindow.getAllWindows()[0]?.setMinimumSize(300, 300);
     return parts.map(({ workArea }) => workArea);
   });
+  const [left, right] = parts;
   if (!left || !right) throw new Error('There are no displays');
+  return { left, right };
+}
+
+/** Does this, and says where the window is that it opens, and what it is. */
+async function openedBy(page: string, open: () => Promise<unknown>) {
+  const opened = app.waitForEvent('window');
+  await open();
+  const other = await opened;
+  await other.waitForLoadState();
+  const place = await placeOf(page);
+  if (!place) throw new Error(`There is no ${page}`);
+  return { other, place };
+}
+
+test('other windows open on the display where the main window is', async () => {
+  const { left, right } = await splitDisplay();
+  await window.getByRole('option').first().click();
   const openers = [
     ['/writing.html', () => chooseMenuItem(app, 'New Message')],
+    ['/writing.html', () => window.getByRole('button', { name: 'Reply', exact: true }).click()],
     ['/settings.html', () => chooseMenuItem(app, 'Settings…')],
     ['/self-test.html', () => chooseMenuItem(app, 'Check This Mac…')],
   ] as const;
   for (const display of [right, left]) {
-    const main = { x: display.x + 40, y: display.y + 40, width: display.width - 80, height: 500 };
+    // Not in the middle, so that the middle of the display is another place.
+    const main = { x: display.x + 30, y: display.y + 60, width: display.width - 90, height: 560 };
     await app.evaluate(
       ({ BrowserWindow }, main) => BrowserWindow.getAllWindows()[0]?.setBounds(main),
       main,
     );
     for (const [page, open] of openers) {
-      const opened = app.waitForEvent('window');
-      await open();
-      const other = await opened;
-      await other.waitForLoadState();
-      const place = await placeOf(page);
-      expect(place, page).toBeDefined();
-      if (!place) continue;
-      expect(place.x, page).toBeGreaterThanOrEqual(display.x);
-      expect(place.x + place.width, page).toBeLessThanOrEqual(display.x + display.width);
-      // In the middle over the main window, to a point or two.
-      const middle = place.x + place.width / 2 - (main.x + main.width / 2);
-      expect(Math.abs(middle), page).toBeLessThan(3);
+      const { other, place } = await openedBy(page, open);
+      const within = (value: number, start: number, room: number) =>
+        Math.min(Math.max(value, start), start + room);
+      const x = main.x + (main.width - place.width) / 2;
+      const y = main.y + (main.height - place.height) / 2;
+      // Over the middle of the main window, to a point or two, and whole on the display.
+      const wantedX = within(x, display.x, display.width - place.width);
+      const wantedY = within(y, display.y, display.height - place.height);
+      expect(Math.abs(place.x - wantedX), page).toBeLessThan(3);
+      expect(Math.abs(place.y - wantedY), page).toBeLessThan(3);
       await other.close();
     }
   }
+});
+
+test('no new message lies exactly over another', async () => {
+  const { right } = await splitDisplay();
+  const main = { x: right.x + 10, y: right.y + 10, width: 700, height: 500 };
+  await app.evaluate(
+    ({ BrowserWindow }, main) => BrowserWindow.getAllWindows()[0]?.setBounds(main),
+    main,
+  );
+  const { place: first } = await openedBy('/writing.html', () =>
+    chooseMenuItem(app, 'New Message'),
+  );
+  const places = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .filter((one) => one.webContents.getURL().endsWith('/writing.html'))
+        .map((one) => one.getBounds())
+        .map(({ x, y }) => ({ x, y })),
+    );
+  // From the main window, and then from whatever is in front.
+  await window.getByRole('button', { name: 'New Message' }).click();
+  await expect.poll(async () => (await places()).length).toBe(2);
+  await chooseMenuItem(app, 'New Message');
+  await expect.poll(async () => (await places()).length).toBe(3);
+  const wanted = [0, 24, 48].map((step) => ({ x: first.x + step, y: first.y + step }));
+  expect(await places()).toEqual(expect.arrayContaining(wanted));
+});
+
+test('without another window, a new message opens on the display with the mouse', async () => {
+  const { right } = await splitDisplay();
+  await app.evaluate(({ app, BrowserWindow, screen }, right) => {
+    // Elsewhere than on a Mac the app would end.
+    app.removeAllListeners('window-all-closed');
+    app.on('window-all-closed', () => {});
+    const mouse = { bounds: right, workArea: right };
+    Object.assign(screen, { getDisplayNearestPoint: () => mouse });
+    BrowserWindow.getAllWindows()[0]?.destroy();
+  }, right);
+  const link = 'mailto:robin@example.com';
+  const { place } = await openedBy('/writing.html', () =>
+    app.evaluate(({ app }, link) => app.emit('open-url', { preventDefault: () => {} }, link), link),
+  );
+  expect(Math.abs(place.x + place.width / 2 - right.x - right.width / 2)).toBeLessThan(3);
 });
 
 test('a window that is asked for while it closes, or just after, opens again', async () => {

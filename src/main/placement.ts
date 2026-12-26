@@ -50,6 +50,26 @@ export function placeBeside(
   return { ...(fits ? { x, y } : { x: area.x, y: area.y }), width, height };
 }
 
+/**
+ * Goes on with such steps while a window of the same kind stands there already, so that none lies
+ * exactly over another.
+ */
+export function placeFree(
+  place: Rectangle,
+  taken: readonly Rectangle[],
+  displays: readonly Area[],
+  step: number,
+): Rectangle {
+  const isTaken = ({ x, y }: Rectangle) =>
+    taken.some((one) => Math.max(Math.abs(one.x - x), Math.abs(one.y - y)) < step / 2);
+  let free = place;
+  // On a small display the steps can come back to where they began.
+  for (let steps = 0; steps < taken.length && isTaken(free); steps += 1) {
+    free = placeBeside(place, free, displays, step) ?? free;
+  }
+  return free;
+}
+
 /** The one with the most of the window, and for a window outside of all of them the nearest. */
 function displayOf(window: Rectangle, displays: readonly Area[]): Area | undefined {
   const [most] = displays.toSorted(
@@ -73,5 +93,6 @@ const distance = (a: Rectangle, b: Rectangle) =>
     Math.max(0, -overlap(a.y, a.height, b.y, b.height)),
   );
 
+/** Never the minus zero that rounding can give: for Electron that is no place at all. */
 const within = (value: number, least: number, room: number) =>
-  Math.round(Math.max(least, Math.min(least + room, value)));
+  Math.round(Math.max(least, Math.min(least + room, value))) || 0;

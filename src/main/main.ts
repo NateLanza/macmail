@@ -198,6 +198,8 @@ async function openWindow(
   windows.set(page, window);
   // Nothing on these pages refuses to close.
   window.once('close', () => going.add(window));
+  // A page that is closed by itself takes its window along, and that does not say it before.
+  window.webContents.once('destroyed', () => going.add(window));
   // On a Mac a window can lose its page a while before it is closed.
   window.webContents.once('destroyed', () => going.add(window));
   // Electron gives the name of a window free only a moment after this.
@@ -256,14 +258,13 @@ function fitMenu(): void {
 }
 
 /** On the display where the user has the app. */
-const placeOnApp = (size: Size) =>
-  placeFor(size, BrowserWindow.getFocusedWindow() ?? openPage(pages.main));
+const placeOnApp = (size: Size) => placeFor(size, { main: openPage(pages.main) });
 
 /** Goes to the password of an account when one is given. */
 async function openSettings(account: string | null = null): Promise<void> {
   const options = {
-    ...placeOnApp({ width: 700, height: 520 }),
-    useContentSize: true,
+    // With the title bar, so that the whole window has its place.
+    ...placeOnApp({ width: 700, height: 548 }),
     minWidth: 620,
     minHeight: 420,
     fullscreenable: false,

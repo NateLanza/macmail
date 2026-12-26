@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
+import { type BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 import { eventChannels, pages } from '../shared/bridge.ts';
 import { CallError } from '../shared/callError.ts';
 import type { AnswerKind, Draft, StartedDraft } from '../shared/drafts.ts';
@@ -292,10 +292,11 @@ export class WritingWindows {
       bringForward(known.window);
       return;
     }
-    const behind = BrowserWindow.getFocusedWindow();
-    const near = behind ?? this.#mainWindow();
     const window = makeWindow(pages.writing, {
-      ...placeFor({ width: 780, height: 640 }, near, this.isWriting(behind)),
+      ...placeFor(
+        { width: 780, height: 640 },
+        { main: this.#mainWindow(), same: [...this.#writers.keys()] },
+      ),
       minWidth: 440,
       minHeight: 360,
       title: 'New Message',

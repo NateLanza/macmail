@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { type Area, placeBeside, placeOver } from './placement.ts';
+import { type Area, placeBeside, placeFree, placeOver } from './placement.ts';
 
 /** With a menu bar of 30 points, as on a Mac. */
 const display = (x: number, y: number, width: number, height: number): Area => ({
@@ -58,4 +58,23 @@ test('the next one is a step away, and begins again at the upper left at the edg
   expect(placeBeside(size, first, [primary, right], 24)).toEqual({ x: 1_984, y: 64, ...size });
   const last = { x: 2_570, y: 200, ...size };
   expect(placeBeside(size, last, [primary, right], 24)).toEqual({ x: 1_440, y: -170, ...size });
+});
+
+test('no place has a minus zero, which Electron does not take', () => {
+  const over = { x: -0.5, y: 200, width: 780, height: 640 };
+  const flat = { bounds: primary.bounds, workArea: { x: -100, y: 0, width: 2_000, height: 900 } };
+  expect(Object.is(placeOver(size, over, [flat])?.x, 0)).toBe(true);
+});
+
+test('it goes on while one of its kind stands there, and ends on a display without room', () => {
+  const place = { x: 310, y: 130, ...size };
+  const at = (steps: number) => ({ x: 310 + steps * 24, y: 130 + steps * 24, ...size });
+  expect(placeFree(place, [], [primary], 24)).toEqual(place);
+  expect(placeFree(place, [at(3)], [primary], 24)).toEqual(place);
+  expect(placeFree(place, [at(1), at(0)], [primary], 24)).toEqual(at(2));
+  // Moved by the user, but by less than one can see.
+  expect(placeFree(place, [{ ...at(0), x: 312 }], [primary], 24)).toEqual(at(1));
+  const tiny = display(0, 0, 780, 670);
+  const only = { x: 0, y: 30, ...size };
+  expect(placeFree(only, [only, only], [tiny], 24)).toEqual(only);
 });
