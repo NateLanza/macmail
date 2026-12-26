@@ -1,5 +1,6 @@
 @import "./base.css";
 @import "./conversation.css";
+@import "./messageButtons.css";
 @import "./outbox.css";
 
 /* The panes */
@@ -632,9 +633,11 @@ progress {
 .message-head {
   flex: none;
   max-height: 45%;
-  padding: 12px 16px 10px;
+  padding: 12px 16px 0;
   overflow: hidden auto;
-  border-bottom: 1px solid var(--line);
+  /* Room for the buttons at the line, which stays there while a long head scrolls. The line itself
+     is in messageButtons.css. */
+  border-bottom: 17px solid transparent;
   user-select: text;
   cursor: auto;
 }

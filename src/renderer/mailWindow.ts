@@ -1191,6 +1191,18 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     }
   }
 
+  /** Opens the menu of the message that is alone in the pane. */
+  async function openAloneMenu(): Promise<void> {
+    const { open } = get();
+    if (!open) return;
+    try {
+      const name = await macmail.openMessageMenu(menuState(get(), [open.id]));
+      if (name && get().open?.id === open.id) await carryOut(name, [open.id]);
+    } catch (failure) {
+      tell(failure as CallFailure);
+    }
+  }
+
   /** Opens the menu of one message of the conversation in the pane. */
   async function openPaneMenu(message: ConversationMessage): Promise<void> {
     try {
@@ -1413,6 +1425,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     moveInto,
     dropInto,
     openMenu,
+    openAloneMenu,
     openPaneMenu,
     openFolderMenu,
     nameFolder: folderActions.giveName,

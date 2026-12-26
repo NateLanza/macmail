@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { CallFailure } from '../shared/callError.ts';
+import type { ConversationMessage } from '../shared/lists.ts';
 import type {
   Address,
   AttachmentInfo,
@@ -10,6 +11,7 @@ import type {
 import { Conversation } from './Conversation.tsx';
 import { Icon } from './icons.tsx';
 import { messagesOf } from './listRows.ts';
+import { MessageButtons } from './MessageButtons.tsx';
 import { focusList } from './MessageList.tsx';
 import { type MailWindow, menuState, type OpenMessage } from './mailWindow.ts';
 import { followHeight } from './measuring.ts';
@@ -55,11 +57,13 @@ interface OpenedProps {
   isDraft: boolean;
   /** What a conversation has in the head of each message. The subject is above them all there. */
   headButtons?: ReactNode;
+  /** The message as the conversation has it. */
+  inThread?: ConversationMessage;
 }
 
 /** One message with everything about it. */
 export function OpenedMessage(props: OpenedProps) {
-  const { mail, outbox, open, summary, isDraft, headButtons } = props;
+  const { mail, outbox, open, summary, isDraft, headButtons, inThread } = props;
   const place = useRef<HTMLDivElement>(null);
   const { id, body } = open;
   const pictures = open.pictures?.loaded ?? noPictures;
@@ -105,6 +109,7 @@ export function OpenedMessage(props: OpenedProps) {
   return (
     <>
       {head && <MessageHead mail={mail} open={open} head={head} buttons={headButtons} />}
+      {head && <MessageButtons mail={mail} message={inThread} />}
       {isDraft && (
         <p className="remote">
           This is a draft.

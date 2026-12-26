@@ -420,6 +420,28 @@ test('the menu of a message is for the selected ones, or for that one alone', as
   expect(selected()).toEqual([3]);
 });
 
+test('the menu of the message in the pane has all that can be done with an open one', async () => {
+  mail.select(only(5));
+  await settle();
+  fake.calls.openMessageMenu.mockResolvedValue('headers');
+  await mail.openAloneMenu();
+  expect(fake.calls.openMessageMenu.mock.lastCall).toEqual([
+    { ...menuState(state(), [5]), other: [] },
+  ]);
+  expect(menuState(state(), [5]).enabled).toEqual(expect.arrayContaining(['headers', 'source']));
+  expect(state().open?.hasAllHeaders).toBe(true);
+
+  // It was about a message that is not there any more.
+  const slow = held<string | null>();
+  fake.calls.openMessageMenu.mockImplementationOnce(() => slow.promise);
+  const chosen = mail.openAloneMenu();
+  mail.select(only(4));
+  slow.resolve('delete');
+  await chosen;
+  await settle();
+  expect(fake.calls.act).not.toHaveBeenCalled();
+});
+
 test('checking asks every account, and ends by itself', async () => {
   await mail.carryOut('check');
   expect(fake.calls.checkNow.mock.calls).toEqual([['a'], ['b']]);

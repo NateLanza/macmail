@@ -10,11 +10,12 @@ Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on
 - a button in the toolbar that gets the new mail of all accounts at once, and tries to connect those that are offline;
 - "All Inboxes", "Flagged", "All Drafts" and "All Sent" above the accounts, with the mail of all of them. The window begins with the first, and Command-1 leads there;
 - one row for each conversation, with all its messages and the answers from Sent beside it. "Organize by Conversation" in the View menu turns that off;
-- a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at;
+- a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at. The row under the mouse has a bar and a tint in the accent color, in the Outbox too;
 - buttons above the list, and items in the View menu, that show only what is unread, flagged or has attachments;
 - a message with its pictures, links, attachments, headers and source. In a conversation each message is as high as it is, and only the whole pane scrolls;
 - messages in dark colors while the system is dark: light grounds become dark and dark text light, and colors keep their hue. "Show on Light Background" in the View menu, and in the menu of a message in a conversation, shows one message in its own colors. Printing, answers and drafts keep those in any case;
 - pictures from the internet, when the user allows it: for one message, always for a sender, or always. In this version they can only come from this computer, as those of the demo's message "New prints this month" do. A demo from before gets that message with "Reset Demo Mail";
+- a small group of buttons on the line between the head of a message and its text, while the mouse is there: reply, reply all, forward, mark as unread, delete, and a menu with the rest;
 - a larger or smaller text for messages, with Command-Plus, Command-Minus and Command-0, which is kept;
 - "Print…" in the File menu for the open message, with its subject, people, date and the names of its files;
 - a notification for new mail in an Inbox, which leads to the message, and the number of unread messages in the Dock. What came while the app was closed or offline is one notification;
@@ -27,6 +28,7 @@ Mail is written in windows of their own, as many as one likes:
 
 - a new message, a reply, a reply to all, a forwarded message, and one that is sent again, from the toolbar, the menus and by shortcut. A draft opens from the Drafts folder, also one that no server has yet;
 - the usual formatting, lists, links and pictures in the text, with buttons, a Format menu and shortcuts;
+- in dark mode the text is dark while it is written, for signatures and the sample for pasting too. What is sent, saved and copied is the same as in light mode;
 - pasting that keeps what the settings say, and two items in the Edit menu that paste as plain text or with formatting;
 - attachments by a button, by dropping and by pasting, with a word when they are too much;
 - the original of a reply below the text, cleaned and with nothing loaded from elsewhere, to be edited and cut;
@@ -128,6 +130,7 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - A message that is moved to another folder counts once more in the order of the suggestions, except at Gmail.
 - A reply leaves out a signature of ours that is there twice only where the quote is HTML. In a quote of plain text it stays.
 - A person has to try on a Mac: making MacMail the app for mail links, a link while the app is closed, the spelling check, and a message for later while the Mac sleeps. Asking macOS and its answers are only imitated in the tests.
+- In dark mode, a picture in a quote looks paler in the window for writing than it is: white is a light gray, black a dark one, and strong colors are off. A background picture in a quote is turned around with its colors. Both are sent as they were.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.
 - Notifications about sending, their permission, and quitting while the Mac logs out or shuts down have only been tried on Linux. A person has to try them on a Mac.

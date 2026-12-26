@@ -1,0 +1,53 @@
+/* The buttons on the line between the head of a message and what follows it. They are half over each
+   of the two, and both leave them so much room that they cover no text and no other button. */
+
+.at-line {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  justify-content: center;
+  height: 1px;
+  background: var(--line);
+}
+
+.at-line + :is(.remote, .bounce-line, .headers, .source) {
+  padding-top: 18px;
+}
+
+.line-buttons {
+  display: flex;
+  flex: none;
+  height: 28px;
+  margin-top: -14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: light-dark(var(--canvas), var(--side));
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  visibility: hidden;
+}
+
+/* A moment later, so that nothing flickers while the mouse only passes. */
+.at-line:hover .line-buttons,
+.message-head:hover + .at-line .line-buttons {
+  visibility: visible;
+  transition: visibility 0s 80ms;
+}
+
+.line-buttons button {
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+
+.line-buttons button:hover {
+  background: var(--hover);
+}
+
+.line-buttons .icon-chevron {
+  transform: rotate(90deg);
+}

@@ -70,6 +70,7 @@ Lists, conversations and folders have these parts:
 | `src/engine/folders.ts`, `sync/folderWork.ts` | making, renaming and deleting folders: what has to be true first, and the steps on the server |
 | in `src/renderer/`: `listRows.ts` | which messages a row has, and which rows stay selected |
 | `reading.ts`, `Conversation.tsx` | what is open in the pane, and how a conversation looks there |
+| `MessageButtons.tsx` | the buttons between the head of a message and its text |
 | `folderActions.ts`, `FolderDialogs.tsx` | the questions about folders |
 | `ListEnds.tsx` | the filters above the list and the search on the server below it |
 
