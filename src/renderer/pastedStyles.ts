@@ -1,4 +1,5 @@
 /** Finds what the elements of copied HTML look like, as far as pasting can keep it. */
+import { cleanCss } from './cleanCss.ts';
 
 /** What an element hands on to what is inside it. */
 export interface Look {
@@ -162,7 +163,7 @@ export class PastedStyles {
   #addRules(css: string, weight: number): void {
     const sheet = new CSSStyleSheet();
     // It loads nothing: imports are left out, and no page uses the sheet.
-    sheet.replaceSync(keepWord(css));
+    sheet.replaceSync(keepWord(cleanCss(css).css));
     for (const rule of sheet.cssRules) {
       if (!(rule instanceof CSSStyleRule)) continue;
       for (const selector of rule.selectorText.split(',')) {
@@ -250,7 +251,7 @@ export class PastedStyles {
     const known = this.#byText.get(text);
     if (known) return known;
     // The style is set from here and not by the source, so the page's policy does not mind.
-    this.#probe.cssText = keepWord(text);
+    this.#probe.cssText = keepWord(cleanCss(text).css);
     const result: Sheets = { browser: {}, usual: {}, important: {} };
     read(this.#probe, result);
     this.#byText.set(text, result);

@@ -36,8 +36,7 @@ export const colorAttributes: Sample = {
 };
 
 /**
- * The browser writes escapes out again when it is asked for the text of a style. The list below
- * leaves this one out: the editor of a reply writes such text into the style of a quote as it is.
+ * The browser writes escapes out again when it is asked for the text of a style.
  */
 export const escapedStyle: Sample = {
   name: 'styles with an escaped end',
@@ -180,6 +179,7 @@ export const hostile: Sample[] = [
     opens: [`${far}/cover`],
   },
   colorAttributes,
+  escapedStyle,
   {
     name: 'a link that says something else',
     html: `<a href="${far}/true" ping="${far}/ping">https://bank.example/</a>`,

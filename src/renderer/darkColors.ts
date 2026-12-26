@@ -8,10 +8,11 @@
 /**
  * How light each kind of color becomes. White becomes the color of the window. What can be read in
  * light mode can be read here too: no background is lighter than 0.49, and no text is darker than
- * 0.66. `docs/facts.md` says how that was measured.
+ * 0.66. A bright background with a strong color is a little lighter than a gray one, so that a
+ * yellow highlight stands out. `docs/facts.md` says how that was measured.
  */
 const lightness = {
-  background: 'min(l, 1.235 - l, 0.49)',
+  background: 'min(l, 1.235 - l + c * max(0, 2.67 * l - 2.27), 0.49)',
   text: 'max(l, min(0.94, 1.32 - l))',
   line: 'clamp(0.2, 1.235 - l, 0.93)',
 } as const;
@@ -78,28 +79,8 @@ function turnStyle(style: CSSStyleDeclaration): void {
   }
 }
 
-/** How deep brackets can be inside others. Styles of people have less than ten. */
-const deepest = 100;
-
-/**
- * The browser follows each bracket with a step of its own, and with some thousands of them it stops
- * the whole window. For cleaned styles, which have no comments and only addresses in quotes.
- */
-export function isTooDeep(css: string): boolean {
-  const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
-  const open: string[] = [];
-  for (const [part] of css.matchAll(/"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|[()[\]{}]/gs)) {
-    const end = ends[part];
-    if (end) open.push(end);
-    else if (part === open.at(-1)) open.pop();
-    if (open.length > deepest) return true;
-  }
-  return false;
-}
-
 /** The style sheets here are never used for a page, so nothing that they name is loaded. */
 export function darkSheet(css: string): string {
-  if (isTooDeep(css)) return '';
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
   const groups = [sheet.cssRules];
@@ -118,7 +99,6 @@ export function darkSheet(css: string): string {
  * not from reading a rule.
  */
 export function darkDeclarations(css: string): string {
-  if (isTooDeep(css)) return '';
   const sheet = new CSSStyleSheet();
   sheet.replaceSync('p {}');
   const { style } = sheet.cssRules[0] as CSSStyleRule;
@@ -127,13 +107,6 @@ export function darkDeclarations(css: string): string {
   turnStyle(style);
   return style.cssText;
 }
-
-/**
- * Writes each `<` as an escape. The browser's own text has escapes written out, and `</style>` would
- * end the style sheet. A comparison with `<` in `@media` is lost with it, which mail hardly has.
- */
-export const withoutTags = (css: string) =>
-  css.replace(/\\.|</gs, (part) => (part.endsWith('<') ? '\\3c ' : part));
 
 /** What an old attribute stands for. Undefined for all that is not plainly a color. */
 function colorOf(value: string): string | undefined {

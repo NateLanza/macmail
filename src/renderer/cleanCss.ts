@@ -93,8 +93,35 @@ export function cleanCss(
     }
   }
   if (left && namesRemote(left.text)) remote += 1;
-  return { css, remote };
+  return { css: isTooDeep(css) ? '' : css, remote };
 }
+
+/** How deep brackets can be inside others. Styles of people have less than ten. */
+const deepest = 100;
+
+/**
+ * The browser follows each bracket with a step of its own, and with some thousands of them it stops
+ * the whole window. For cleaned styles, which have no comments and only addresses in quotes.
+ */
+function isTooDeep(css: string): boolean {
+  const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+  const open: string[] = [];
+  for (const [part] of css.matchAll(/"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\\.|[()[\]{}]/gs)) {
+    const end = ends[part];
+    if (end) open.push(end);
+    else if (part === open.at(-1)) open.pop();
+    if (open.length > deepest) return true;
+  }
+  return false;
+}
+
+/**
+ * For a style that the browser has read and written again. Its text has escapes written out, so
+ * `\3c/style>` becomes the end of the style sheet. Here each `<` that could begin a tag is an escape
+ * again. The one in `@media (width < 600px)` stays.
+ */
+export const withoutTags = (css: string) =>
+  css.replace(/\\.|<(?=[\w/!?])/gs, (part) => (part.endsWith('<') ? '\\3c ' : part));
 
 /** Whether an address leads to another computer. Browsers take `\` for `/` and skip line breaks. */
 export const isRemote = (address: string) =>

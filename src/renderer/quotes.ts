@@ -1,3 +1,4 @@
+import { withoutTags } from './cleanCss.ts';
 import type { TakenOut } from './cleanHtml.ts';
 import { inertPage } from './inertPage.ts';
 import { quoted, textOf } from './writtenText.ts';
@@ -115,10 +116,10 @@ function insideOf(body: HTMLElement): HTMLElement {
   return inside;
 }
 
-/** Read and written anew, so that no bracket in it can end the block early. */
+/** Read and written anew, so that nothing in it can end the block or the style sheet early. */
 function scoped(css: string, id: string): string {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
   const rules = [...sheet.cssRules].map(({ cssText }) => cssText).join('\n');
-  return `@scope ([${mark}="${id}"]) {\n${rules}\n}`;
+  return `@scope ([${mark}="${id}"]) {\n${withoutTags(rules)}\n}`;
 }

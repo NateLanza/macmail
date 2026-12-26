@@ -1,7 +1,7 @@
 import DOMPurify from 'dompurify';
 import { contentId, isPictureData, pictureAddress } from '../shared/pictures.ts';
-import { type CleanedCss, cleanCss, isRemote, namesRemote } from './cleanCss.ts';
-import { createDarkAttributes, darkDeclarations, darkSheet, withoutTags } from './darkColors.ts';
+import { type CleanedCss, cleanCss, isRemote, namesRemote, withoutTags } from './cleanCss.ts';
+import { createDarkAttributes, darkDeclarations, darkSheet } from './darkColors.ts';
 
 export interface CleanedHtml {
   /** A whole page, from `<html>` on. In the dark a style sheet can stand before it. */

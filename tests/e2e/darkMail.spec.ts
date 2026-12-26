@@ -424,6 +424,13 @@ test('a style with brackets without an end does not stop the window', async () =
   const frame = await show('Deep', `<style>${'a{'.repeat(50_000)}</style><p>Still here</p>`);
   await expect(frame.locator('p')).toHaveText('Still here');
   expect((await looks(frame, 'p'))[0]?.ground).toEqual(page);
+  await chooseMenuItem(app, onLight.label);
+  await expect((await shown('light')).locator('p')).toHaveText('Still here');
+  const id = await idOf(window, 'demo-gmail', 'Deep');
+  const writing = await writer(app, () =>
+    window.evaluate((id) => macmail.answerMessage('reply', id), id),
+  );
+  await expect(text(writing).getByText('Still here')).toBeVisible();
 });
 
 /** A message with colors in all the places that are turned around. */
