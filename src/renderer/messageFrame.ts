@@ -22,14 +22,8 @@ export function cleanMessage(
   isDark = false,
 ): CleanedMessage {
   const all = new Map([...loaded, ...pictures.map(({ cid, address }) => [cid, address] as const)]);
-  if (html !== null) {
-    try {
-      return { ...cleanHtml(html, all, undefined, isDark), kind: isDark ? 'dark' : 'html' };
-    } catch {
-      // HTML can be made so that nobody gets to its end. One message must not take the window along.
-    }
-  }
-  return { ...cleanHtml(textToHtml(text), all), kind: 'text' };
+  if (html === null) return { ...cleanHtml(textToHtml(text), all), kind: 'text' };
+  return { ...cleanHtml(html, all, undefined, isDark), kind: isDark ? 'dark' : 'html' };
 }
 
 /**
@@ -84,7 +78,10 @@ export async function frameMessage(
   const isOver = Promise.withResolvers<void>();
   void isOver.promise.then(endTurn);
   signal.addEventListener('abort', () => isOver.resolve());
-  if (signal.aborted) isOver.resolve();
+  if (signal.aborted) {
+    isOver.resolve();
+    return undefined;
+  }
   try {
     const element = document.createElement('iframe');
     // The policy that comes with the page says the same.

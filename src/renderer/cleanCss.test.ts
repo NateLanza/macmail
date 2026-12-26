@@ -129,3 +129,12 @@ test('a style with brackets deep inside others is left out, whatever stands betw
   // A text ends with its line.
   expect(clean(`a{b:"\n${'a{'.repeat(1_000)}`).css).toBe('');
 });
+
+test('an escaped bracket is a part of a name, and what comes after too many is still counted', () => {
+  const names = String.raw`.a\( { color: red } .b\[ { color: red } .c\{ { color: red } `.repeat(
+    200,
+  );
+  expect(clean(names).css).toBe(names);
+  const deep = `${'a{'.repeat(200)}background: url(https://t.example/a.png)`;
+  expect(clean(deep)).toEqual({ css: '', remote: 1 });
+});

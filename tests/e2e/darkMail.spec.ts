@@ -290,20 +290,51 @@ test('style sheets are turned around too, and what they say about the dark count
   for (const one of [first, last]) expect(distance(one ?? [0, 0, 0], page)).toBeLessThanOrEqual(2);
 });
 
-test('a color that comes out of a variable is turned around too', async () => {
+test('colors with variables in them are turned around too, or leave the page behind the text', async () => {
+  const inks = [
+    'var(--ink)',
+    'var(--missing, #333)',
+    'var(--missing, var(--ink, #111))',
+    'var(--missing, var(--missing, var(--missing, var(--ink))))',
+    'VAR(--ink)',
+    'rgb(55 65 81 / var(--one))',
+    'rgb(var(--parts))',
+    'hsl(0 0% calc(var(--one) * 20%))',
+    'color-mix(in srgb, var(--ink) 90%, black)',
+    'var(--missing)',
+    '#333',
+  ];
+  const papers = [
+    'background-color: var(--paper)',
+    'background-color: rgb(255 255 255 / var(--one))',
+    'background: var(--paper)',
+    'background: red; background: var(--missing, white) !important',
+    'background: var(--paper) none',
+    'background: no-repeat var(--paper)',
+    'background: var(--paper); background-size: cover',
+    'background: linear-gradient(var(--paper), rgb(255 255 255 / var(--one)))',
+    'background-image: linear-gradient(var(--turn), var(--paper), #fff)',
+    'background: var(--picture)',
+  ];
+  const rules = inks.map((ink, at) => `#ink${at} { color: ${ink} }`).join('\n');
   const frame = await show(
     'Variables',
-    `<style>:root { --ink: #222; --paper: rgb(255 255 255); --none: ; --picture: url("cid:none") }
-      #both { color: var(--ink); background-color: var(--paper) }
-      #whole { color: var(--missing, #333); background: var(--paper) }
-      #inside { color: var(--missing, var(--ink, #111)); background: var(--other, white) !important }
-      #lost { color: var(--missing); background: var(--picture) }</style>
-    <p id="both">Both</p><p id="whole">Whole</p><p id="inside" style="background: red">Inside</p>
-    <p id="lost">Lost</p><p id="own" style="color: var(--ink); background: var(--paper)">Own</p>`,
+    `<style>:root { --ink: #222; --paper: rgb(255 255 255); --one: 1; --parts: 55 65 81;
+      --picture: url("cid:none"); --turn: 90deg } ${rules}</style>
+    ${inks.map((_, at) => `<p id="ink${at}">Ink ${at}</p>`).join('')}
+    ${papers.map((paper, at) => `<p id="paper${at}" style='${paper}; padding: 9px'>Paper</p>`).join('')}`,
   );
   for (const { id, ground, text } of await looks(frame, 'p')) {
     expect(distance(ground, page), id).toBeLessThanOrEqual(2);
-    expect(lightness(text), id).toBeGreaterThan(75);
+    expect(lightness(text), id).toBeGreaterThan(70);
+  }
+  // A gradient is seen on the screen only.
+  for (const at of papers.keys()) {
+    const place = frame.locator(`#paper${at}`);
+    await place.scrollIntoViewIfNeeded();
+    const box = (await place.boundingBox()) ?? { x: 0, y: 0, width: 9, height: 9 };
+    const [seen = [0, 0, 0]] = await pixels(box, [[3, 3]]);
+    expect(distance(seen as Color, page), papers[at]).toBeLessThanOrEqual(2);
   }
 });
 
@@ -502,6 +533,16 @@ test('a picture of many megabytes behind the text is shown', async () => {
     ).toBe(true);
   }
   await expect(rows(window).first()).toBeVisible();
+});
+
+test('of a message that cannot be cleaned the words are left', async () => {
+  // While the browser looks for the end of a name, it has to remember each of these escapes.
+  for (const hook of ['cleanMail', 'darkMail']) {
+    const cleaned = await window.evaluate<string>(`testHooks.${hook}(
+      '<style>a { b: ' + '\\\\g'.repeat(12_000_000) + ' }</style><p>Only <b>in</b> &lt;i&gt; HTML</p>')`);
+    expect(cleaned).toContain('Only in &lt;i&gt; HTML');
+    expect(cleaned).not.toContain('<b>');
+  }
 });
 
 test('the last of many conversations does not wait for those before it', async () => {

@@ -46,13 +46,21 @@ const followers = ['inherit', 'initial', 'unset', 'revert', 'currentcolor', 'tra
 const isColorName = (name: string) =>
   /^[a-z]+$/i.test(name) && !followers.includes(name.toLowerCase()) && CSS.supports('color', name);
 
-/** The colors in a value as the browser writes it, and what could only look like one. */
+/** A bracket with others inside it, as deep as anybody would write them. */
+const bracket = Array.from({ length: 8 }).reduce<string>(
+  (inside) => String.raw`\((?:[^()]|${inside})*\)`,
+  String.raw`\([^()]*\)`,
+);
+
+/**
+ * The colors in a value as the browser writes it, and what could only look like one. What a variable
+ * stands for is not known here, but the browser knows it when it does the arithmetic. When it is no
+ * color, the whole value counts for nothing, and the page is behind the text.
+ */
 const colors = new RegExp(
   [
     String.raw`"[^"\\]*(?:\\.[^"\\]*)*"`,
-    String.raw`(?<color>#[\da-f]+|(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark)` +
-      // Its brackets, with others inside them.
-      String.raw`\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))`,
+    String.raw`(?<color>#[\da-f]+|\b(?:rgba?|hsla?|hwb|(?:ok)?lab|(?:ok)?lch|color(?:-mix)?|light-dark|var)${bracket})`,
     String.raw`(?<name>[\w-]+)`,
   ].join('|'),
   'gis',
@@ -63,26 +71,17 @@ const turnValue = (value: string, kind: Kind) =>
     color || (name && isColorName(name)) ? turned(part, kind) : part,
   );
 
-/**
- * What a variable stands for is not known here, but the browser knows it when it does the
- * arithmetic. That works where a color is all there can be.
- */
-const turnVariable = (value: string, name: string, kind: Kind) =>
-  isVariable.test(value) && name.endsWith('color') ? turned(value, kind) : value;
-const isVariable = /^var\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$/;
+const hasVariable = (value: string) => /var\(/i.test(value);
 
 function turnStyle(style: CSSStyleDeclaration): void {
   // The message is dark whatever it says about itself.
   style.removeProperty('color-scheme');
   const background = style.getPropertyValue('background-color');
-  // With a variable in it, a `background` is not taken apart. Most are a color.
+  // With a variable in it, a `background` is not taken apart.
   const whole = style.getPropertyValue('background');
-  if (isVariable.test(whole)) {
-    style.setProperty(
-      'background',
-      turned(whole, 'background'),
-      style.getPropertyPriority('background'),
-    );
+  if (!background && hasVariable(whole)) {
+    const priority = style.getPropertyPriority('background');
+    style.setProperty('background', turnValue(whole, 'background'), priority);
   }
   for (const name of [...style]) {
     const value = style.getPropertyValue(name);
@@ -90,7 +89,8 @@ function turnStyle(style: CSSStyleDeclaration): void {
     const line = value === background ? 'background' : 'line';
     const kind = kinds.get(name) ?? (lines.test(name) ? line : undefined);
     if (!kind) continue;
-    const dark = value.includes('var(') ? turnVariable(value, name, kind) : turnValue(value, kind);
+    const isWhole = name.endsWith('color') && hasVariable(value);
+    const dark = isWhole ? turned(value, kind) : turnValue(value, kind);
     if (dark !== value) style.setProperty(name, dark, style.getPropertyPriority(name));
   }
 }
@@ -125,7 +125,8 @@ export function darkDeclarations(css: string): string {
 }
 
 /** What an old attribute stands for. Undefined for all that is not plainly a color. */
-function colorOf(value: string): string | undefined {
+export function colorOf(written = ''): string | undefined {
+  const value = written.trim();
   const [, digits] = /^#?([\da-f]{3}|[\da-f]{6})$/i.exec(value) ?? [];
   if (digits) return `#${digits}`;
   return isColorName(value) ? value : undefined;

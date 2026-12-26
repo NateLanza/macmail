@@ -202,6 +202,29 @@ test('a reply has one quote, which is the original as cleaning leaves it', async
   );
 });
 
+test('a quote takes the text color of a page along only with its ground', async () => {
+  await launch();
+  const looks: [string, string][] = [
+    [
+      'bgcolor="#000080" text="#ffffff"',
+      'background-color: rgb(0, 0, 128); color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="000080" text=" FFFFFF "',
+      'background-color: rgb(0, 0, 128); color: rgb(255, 255, 255);',
+    ],
+    ['background="cid:none" text="#ffffff"', ''],
+    ['bgcolor="no color" text="#ffffff"', ''],
+    ['text="navy"', ''],
+  ];
+  for (const [at, [attributes, wanted]] of looks.entries()) {
+    await arrive(`Ground ${at}`, { html: `<body ${attributes}><p>Words</p></body>` });
+    const page = await answer(`Ground ${at}`, 'reply');
+    const style = await text(page).getByText('Words').locator('..').getAttribute('style');
+    expect(style ?? '', attributes).toBe(wanted);
+  }
+});
+
 test('pictures inside the original stay in the quote', async () => {
   await launch();
   await arrive('Pictures', {

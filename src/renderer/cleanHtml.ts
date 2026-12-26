@@ -2,6 +2,8 @@ import DOMPurify from 'dompurify';
 import { contentId, isPictureData, pictureAddress } from '../shared/pictures.ts';
 import { type CleanedCss, cleanCss, isRemote, namesRemote, withoutTags } from './cleanCss.ts';
 import { createDarkAttributes, darkDeclarations, darkSheet } from './darkColors.ts';
+import { textToHtml } from './plainText.ts';
+import { textOf } from './writtenText.ts';
 
 export interface CleanedHtml {
   /** A whole page, from `<html>` on. In the dark a style sheet can stand before it. */
@@ -36,12 +38,29 @@ const unwanted = (
  *
  * `isDark` turns the colors around, and is only for what is read on the screen. Everything else keeps
  * the colors that the message has.
+ *
+ * Of a message that cannot be cleaned, only the words are left.
  */
 export function cleanHtml(
   html: string,
   pictures: ReadonlyMap<string, string>,
   takenOut?: Map<string, TakenOut>,
   isDark = false,
+): CleanedHtml {
+  try {
+    return cleanWhole(html, pictures, takenOut, isDark);
+  } catch {
+    // HTML can be made so that nobody gets to its end. One message must not take the window along.
+    const { body } = new DOMParser().parseFromString(html, 'text/html');
+    return cleanWhole(textToHtml(textOf(body)), pictures, takenOut, isDark);
+  }
+}
+
+function cleanWhole(
+  html: string,
+  pictures: ReadonlyMap<string, string>,
+  takenOut: Map<string, TakenOut> | undefined,
+  isDark: boolean,
 ): CleanedHtml {
   let remotePictures = 0;
   const addresses = new Set<string>();
@@ -138,7 +157,7 @@ export function cleanHtml(
     WHOLE_DOCUMENT: true,
     ALLOW_DATA_ATTR: false,
     FORBID_TAGS: unwanted,
-    // The colors of the page. They have an effect on its body only.
+    // The colors of the page. They have an effect on its body only, and `quotes.ts` reads them.
     ADD_ATTR: ['text', 'link', 'vlink', 'alink'],
     FORBID_ATTR: ['action', 'cite', 'download', 'ping', 'poster', 'target'],
   });

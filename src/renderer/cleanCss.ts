@@ -16,14 +16,15 @@ const ends: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 /**
  * The parts of a style text that matter here. Everything else is a part of one character. A text can
  * be a picture of many megabytes, so it is read without a choice at each character, for which the
- * browser would have to remember the way back.
+ * browser would have to remember the way back. Only escapes are such a choice. With some millions of
+ * them in one part this throws, and `cleanHtml` knows what to do then.
  */
 const parts = new RegExp(
   [
     String.raw`(?<comment>/\*.*?(?:\*/|$)|<!--|-->)`,
     String.raw`(?<text>"[^"\\\n]*(?:\\.[^"\\\n]*)*"?|'[^'\\\n]*(?:\\.[^'\\\n]*)*'?)`,
     // A name, such as a property, a keyword, `@import` or the beginning of `url(`.
-    String.raw`(?<name>[@#]?(?:[\w\-\u0080-\uffff]|\\[\da-f]{1,6}\s?|\\[^\n\da-f])+\(?)`,
+    String.raw`(?<name>[@#]?(?:[\w\-\u0080-\uffff]+|\\[\da-f]{1,6}\s?|\\[^\n\da-f])+(?<bracket>\()?)`,
     '.',
   ].join('|'),
   'isy',
@@ -55,6 +56,7 @@ export function cleanCss(
   let left: { isImport: boolean; text: string; depth: number } | undefined;
   /** The ends of the brackets that are open. */
   const open: string[] = [];
+  let isTooDeep = false;
 
   while (at < style.length) {
     parts.lastIndex = at;
@@ -104,15 +106,15 @@ export function cleanCss(
       left = { isImport: name === '@import', text: '', depth: 1 };
     } else {
       css += kept;
-      const isBracket = found?.groups?.text === undefined && name !== 'url(';
-      const end = isBracket ? ends[part.at(-1) ?? ''] : undefined;
+      if (name === 'url(') continue;
+      const end = ends[found?.groups?.bracket ?? part];
       if (end) open.push(end);
       else if (part === open.at(-1)) open.pop();
-      if (open.length > deepest) return { css: '', remote };
+      isTooDeep ||= open.length > deepest;
     }
   }
   if (left && namesRemote(left.text)) remote += 1;
-  return { css, remote };
+  return { css: isTooDeep ? '' : css, remote };
 }
 
 /**

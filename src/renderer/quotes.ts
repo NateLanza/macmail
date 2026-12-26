@@ -1,5 +1,6 @@
 import { withoutTags } from './cleanCss.ts';
 import type { TakenOut } from './cleanHtml.ts';
+import { colorOf } from './darkColors.ts';
 import { inertPage } from './inertPage.ts';
 import { quoted, textOf } from './writtenText.ts';
 
@@ -110,8 +111,10 @@ function insideOf(body: HTMLElement): HTMLElement {
   for (const [name, value] of Object.entries(others)) {
     if (!/^(?:link|vlink|alink|background)$/.test(name)) inside.setAttribute(name, value);
   }
-  if (bgcolor && !inside.style.backgroundColor) inside.style.backgroundColor = bgcolor;
-  if (text && !inside.style.color) inside.style.color = text;
+  const { style } = inside;
+  style.backgroundColor ||= colorOf(bgcolor) ?? '';
+  // A light text is made for its ground, and not every ground can be taken along.
+  if (style.backgroundColor) style.color ||= colorOf(text) ?? '';
   inside.append(...body.childNodes);
   return inside;
 }
