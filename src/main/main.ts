@@ -198,8 +198,6 @@ async function openWindow(
   windows.set(page, window);
   // Nothing on these pages refuses to close.
   window.once('close', () => going.add(window));
-  // A page that is closed by itself takes its window along, and that does not say it before.
-  window.webContents.once('destroyed', () => going.add(window));
   // On a Mac a window can lose its page a while before it is closed.
   window.webContents.once('destroyed', () => going.add(window));
   // Electron gives the name of a window free only a moment after this.

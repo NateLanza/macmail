@@ -7,6 +7,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import { type MessageParts, writeMessage } from '../../src/fakes/mime.ts';
 import {
   chooseFromMenu,
+  chooseMenuItem,
   deliver,
   launchApp,
   list,
@@ -312,5 +313,24 @@ test('they cover no word and no button beside the text, at the smallest window t
     await toHead();
     await expect(group()).toBeVisible();
     expect(await covered(), item).toEqual([]);
+  }
+});
+
+test('with a small text too, they lie over the margin of the message only', async () => {
+  await open('Prints');
+  for (const times of [0, 1, 4]) {
+    for (let count = 0; count < times; count += 1) await chooseMenuItem(app, 'Make Text Smaller');
+    await toHead();
+    await expect(group()).toBeVisible();
+    const buttons = await group().boundingBox();
+    const frame = pane().locator('.message-frame');
+    const zoom = Number(
+      await frame.evaluate((one) => one.computedStyleMap().get('zoom')?.toString()),
+    );
+    // As messageStyle.ts has it for a page that says nothing else.
+    const margin = 16 * zoom;
+    const first = ((await frame.boundingBox())?.y ?? 0) + margin;
+    expect((buttons?.y ?? 0) + (buttons?.height ?? 0), `${zoom}`).toBeLessThanOrEqual(first + 0.5);
+    await list(window).hover();
   }
 });

@@ -63,18 +63,34 @@ const turnValue = (value: string, kind: Kind) =>
     color || (name && isColorName(name)) ? turned(part, kind) : part,
   );
 
+/**
+ * What a variable stands for is not known here, but the browser knows it when it does the
+ * arithmetic. That works where a color is all there can be.
+ */
+const turnVariable = (value: string, name: string, kind: Kind) =>
+  isVariable.test(value) && name.endsWith('color') ? turned(value, kind) : value;
+const isVariable = /^var\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)$/;
+
 function turnStyle(style: CSSStyleDeclaration): void {
   // The message is dark whatever it says about itself.
   style.removeProperty('color-scheme');
   const background = style.getPropertyValue('background-color');
+  // With a variable in it, a `background` is not taken apart. Most are a color.
+  const whole = style.getPropertyValue('background');
+  if (isVariable.test(whole)) {
+    style.setProperty(
+      'background',
+      turned(whole, 'background'),
+      style.getPropertyPriority('background'),
+    );
+  }
   for (const name of [...style]) {
     const value = style.getPropertyValue(name);
     // A thick border in the color of its button is a part of the button.
     const line = value === background ? 'background' : 'line';
     const kind = kinds.get(name) ?? (lines.test(name) ? line : undefined);
-    // What a variable stands for is not known here.
-    if (!kind || value.includes('var(')) continue;
-    const dark = turnValue(value, kind);
+    if (!kind) continue;
+    const dark = value.includes('var(') ? turnVariable(value, name, kind) : turnValue(value, kind);
     if (dark !== value) style.setProperty(name, dark, style.getPropertyPriority(name));
   }
 }
@@ -115,6 +131,9 @@ function colorOf(value: string): string | undefined {
   return isColorName(value) ? value : undefined;
 }
 
+/** On all others the browser takes no notice of `bgcolor`. */
+const withGround = ':where(body, table, thead, tbody, tfoot, tr, td, th, colgroup, col, marquee)';
+
 const ofBody = [
   ['text', ':where(body)'],
   ['link', ':where(a:link)'],
@@ -148,10 +167,12 @@ export function createDarkAttributes() {
     look(element: Node): void {
       if (!(element instanceof Element)) return;
       const { localName } = element;
-      const background = read(element, 'bgcolor');
+      const background = element.matches(withGround) ? read(element, 'bgcolor') : undefined;
       if (background) {
         const { color, is } = background;
-        rules.add(`:where(${is}) { background-color: ${turned(color, 'background')} }`);
+        rules.add(
+          `${withGround}:where(${is}) { background-color: ${turned(color, 'background')} }`,
+        );
       }
       if (localName === 'body') {
         for (const [name, selector] of ofBody) {
