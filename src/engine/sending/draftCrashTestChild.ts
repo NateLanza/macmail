@@ -46,7 +46,9 @@ const clock: Clock = {
     return { cancel: () => clearTimeout(timer) };
   },
 };
-const report = (what: DraftChildReport) => process.send?.(what);
+/** Resolves when it is out of this process, so that it arrives even if the process is killed then. */
+const report = (what: DraftChildReport) =>
+  new Promise<void>((resolve) => process.send?.(what, () => resolve()));
 const die = () => process.kill(process.pid, 'SIGKILL');
 // If the test ends early, nobody is left to do it.
 process.on('disconnect', die);
@@ -61,24 +63,25 @@ process.on('message', async (order: DraftChildOrder) => {
   const save = (subject: string) => {
     const { files: _, ...fields } = outgoingMail(account.id, { subject, text: `${subject}.` });
     drafts.save(id, fields);
-    report({ type: 'saved', subject });
+    return report({ type: 'saved', subject });
   };
   if (order.do === 'save') {
     for (let count = 1; ; count++) {
-      save(`${order.subject} ${count}`);
+      // At most one save is not reported, however busy the computer is.
+      await save(`${order.subject} ${count}`);
       await new Promise((resolve) => setImmediate(resolve));
     }
   }
-  save(order.subject);
+  void save(order.subject);
   if (order.do === 'write') return drafts.close(id);
   const sent = outbox.sendDraft(id);
   if (order.dies) return die();
   await sent;
-  report({ type: 'sent' });
+  void report({ type: 'sent' });
 });
 
 const database = new DatabaseSync(join(dirname(cachePath), 'outbox.db'));
-report({
+void report({
   type: 'found',
   drafts: drafts.list().map(({ subject }) => subject),
   messages: database
