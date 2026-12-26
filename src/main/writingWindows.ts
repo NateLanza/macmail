@@ -13,10 +13,8 @@ import type {
 } from '../shared/writing.ts';
 import { accentColor, answerCalls, writingArguments } from './calls.ts';
 import type { EngineClient } from './engineClient.ts';
-import { bringForward, makeWindow } from './pageWindow.ts';
+import { bringForward, makeWindow, placeFor } from './pageWindow.ts';
 
-/** How far a new window stands from the one that it was opened from. */
-const step = 24;
 /** A page that breaks down again after so short a time is not loaded once more. */
 const breaksAgain = 10_000;
 
@@ -61,6 +59,7 @@ const isSaved = { answer: null, isNew: false, link: null } as const;
 interface Options {
   engine: EngineClient;
   settings(): Pick<Settings, 'undoSending' | 'pasting'> & Composing;
+  mainWindow(): BrowserWindow | undefined;
 }
 
 /**
@@ -70,15 +69,17 @@ interface Options {
 export class WritingWindows {
   readonly #engine: EngineClient;
   readonly #settings: Options['settings'];
+  readonly #mainWindow: Options['mainWindow'];
   readonly #writers = new Map<BrowserWindow, Writer>();
   /** While nothing can be written. What wants to open a draft waits for its end. */
   #held: PromiseWithResolvers<void> | undefined;
   /** The drafts that wait for that. */
   readonly #waiting = new Set<number>();
 
-  constructor({ engine, settings }: Options) {
+  constructor({ engine, settings, mainWindow }: Options) {
     this.#engine = engine;
     this.#settings = settings;
+    this.#mainWindow = mainWindow;
   }
 
   /** Shows a draft. The window that it has comes forward. */
@@ -292,15 +293,12 @@ export class WritingWindows {
       return;
     }
     const behind = BrowserWindow.getFocusedWindow();
-    const isOnWriter = this.isWriting(behind);
-    const [x = 0, y = 0] = behind?.getPosition() ?? [];
+    const near = behind ?? this.#mainWindow();
     const window = makeWindow(pages.writing, {
-      width: 780,
-      height: 640,
+      ...placeFor({ width: 780, height: 640 }, near, this.isWriting(behind)),
       minWidth: 440,
       minHeight: 360,
       title: 'New Message',
-      ...(behind && isOnWriter ? { x: x + step, y: y + step } : {}),
     });
     const writer: Writer = {
       window,

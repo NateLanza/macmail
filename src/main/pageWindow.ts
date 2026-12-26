@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, type Size, screen } from 'electron';
+import { placeBeside, placeOver } from './placement.ts';
 import { windowOrigin } from './security.ts';
 
 const built = join(import.meta.dirname, '..');
@@ -24,6 +25,23 @@ export function makeWindow(
   // It fails only when the window is closed before its page is there.
   window.loadURL(`${windowOrigin}/${page}`).catch(() => {});
   return window;
+}
+
+/** How far a new window stands from one of its kind. */
+const step = 24;
+
+/**
+ * For the options of a new window: where it stands, and its size when the display is small. Without
+ * a place Electron takes the middle of the primary display, wherever the app is. `isBeside` is for
+ * one that is opened from a window of its kind.
+ */
+export function placeFor(size: Size, near: BrowserWindow | undefined, isBeside = false) {
+  if (!near || near.isDestroyed()) return size;
+  const displays = screen.getAllDisplays();
+  const place = isBeside
+    ? placeBeside(size, near.getBounds(), displays, step)
+    : placeOver(size, near.getBounds(), displays);
+  return place ?? size;
 }
 
 /** A page that has loaded listens already. */

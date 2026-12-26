@@ -477,6 +477,61 @@ test('the main window opens where it was', async () => {
   expect(await bounds()).toEqual(wanted);
 });
 
+/** Where the window of this page is. */
+const placeOf = (page: string) =>
+  app.evaluate(({ BrowserWindow }, page) => {
+    const found = BrowserWindow.getAllWindows().find((one) =>
+      one.webContents.getURL().endsWith(page),
+    );
+    return found?.getBounds();
+  }, page);
+
+test('other windows open on the display where the main window is', async () => {
+  // The machines of the tests have one display, so each half of it counts as one here.
+  const [left, right] = await app.evaluate(({ screen, BrowserWindow }) => {
+    const [display] = screen.getAllDisplays();
+    if (!display) throw new Error('There is no display');
+    const { x, y, width, height } = display.workArea;
+    const half = Math.floor(width / 2);
+    const parts = [x, x + half].map((x) => {
+      const area = { x, y, width: half, height };
+      return { ...display, bounds: area, workArea: area };
+    });
+    Object.assign(screen, { getAllDisplays: () => parts });
+    const main = BrowserWindow.getAllWindows()[0];
+    main?.setMinimumSize(300, 300);
+    return parts.map(({ workArea }) => workArea);
+  });
+  if (!left || !right) throw new Error('There are no displays');
+  const openers = [
+    ['/writing.html', () => chooseMenuItem(app, 'New Message')],
+    ['/settings.html', () => chooseMenuItem(app, 'Settings…')],
+    ['/self-test.html', () => chooseMenuItem(app, 'Check This Mac…')],
+  ] as const;
+  for (const display of [right, left]) {
+    const main = { x: display.x + 40, y: display.y + 40, width: display.width - 80, height: 500 };
+    await app.evaluate(
+      ({ BrowserWindow }, main) => BrowserWindow.getAllWindows()[0]?.setBounds(main),
+      main,
+    );
+    for (const [page, open] of openers) {
+      const opened = app.waitForEvent('window');
+      await open();
+      const other = await opened;
+      await other.waitForLoadState();
+      const place = await placeOf(page);
+      expect(place, page).toBeDefined();
+      if (!place) continue;
+      expect(place.x, page).toBeGreaterThanOrEqual(display.x);
+      expect(place.x + place.width, page).toBeLessThanOrEqual(display.x + display.width);
+      // In the middle over the main window, to a point or two.
+      const middle = place.x + place.width / 2 - (main.x + main.width / 2);
+      expect(Math.abs(middle), page).toBeLessThan(3);
+      await other.close();
+    }
+  }
+});
+
 test('a window that is asked for while it closes, or just after, opens again', async () => {
   // Another window keeps the app alive on a system that is not a Mac.
   await openSelfTest(app);
