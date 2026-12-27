@@ -355,17 +355,17 @@ legend {
   min-height: 24px;
 }
 
-/* On white, as mail with formatting is shown. */
+/* Light or dark, as the text is in a window for writing. */
 .sample-text {
+  --edge: #b0b0b7;
   flex: 1;
   min-height: 0;
   padding: 10px 12px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #ffffff;
-  color: #1d1d1f;
-  color-scheme: light;
+  background: var(--canvas);
+  color: light-dark(#1d1d1f, #e6e6ea);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: text;
@@ -378,23 +378,52 @@ legend {
 }
 
 .sample-text a {
-  color: #0b57d0;
+  color: light-dark(#0b57d0, #9e9eff);
 }
 
 .sample-text blockquote {
   margin: 0;
   padding-inline-start: 10px;
-  border-inline-start: 2px solid #b0b0b7;
+  border-inline-start: 2px solid var(--edge);
 }
 
 .sample-text td {
   padding: 2px 8px;
-  border: 1px solid #b0b0b7;
+  border: 1px solid var(--edge);
 }
 
 /* The policy of the page lets it load no picture, so a frame with its text stands for it. */
 .sample-text img {
-  border: 1px solid #b0b0b7;
+  border: 1px solid var(--edge);
+}
+
+/* Text with a color or a highlight of its own is turned around as in writing-text.css, and so are
+   the lines that belong to what is around it. */
+@media (prefers-color-scheme: dark) {
+  .sample-text {
+    --edge: #5c5c62;
+    caret-color: #e6e6ea;
+  }
+
+  .sample-text [style*="color"]:not(.sample-text [style*="color"] *) {
+    color: black;
+    color-scheme: light;
+    filter: invert(0.88) hue-rotate(180deg);
+    text-decoration: var(--under,) var(--through,) var(--ink, black);
+  }
+
+  .sample-text u {
+    --under: underline;
+  }
+
+  .sample-text s {
+    --through: line-through;
+  }
+
+  .sample-text a {
+    --under: underline;
+    --ink: #0b57d0;
+  }
 }
 
 /* The other addresses of an account */
@@ -478,7 +507,7 @@ legend {
   flex: 1;
   min-height: 80px;
   border: none;
-  background: white;
+  background: var(--canvas);
 }
 
 .signature-form .problem {

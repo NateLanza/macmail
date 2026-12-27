@@ -196,8 +196,8 @@ export const withoutDeleting = (state: MenuState): MenuState => ({
 
 /**
  * Deleting forever is only for Trash and Junk, a draft is edited and not answered, only what this
- * app sent has a history of sending, and the headers and the source are those of an open message.
- * Elsewhere they are not even mentioned.
+ * app sent has a history of sending, and the headers, the source and the light background are those
+ * of an open message. Elsewhere they are not even mentioned.
  */
 const rare: readonly CommandName[] = [
   'delete-forever',
@@ -205,6 +205,7 @@ const rare: readonly CommandName[] = [
   'sending-history',
   'headers',
   'source',
+  'light-background',
   ...answers,
   ...deletingAll,
 ];

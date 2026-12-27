@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { cleanCss, isRemote, namesRemote } from './cleanCss.ts';
+import { cleanCss, isRemote, namesRemote, withoutTags } from './cleanCss.ts';
 
 const picture = 'data:image/png;base64,AAAA';
 const clean = (style: string) => cleanCss(style, new Map([['logo@example.com', picture]]));
@@ -73,7 +73,7 @@ test('comments go, and so do the signs that hide a style from old browsers', () 
   expect(clean('a { background: url/**/(https://t.example/a) }').remote).toBe(0);
 });
 
-test('dark colors do not come, because the message is on white', () => {
+test('the colors that a message has for the dark do not come', () => {
   expect(clean('@media (prefers-color-scheme: dark) { a { color: white } }').css).toBe(
     '@media (no-color-scheme: dark) { a { color: white } }',
   );
@@ -96,4 +96,50 @@ test('tells addresses of other computers from others', () => {
   }
   expect(namesRemote('a.png 1x, https://t.example/a 2x')).toBe(true);
   expect(namesRemote('a.png 1x')).toBe(false);
+});
+
+test('no style can end early, and its escapes stay what they are', () => {
+  expect(withoutTags('a { content: "</style><img>" }')).toBe(
+    String.raw`a { content: "\3c /style>\3c img>" }`,
+  );
+  expect(withoutTags(String.raw`.a\<b, .c\\ { content: "\\</style>\"" }`)).toBe(
+    String.raw`.a\3c b, .c\\ { content: "\\\3c /style>\"" }`,
+  );
+  for (const css of ['p { color: red }', '@media (width < 600px) { p { color: red } }']) {
+    expect(withoutTags(css)).toBe(css);
+  }
+});
+
+test('a style with brackets deep inside others is left out, whatever stands between them', () => {
+  const usual =
+    '@media all { @supports (color: red) { a:not(.b) { width: calc((1px + 2px) * 2) } } }';
+  expect(clean(usual.repeat(1_000)).css).toBe(usual.repeat(1_000));
+  for (const one of [
+    'a{',
+    'a{b:"}";',
+    "a{b:'}';",
+    'a{b:\\};',
+    'a{b:url("}");',
+    'a{b:[}];',
+    'x(',
+    '[',
+  ]) {
+    expect(clean(one.repeat(1_000)).css, one).toBe('');
+  }
+  // A text ends with its line.
+  expect(clean(`a{b:"\n${'a{'.repeat(1_000)}`).css).toBe('');
+});
+
+test('an escaped bracket is a part of a name, and what comes after too many is still counted', () => {
+  const names = String.raw`.a\( { color: red } .b\[ { color: red } .c\{ { color: red } `.repeat(
+    200,
+  );
+  expect(clean(names).css).toBe(names);
+  const left = String.raw`a { background: image-set(\( 1x) } p { color: red }`;
+  expect(clean(left).css).toBe('a { background: none } p { color: red }');
+  const deep = `${'a{'.repeat(200)}background: url(https://t.example/a.png)`;
+  expect(clean(deep)).toEqual({ css: '', remote: 1 });
+  const addresses = new Set<string>();
+  cleanCss(deep, undefined, addresses);
+  expect(addresses.size).toBe(0);
 });

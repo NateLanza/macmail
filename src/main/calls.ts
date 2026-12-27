@@ -137,7 +137,7 @@ export const mailArguments: Arguments<MailCalls> = {
   networkReturned: z.tuple([]),
   readMessage: z.tuple([messageId]),
   source: z.tuple([messageId]),
-  showMessage: z.tuple([z.enum(['html', 'text']), cleanedHtml]),
+  showMessage: z.tuple([z.enum(['html', 'text', 'dark']), cleanedHtml]),
   loadPictures: z.tuple([messageId, z.array(z.string().max(100_000)).max(100_000), z.boolean()]),
   allowPicturesFrom: z.tuple([z.string().max(320).refine(isAddress)]),
   printMessage: z.tuple([printedMessage]),

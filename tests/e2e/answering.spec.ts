@@ -202,6 +202,74 @@ test('a reply has one quote, which is the original as cleaning leaves it', async
   );
 });
 
+test('a quote takes the text color of a page along only with its ground', async () => {
+  await launch();
+  const looks: [string, string][] = [
+    [
+      'bgcolor="#000080" text="#ffffff"',
+      'background-color: rgb(0, 0, 128); color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="000080" text=" FFFFFF "',
+      'background-color: rgb(0, 0, 128); color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="#000000" text="#ffffff"',
+      'background-color: rgb(0, 0, 0); color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="#800000" background="https://t.example/a.png" style="color: #ffffff"',
+      'color: rgb(255, 255, 255); background-color: rgb(128, 0, 0);',
+    ],
+    [
+      'bgcolor="#800000" text="#ffffff" style="background: linear-gradient(#000080, #000040)"',
+      'background: linear-gradient(rgb(0, 0, 128), rgb(0, 0, 64)); color: rgb(255, 255, 255);',
+    ],
+    [
+      'text="#ffffff" style="background-color: rgba(0, 0, 0, 0)"',
+      'background-color: rgba(0, 0, 0, 0)',
+    ],
+    [
+      'text="#ffffff" style="background: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1)), url(https://t.example/a.png)"',
+      'background: linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1)), none',
+    ],
+    [
+      'bgcolor="#ffffff" text="#ffffff" background="https://t.example/a.png"',
+      'background-color: rgb(255, 255, 255);',
+    ],
+    [
+      'bgcolor="#ffffff" text="#ffffff" style="--n: navy; background: var(--n)"',
+      '--n: navy; background: var(--n); color: rgb(255, 255, 255);',
+    ],
+    ['text="#ffffff" style="background: var(--elsewhere)"', 'background: var(--elsewhere)'],
+    ['background="cid:none" text="#ffffff"', ''],
+    ['bgcolor="no color" text="#ffffff"', ''],
+    ['text="navy"', ''],
+    ['text="#ffffff" style="background: url(cid:none)"', 'background: none'],
+    ['background="cid:none" text="#ffffff" style="background: inherit"', 'background: inherit'],
+    ['background="https://t.example/a.png" style="color: #ffffff"', ''],
+    ['style="color: rgb(51, 51, 51)"', 'color: rgb(51, 51, 51)'],
+  ];
+  for (const [at, [attributes, wanted]] of looks.entries()) {
+    await arrive(`Ground ${at}`, { html: `<body ${attributes}><p>Words</p></body>` });
+    const page = await answer(`Ground ${at}`, 'reply');
+    const style = await text(page).getByText('Words').locator('..').getAttribute('style');
+    expect(style ?? '', attributes).toBe(wanted);
+  }
+});
+
+test('a page whose style has a picture of another computer is sent with its colors', async () => {
+  await launch();
+  const own = 'margin: 0; background-image: url(https://t.example/a.png)';
+  await arrive('Navy', {
+    html: `<body bgcolor="#000080" text="#ffffff" style="${own}"><p>Words</p></body>`,
+  });
+  const page = await answer('Navy', 'reply');
+  await send(page);
+  const { html } = await received(app, 'Re: Navy');
+  expect(html).toContain(`style="background-color: #000080; color: #ffffff; ${own}"`);
+});
+
 test('pictures inside the original stay in the quote', async () => {
   await launch();
   await arrive('Pictures', {

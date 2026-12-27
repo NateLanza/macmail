@@ -1,7 +1,9 @@
-/* What is written is on white whatever the system's setting is, as others will see it. The font is
-   the one that writtenHtml.ts puts around the text. */
+/* The page is light or dark as the system is. That is only for the eye: nothing in the text knows of
+   it, so what is sent, saved and copied is the same in both. The font is the one that
+   writtenHtml.ts puts around the text. */
 
 :root {
+  --quote-line: #c8c8cc;
   color-scheme: only light;
   background: white;
   color: black;
@@ -27,7 +29,7 @@ body {
 #text blockquote {
   margin: 0 0 0 8px;
   padding-left: 12px;
-  border-left: 2px solid #c8c8cc;
+  border-left: 2px solid var(--quote-line);
 }
 
 /* A quote cannot reach out of its place, whatever its own styles say. */
@@ -56,4 +58,53 @@ body {
 img[data-remote-picture] {
   min-width: 12px;
   min-height: 12px;
+}
+
+/* Text without a color gets a light one from the page. A quote, and text with a color or a highlight
+   of its own, stay light inside, with what they would have on white, and a filter turns them around
+   as a whole. One of them inside another is turned around with it, and not once more. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --quote-line: #5c5c62;
+    color-scheme: only dark;
+    background: #1e1e20;
+    color: #e6e6ea;
+    /* The cursor in a text with a color is not in the filter. In a quote it is. */
+    caret-color: #e6e6ea;
+  }
+
+  :is([data-quote], .color, .highlight):not(:is([data-quote], .color, .highlight) *) {
+    --quote-line: #c8c8cc;
+    color-scheme: light;
+    color: black;
+    filter: invert(0.88) hue-rotate(180deg);
+    text-decoration: var(--under,) var(--through,) var(--ink, black);
+  }
+
+  /* A line that begins further out is painted with the text, and so it is turned around although it
+     is light already. The same line in the color that it has on white covers it. */
+  u {
+    --under: underline;
+  }
+
+  s {
+    --through: line-through;
+  }
+
+  a {
+    --under: underline;
+    --ink: LinkText;
+  }
+
+  /* The filter makes the color of the page of it. */
+  [data-quote] {
+    background: white;
+    caret-color: auto;
+  }
+
+  /* Pictures are turned back: the same steps the other way around. Without a picture there is only
+     its text, which stays as the text around it. */
+  :is([data-quote], .color, .highlight) img[src] {
+    filter: hue-rotate(180deg) invert(1) contrast(1.3158);
+  }
 }

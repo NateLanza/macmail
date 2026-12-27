@@ -1,5 +1,6 @@
 @import "./base.css";
 @import "./conversation.css";
+@import "./messageButtons.css";
 @import "./outbox.css";
 
 /* The panes */
@@ -452,6 +453,29 @@ progress {
   content: "";
 }
 
+/* Under the mouse, here and in the Outbox. While something is dragged, the folders show where it
+   would go. */
+.list:not(.is-dragging) :is(.row, .outbox-row):hover:not(.is-selected) {
+  /* An accent color that is very bright in the dark, or very dark by day, would leave the soft text
+     too little contrast. */
+  --tint: light-dark(
+    oklch(from var(--mark) max(l, 0.45) c h),
+    oklch(from var(--mark) min(l, 0.75) c h)
+  );
+  background: linear-gradient(
+    90deg,
+    light-dark(
+      color-mix(in oklab, var(--tint) 20%, transparent),
+      color-mix(in oklab, var(--tint) 22%, transparent)
+    ),
+    light-dark(
+      color-mix(in oklab, var(--tint) 5%, transparent),
+      color-mix(in oklab, var(--tint) 6%, transparent)
+    )
+  );
+  box-shadow: inset 3px 0 0 var(--mark);
+}
+
 .row.is-selected {
   background: var(--idle);
 }
@@ -609,9 +633,11 @@ progress {
 .message-head {
   flex: none;
   max-height: 45%;
-  padding: 12px 16px 10px;
+  padding: 12px 16px 0;
   overflow: hidden auto;
-  border-bottom: 1px solid var(--line);
+  /* Room for the buttons at the line, which stays there while a long head scrolls. The line itself
+     is in messageButtons.css. */
+  border-bottom: 17px solid transparent;
   user-select: text;
   cursor: auto;
 }
@@ -658,14 +684,16 @@ progress {
 
 .attachments {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 0 12px;
   align-items: end;
   margin-top: 8px;
   user-select: none;
 }
 
+/* Where a line has no room for a file and "Save All" too, that button comes below the files. */
 .attachments ul {
-  flex: 1;
+  flex: 1 1 230px;
   min-width: 0;
   list-style: none;
 }
@@ -683,7 +711,7 @@ progress {
 
 /* In line with the last file. */
 .attachments > button {
-  margin-bottom: 2px;
+  margin: 0 0 2px auto;
 }
 
 .file-name {

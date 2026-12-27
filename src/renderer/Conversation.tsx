@@ -151,7 +151,12 @@ function ThreadMessage(props: ConversationProps & { message: ConversationMessage
       aria-label={`Message from ${who}`}
       onContextMenu={openMenu}
     >
-      <OpenedMessage {...{ mail, outbox, open, isDraft }} summary={message} headButtons={buttons} />
+      <OpenedMessage
+        {...{ mail, outbox, open, isDraft }}
+        summary={message}
+        headButtons={buttons}
+        inThread={message}
+      />
     </article>
   );
 }

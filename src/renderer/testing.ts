@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import type { CallFailure } from '../shared/callError.ts';
+import type { MenuState } from '../shared/commands.ts';
 import type { DraftSummary } from '../shared/drafts.ts';
 import {
   allAccounts,
@@ -16,6 +17,7 @@ import type {
   MailEvent,
   MailFolder,
   NewMailTarget,
+  ReadableMessage,
   SearchQuery,
 } from '../shared/mail.ts';
 import type { PictureAnswer } from '../shared/pictures.ts';
@@ -209,7 +211,11 @@ export function fakeMail() {
     folders: vi.fn(async (id: string) => foldersOf(id)),
     messageIds: vi.fn(async (id: string, folder: string) => places.get(`${id} ${folder}`) ?? []),
     message: vi.fn(async (id: number) => ({ ...row(id), cc: [], bcc: [] })),
-    readMessage: vi.fn(async (id: number) => ({ id, text: `Text ${id}`, attachments: [] })),
+    readMessage: vi.fn(
+      async (id: number): Promise<Partial<ReadableMessage>> => ({
+        ...{ id, text: `Text ${id}`, html: null, attachments: [] },
+      }),
+    ),
     source: vi.fn(async (id: number) => `Source ${id}`),
     search: vi.fn(search),
     act: vi.fn(act),
@@ -230,7 +236,7 @@ export function fakeMail() {
     answerMessage: vi.fn(async () => {}),
     editMessage: vi.fn(async () => {}),
     editDraft: vi.fn(async () => {}),
-    openMessageMenu: vi.fn(async (): Promise<string | null> => null),
+    openMessageMenu: vi.fn(async (_: MenuState): Promise<string | null> => null),
     loadPictures: vi.fn(
       async (_id: number, _addresses: string[], _isAsked: boolean): Promise<PictureAnswer> => ({
         pictures: null,

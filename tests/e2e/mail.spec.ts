@@ -477,6 +477,141 @@ test('the main window opens where it was', async () => {
   expect(await bounds()).toEqual(wanted);
 });
 
+/** Where the window of this page is. */
+const placeOf = (page: string) =>
+  app.evaluate(({ BrowserWindow }, page) => {
+    const found = BrowserWindow.getAllWindows().find((one) =>
+      one.webContents.getURL().endsWith(page),
+    );
+    return found?.getBounds();
+  }, page);
+
+/**
+ * The machines of the tests have one display, and a Mac brings back what is beyond its edge. So the
+ * left or right part of it counts as a display of its own here, and the narrow rest is the primary
+ * one. The main window becomes small and stands in the outer corner of its display.
+ */
+const toCorner = (corner: 'upper left' | 'lower right', rest = 300) =>
+  app.evaluate(
+    ({ screen, BrowserWindow }, [corner, rest]) => {
+      const main = BrowserWindow.getAllWindows()[0];
+      if (!main) throw new Error('There is no window');
+      const real = screen.getDisplayMatching(main.getBounds());
+      const { x, y, width, height } = real.workArea;
+      const isLower = corner === 'lower right';
+      const part = (x: number, width: number) => {
+        const area = { x, y, width, height };
+        return { ...real, bounds: area, workArea: area };
+      };
+      const own = part(isLower ? x + rest : x, width - rest);
+      const primary = part(isLower ? x : x + width - rest, rest);
+      Object.assign(screen, {
+        getAllDisplays: () => [primary, own],
+        getPrimaryDisplay: () => primary,
+      });
+      main.setMinimumSize(300, 300);
+      main.setBounds({
+        x: isLower ? x + width - 500 : x,
+        y: isLower ? y + height - 400 : y,
+        ...{ width: 500, height: 400 },
+      });
+      return { display: own.workArea, main: main.getBounds() };
+    },
+    [corner, rest] as const,
+  );
+
+/** Does this, and says where the window is that it opens, and what it is. */
+async function openedBy(page: string, open: () => Promise<unknown>) {
+  const opened = app.waitForEvent('window');
+  await open();
+  const other = await opened;
+  await other.waitForLoadState();
+  const place = await placeOf(page);
+  if (!place) throw new Error(`There is no ${page}`);
+  return { other, place };
+}
+
+test('other windows open on the display where the main window is, over it', async () => {
+  const id = await idOf(window, 'demo-gmail', 'Quiz night moves to Thursday');
+  const reply = () => window.evaluate((id) => macmail.answerMessage('reply', id), id);
+  const openers = [
+    ['/writing.html', () => chooseMenuItem(app, 'New Message')],
+    ['/writing.html', reply],
+    ['/settings.html', () => chooseMenuItem(app, 'Settings…')],
+    ['/self-test.html', () => chooseMenuItem(app, 'Check This Mac…')],
+  ] as const;
+  for (const corner of ['lower right', 'upper left'] as const) {
+    const { display, main } = await toCorner(corner);
+    for (const [page, open] of openers) {
+      const { other, place } = await openedBy(page, open);
+      const within = (value: number, start: number, room: number) =>
+        Math.min(Math.max(value, start), start + room);
+      const x = main.x + (main.width - place.width) / 2;
+      const y = main.y + (main.height - place.height) / 2;
+      // Over the middle of the main window, to a point or two, and whole on the display.
+      const wantedX = within(x, display.x, display.width - place.width);
+      const wantedY = within(y, display.y, display.height - place.height);
+      expect(Math.abs(place.x - wantedX), `${page}, ${corner}`).toBeLessThan(3);
+      expect(Math.abs(place.y - wantedY), `${page}, ${corner}`).toBeLessThan(3);
+      await other.close();
+    }
+  }
+});
+
+test('no new message lies exactly over another', async () => {
+  // Room for the steps.
+  const { display } = await toCorner('upper left', 60);
+  await openedBy('/writing.html', () => chooseMenuItem(app, 'New Message'));
+  const places = () =>
+    app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .filter((one) => one.webContents.getURL().endsWith('/writing.html'))
+        .map((one) => one.getBounds()),
+    );
+  // From the main window, and then from whatever is in front.
+  await window.getByRole('button', { name: 'New Message' }).click();
+  await expect.poll(async () => (await places()).length).toBe(2);
+  await chooseMenuItem(app, 'New Message');
+  await expect.poll(async () => (await places()).length).toBe(3);
+  const found = (await places()).sort((one, other) => one.x - other.x);
+  for (const [at, one] of found.slice(1).entries()) {
+    const before = found[at] ?? one;
+    // To a point or two, as the system rounds.
+    expect(Math.abs(one.x - before.x - 24)).toBeLessThan(3);
+    // Below a display that is too low it begins again at the top.
+    const isRoom = before.y + 24 + one.height <= display.y + display.height;
+    expect(Math.abs(one.y - (isRoom ? before.y + 24 : display.y))).toBeLessThan(3);
+  }
+});
+
+test('without another window, a new message opens on the display with the mouse', async () => {
+  const right = await app.evaluate(({ app, BrowserWindow, screen }) => {
+    const [display] = screen.getAllDisplays();
+    if (!display) throw new Error('There is no display');
+    // The right part of the display counts as a display of its own, and another one is primary.
+    const { x, y, width, height } = display.workArea;
+    const area = { x: x + width - 800, y, width: 800, height };
+    const mouse = { ...display, bounds: area, workArea: area };
+    const far = { ...area, x: x - 5_000 };
+    const primary = { ...display, bounds: far, workArea: far };
+    Object.assign(screen, {
+      getAllDisplays: () => [primary, mouse],
+      getPrimaryDisplay: () => primary,
+      getDisplayNearestPoint: () => mouse,
+    });
+    // Elsewhere than on a Mac the app would end.
+    app.removeAllListeners('window-all-closed');
+    app.on('window-all-closed', () => {});
+    BrowserWindow.getAllWindows()[0]?.destroy();
+    return area;
+  });
+  const link = 'mailto:robin@example.com';
+  const { place } = await openedBy('/writing.html', () =>
+    app.evaluate(({ app }, link) => app.emit('open-url', { preventDefault: () => {} }, link), link),
+  );
+  expect(Math.abs(place.x + place.width / 2 - right.x - right.width / 2)).toBeLessThan(3);
+});
+
 test('a window that is asked for while it closes, or just after, opens again', async () => {
   // Another window keeps the app alive on a system that is not a Mac.
   await openSelfTest(app);

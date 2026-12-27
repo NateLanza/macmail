@@ -4,16 +4,18 @@ Update this file in the pull request that changes what it says.
 
 ## What works
 
-Version 0.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. In the main window their mail can be read, searched and filed, with undo:
+Version 1.1.0 opens with two demo accounts, one like Gmail and one like Zoho, on fake servers inside the app. In the main window their mail can be read, searched and filed, with undo:
 
 - the folders of both accounts, with the state of each account;
 - a button in the toolbar that gets the new mail of all accounts at once, and tries to connect those that are offline;
 - "All Inboxes", "Flagged", "All Drafts" and "All Sent" above the accounts, with the mail of all of them. The window begins with the first, and Command-1 leads there;
 - one row for each conversation, with all its messages and the answers from Sent beside it. "Organize by Conversation" in the View menu turns that off;
-- a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at;
+- a list that stays quick with 100,000 messages, and where new mail does not move what is being looked at. The row under the mouse has a bar and a tint in the accent color, in the Outbox too;
 - buttons above the list, and items in the View menu, that show only what is unread, flagged or has attachments;
 - a message with its pictures, links, attachments, headers and source. In a conversation each message is as high as it is, and only the whole pane scrolls;
+- messages in dark colors while the system is dark: light grounds become dark and dark text light, and colors keep their hue. "Show on Light Background" in the View menu, and in the menu of a message in a conversation, shows one message in its own colors. Printing, answers and drafts keep those in any case;
 - pictures from the internet, when the user allows it: for one message, always for a sender, or always. In this version they can only come from this computer, as those of the demo's message "New prints this month" do. A demo from before gets that message with "Reset Demo Mail";
+- a small group of buttons on the line between the head of a message and its text, while the mouse is there: reply, reply all, forward, mark as unread, delete, and a menu with the rest;
 - a larger or smaller text for messages, with Command-Plus, Command-Minus and Command-0, which is kept;
 - "Print…" in the File menu for the open message, with its subject, people, date and the names of its files;
 - a notification for new mail in an Inbox, which leads to the message, and the number of unread messages in the Dock. What came while the app was closed or offline is one notification;
@@ -26,6 +28,7 @@ Mail is written in windows of their own, as many as one likes:
 
 - a new message, a reply, a reply to all, a forwarded message, and one that is sent again, from the toolbar, the menus and by shortcut. A draft opens from the Drafts folder, also one that no server has yet;
 - the usual formatting, lists, links and pictures in the text, with buttons, a Format menu and shortcuts;
+- in dark mode the text is dark while it is written, for signatures and the sample for pasting too. What is sent, saved and copied is the same as in light mode;
 - pasting that keeps what the settings say, and two items in the Edit menu that paste as plain text or with formatting;
 - attachments by a button, by dropping and by pasting, with a word when they are too much;
 - the original of a reply below the text, cleaned and with nothing loaded from elsewhere, to be edited and cut;
@@ -92,14 +95,19 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - The messages of a deleted folder are downloaded again in Trash.
 - When a folder is renamed while the list of a folder inside it is open, the window goes to the Inbox of the account.
 - The search on the server takes the messages with the highest numbers in each folder as the newest. In a folder that was filled in another order, older ones can be among the 200.
+- The app uses Electron 44, because 45 opens lists on the wrong display on a Mac with two. Its last security updates come on 2027-03-02. Before that day it has to go to 45 or later, with that fault mended or with a list of the page's own.
 - The app has Electron's icon.
 - Pictures that a message names only in `srcset` or `image-set` are never loaded, nor are style sheets and fonts.
 - When pictures arrive, a message that is open alone begins at its top again.
 - Notifications of new mail and the number in the Dock have only been tried on Linux, and the system's window for printing not at all, because no test can answer it. A person has to try all three on a Mac, and Command-Plus.
 - When a message was not delivered, there is a notification from the Outbox and one for the server's report, which is new mail too.
 - When the server gives a folder new numbers, what came into it in the same moment has no notification.
+- In the dark, text on a background picture can be hard to read, because the picture stays as it is and dark text becomes light. A border, an outline or an underline that is written in one with a CSS variable is not turned around, and neither are shadows of boxes. A background picture that comes out of a variable is left out. Text that a sender made white on white, to hide it, can be read. A gradient that is cut out in the shape of letters becomes dark. "Show on Light Background" helps with each.
+- Text that is copied from a message in the dark takes the turned colors along. Pasting in this app drops them unless the settings keep colors.
+- In the dark, a pale highlight is hardly lighter than the page around it.
+- When the system changes between light and dark, or a message is shown on the other background, a message that is open alone begins at its top again.
 - Links inside a message to another place in the same message do nothing.
-- The main window and the settings have only been seen on Linux. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
+- The settings have only been seen on Linux, and the main window on a Mac by its owner alone. On a Mac a person has to look at the place of the window buttons, the accent color, the system font and the scroll bars, and try the shortcuts (Command-Delete in the search field too), dragging and VoiceOver.
 - The sidebar does not say when an account was last checked, because the engine does not keep that time.
 - Undo of filing reaches back only to the last start of the engine process.
 - When a server files its copy of a sent message in Sent more than 5 minutes after the connection was lost, the message can go out twice.
@@ -111,10 +119,10 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - macOS may ask for Keychain access again after an update, because a local signature changes with each build. To be measured at the first update.
 - Electron's notices name parts under the LGPL and other licenses. This has to be worked out before the built app is ever offered for download.
 - Search finds text in languages written without spaces between words (Chinese, Japanese, Thai) only from the beginning of a run of characters.
-- The windows for writing have only been seen on Linux. On a Mac a person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
+- The windows for writing have been used on a Mac, but not tried in all they do. A person has to try the shortcuts, the suggestions for a misspelled word, the menus for fonts and colors, dropping files from the Finder, typing with an input method, and VoiceOver.
 - When the page of a writing window breaks down while nothing is being saved, what was typed in the last second or two is gone, and nothing says so. When it breaks down while it is saving, the window stays open with what was saved, and quitting asks about it.
 - When the engine stops after it has written a whole new draft and before its answer, that draft is there twice.
-- On GitHub's computers, a click in a message that was just shown came to nothing once, and more than 350 tries here did not show why. A test in `tests/e2e/message.spec.ts` therefore clicks a second time, and prints what was seen of the first (“Nothing came of the mouse”). A person would probably notice only that a link needs a second click.
+- On GitHub's computers, a click in a message that was just shown came to nothing once, and more than 350 tries here did not show why. The test in `tests/e2e/message.spec.ts` clicks once and fails when that happens again, and then prints what was seen (“Nothing came of the mouse”). A person would probably notice only that a link needs a second click.
 - A message whose earlier try may have arrived is still called “not sent yet” in the question at quitting, and its copy in Trash after “Delete” looks like any other.
 - The return of the network is noticed by a new address of the computer. When it comes back within 2 seconds with the same address, only a window that is open hears of it. Otherwise each account waits for its next try.
 - A message for later goes only while the Mac is awake and MacMail is open. Otherwise it goes when both are so again.
@@ -122,6 +130,8 @@ The self-test is a window of its own, "Check This Mac…" in the Help menu. It c
 - A message that is moved to another folder counts once more in the order of the suggestions, except at Gmail.
 - A reply leaves out a signature of ours that is there twice only where the quote is HTML. In a quote of plain text it stays.
 - A person has to try on a Mac: making MacMail the app for mail links, a link while the app is closed, the spelling check, and a message for later while the Mac sleeps. Asking macOS and its answers are only imitated in the tests.
+- A quote loses the ground that only a style sheet gives to the page of the message (`body { background: navy }`). When the text has its light color from elsewhere, it stands on white.
+- In dark mode, a picture in a quote looks paler in the window for writing than it is: white is a light gray, black a dark one, and strong colors are off. A background picture in a quote is turned around with its colors. Both are sent as they were.
 - A picture in the text cannot be made larger or smaller, and a table can only be pasted.
 - In a quote that was edited, the line of the cursor can get a line break at its end that nobody sees.
 - Notifications about sending, their permission, and quitting while the Mac logs out or shuts down have only been tried on Linux. A person has to try them on a Mac.

@@ -914,6 +914,14 @@ test('the Outbox works by keyboard, and shows every state', async () => {
     await expect(pane().getByRole('heading', { name: subject })).toBeVisible();
     await picture(name);
   }
+  // As in the other lists, the row under the mouse has a bar and a tint, if it is not selected.
+  const barOf = (subject: string) =>
+    rowOf(subject).evaluate((one) => one.computedStyleMap().get('box-shadow')?.toString());
+  await rowOf('Invoice 1042').hover();
+  expect(await barOf('Invoice 1042')).toContain('inset');
+  expect(await barOf('Dinner on Sunday')).toBe('none');
+  await rowOf('Invoice 1042').click();
+  expect(await barOf('Invoice 1042')).toBe('none');
   // Nothing of the list behind it can be changed from here.
   const inbox = await subjects(window, 'demo-gmail', 'INBOX');
   await chooseMenuItem(app, 'Select All');

@@ -2,7 +2,8 @@ import type { MessageKind } from './bridge.ts';
 
 /** What stands on paper. Everything but `html` is plain text. */
 export interface PrintedMessage {
-  kind: MessageKind;
+  /** Paper is white, so there is no dark kind. */
+  kind: Exclude<MessageKind, 'dark'>;
   /** Cleaned, with the pictures that the window shows. */
   html: string;
   /** Below 1 when the message is wider than the paper. */

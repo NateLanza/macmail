@@ -9,6 +9,7 @@ import {
   Menu,
   type Notification,
   powerMonitor,
+  type Size,
   utilityProcess,
 } from 'electron';
 import { eventChannels, pages, type SelfTestCalls } from '../shared/bridge.ts';
@@ -40,7 +41,7 @@ import {
 import { MessagePages } from './messagePages.ts';
 import { watchNetwork } from './networkWatch.ts';
 import { NewMailNotices } from './newMailNotices.ts';
-import { bringForward, makeWindow, whenLoaded } from './pageWindow.ts';
+import { bringForward, makeWindow, placeFor, whenLoaded } from './pageWindow.ts';
 import { printMessage, printOnPaper } from './printing.ts';
 import { closeChromiumNetwork, protectWindows, registerWindowScheme } from './security.ts';
 import { runCheck, type SelfTestLimits } from './selfTest.ts';
@@ -94,6 +95,7 @@ const writing = new WritingWindows({
     const { settings: own, signatures } = settings as SettingsFile;
     return { ...own, signatures, checksSpelling: own.checksSpelling ?? true };
   },
+  mainWindow: () => openPage(pages.main),
 });
 const sending = new Sending({
   engine,
@@ -253,12 +255,14 @@ function fitMenu(): void {
   showWritingItems(menu, isWriting);
 }
 
+/** On the display where the user has the app. */
+const placeOnApp = (size: Size) => placeFor(size, { main: openPage(pages.main) });
+
 /** Goes to the password of an account when one is given. */
 async function openSettings(account: string | null = null): Promise<void> {
   const options = {
-    width: 700,
-    height: 520,
-    useContentSize: true,
+    // With the title bar, so that the whole window has its place.
+    ...placeOnApp({ width: 700, height: 548 }),
     minWidth: 620,
     minHeight: 420,
     fullscreenable: false,
@@ -277,7 +281,7 @@ async function showNewMail(target: NewMailTarget): Promise<void> {
   whenLoaded(webContents, () => webContents.send(eventChannels.onNewMailChosen, target));
 }
 
-const openSelfTest = () => void openWindow(pages.selfTest, { width: 640, height: 520 });
+const openSelfTest = () => void openWindow(pages.selfTest, placeOnApp({ width: 640, height: 520 }));
 
 function sendCommand(name: string, isByShortcut: boolean): void {
   const window = BrowserWindow.getFocusedWindow();

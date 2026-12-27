@@ -13,8 +13,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type ElectronApplication, expect, type Frame, type Page, test } from 'playwright/test';
 import { rawMail } from '../../src/engine/testing.ts';
-import { command, deliver, idOf, launchApp, openSelfTest, press, row, rows } from './app.ts';
-import { hostile, type Sample } from './hostile.ts';
+import {
+  chooseMenuItem,
+  command,
+  deliver,
+  idOf,
+  launchApp,
+  openSelfTest,
+  press,
+  row,
+  rows,
+} from './app.ts';
+import { bodyColors, hostile, type Sample } from './hostile.ts';
 
 let userData: string;
 let app: ElectronApplication;
@@ -147,9 +157,9 @@ async function bringForward(): Promise<void> {
 }
 
 /**
- * For a click in a message that was just shown. On GitHub's computers nothing came of it once, for a
- * reason that is not known, and it never happened anywhere else. So it is done a second time, as a
- * person would, and the log says what was seen of the first.
+ * For the mouse in a message that was just shown. On GitHub's computers nothing came of a click once,
+ * and of a move once, for a reason that is not known, and it never happened anywhere else. So when
+ * it fails, the log says what was seen of it.
  */
 async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<boolean>) {
   const seen = await app.evaluateHandle(({ BrowserWindow }) => {
@@ -163,24 +173,22 @@ async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<bool
     return seen;
   });
   await act();
-  const works = expect.poll(hasWorked).toBe(true);
-  if (
-    await works.then(
-      () => true,
-      () => false,
-    )
-  ) {
-    return;
+  try {
+    await expect.poll(hasWorked).toBe(true);
+  } catch (failure) {
+    const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
+    // What cannot be asked any more must not hide the failure.
+    const orWhy = (asked: Promise<unknown>) => asked.catch((why: unknown) => String(why));
+    const frames = window
+      .frames()
+      .map(async (one) => [one.url(), await orWhy(one.evaluate(under))]);
+    const place = await orWhy(window.locator('.message iframe').boundingBox({ timeout: 1_000 }));
+    const events = await orWhy(seen.jsonValue());
+    // GitHub shows such a line as a warning beside the run.
+    const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
+    console.log(`\n::warning title=Nothing came of the mouse::${what}`);
+    throw failure;
   }
-  const under = "[...document.querySelectorAll(':hover')].map((one) => one.tagName).join(' ')";
-  const frames = window.frames().map(async (one) => [one.url(), await one.evaluate(under)]);
-  const place = await window.locator('.message iframe').boundingBox();
-  const events = await seen.jsonValue();
-  // GitHub shows such a line as a warning beside the run.
-  const what = JSON.stringify({ events, frames: await Promise.all(frames), place });
-  console.log(`\n::warning title=Nothing came of the mouse::${what}`);
-  await searchField().hover();
-  await act();
 }
 
 async function expectHarmless(sample: Sample, frame: Frame): Promise<void> {
@@ -247,10 +255,15 @@ test.afterEach(async () => {
   rmSync(userData, { recursive: true, force: true });
 });
 
-test('hostile messages do nothing', async () => {
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`hostile messages do nothing, in ${colorScheme} mode`, () => expectNothing(colorScheme));
+}
+
+async function expectNothing(colorScheme: 'light' | 'dark'): Promise<void> {
   const log = join(userData, 'network.json');
   await launch(`--log-net-log=${log}`);
-  for (const [index, sample] of hostile.entries()) {
+  await window.emulateMedia({ colorScheme });
+  for (const [index, sample] of [...hostile, bodyColors].entries()) {
     const frame = await show(`Sample ${index}`, mail(`Sample ${index}`, sample.html));
     await expectHarmless(sample, frame);
     if (sample.remote !== undefined) {
@@ -259,7 +272,7 @@ test('hostile messages do nothing', async () => {
     }
   }
   expect(await contacted(log)).toEqual([]);
-});
+}
 
 test('the frame alone holds hostile messages that nothing has cleaned', async () => {
   const log = join(userData, 'network.json');
@@ -275,7 +288,6 @@ test('the frame alone holds hostile messages that nothing has cleaned', async ()
   const frame = await showUncleaned('<a target="_self" href="https://evil.test/instead">Here</a>');
   const isEmpty = async () => window.frames()[1]?.url() === 'chrome-error://chromewebdata/';
   await withMouse(() => frame.locator('a').click(), isEmpty);
-  await expect.poll(isEmpty).toBe(true);
   expect((await noted()).opened).not.toContain('https://evil.test/instead');
   expect(await contacted(log)).toEqual([]);
 });
@@ -421,10 +433,13 @@ test('a link opens outside once for each real click, and its true address shows'
     <p><a id="far" target="_self" href="https://real.example/self">Self</a></p>
     <p><a id="section" href="#web">Part</a></p>`;
   const frame = await show('Links', mail('Links', html));
-  await frame.locator('#web').hover();
-  await expect(window.locator('.link')).toHaveText('https://real.example/path?a=1');
+  const link = window.locator('.link');
+  await withMouse(
+    () => frame.locator('#web').hover(),
+    async () => (await link.textContent()) === 'https://real.example/path?a=1',
+  );
   await searchField().hover();
-  await expect(window.locator('.link')).toHaveText('');
+  await expect(link).toHaveText('');
   expect((await noted()).opened).toEqual([]);
 
   await bringForward();
@@ -487,13 +502,17 @@ test('pictures of the message show, remote ones leave a mark, and styles stay', 
     <table id="back" background="https://pictures.example/c.png"><tr><td>Cell</td></tr></table>
     </body></html>`;
   await window.emulateMedia({ colorScheme: 'dark' });
-  const frame = await show(
+  const dark = await show(
     'Pictures',
     mail('Pictures', html, [
       inline('logo@example.com', pixel, 'image/png'),
       inline('drawing', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/svg+xml'),
     ]),
   );
+  // The colors of the message itself are there only on light.
+  await chooseMenuItem(app, 'Show on Light Background');
+  await expect.poll(() => dark.isDetached()).toBe(true);
+  const frame = await messageFrame();
   expect(await remotePictures()).toBe(2);
   const look = await frame.evaluate(`(() => {
     const of = (selector) => document.querySelector(selector);

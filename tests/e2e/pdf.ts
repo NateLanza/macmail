@@ -3,8 +3,9 @@ import { inflateSync } from 'node:zlib';
 /**
  * The text of each page of a PDF that Chromium made. It reads only what Chromium writes: each
  * object by itself, and text as numbers of signs that a table of the font turns into letters.
+ * `colors` has those that anything is filled with, as red, green and blue from 0 to 1.
  */
-export function pdfPages(content: Buffer): { text: string; pictures: number }[] {
+export function pdfPages(content: Buffer): { text: string; pictures: number; colors: string[] }[] {
   const objects = new Map<string, string>();
   for (const [, id = '', body = ''] of content
     .toString('latin1')
@@ -62,6 +63,11 @@ export function pdfPages(content: Buffer): { text: string; pictures: number }[] 
       }
       // Some fonts have one sign for letters such as “fi”, so it depends on the computer.
       text = text.replace(/[\ufb00-\ufb06]/g, (sign) => sign.normalize('NFKC'));
-      return { text, pictures: [...stream(drawing).matchAll(/\/X\d+ Do/g)].length };
+      const colors = [...stream(drawing).matchAll(/([\d.]+ [\d.]+ [\d.]+) rg\b/g)];
+      return {
+        text,
+        pictures: [...stream(drawing).matchAll(/\/X\d+ Do/g)].length,
+        colors: colors.map(([, color = '']) => color),
+      };
     });
 }

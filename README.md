@@ -54,6 +54,7 @@ A message is shown in a frame of its own, from `app://message`, where no script 
 | `src/renderer/measuring.ts`, `measuring.html` | how high a message is, and how wide for the paper |
 | `src/renderer/printing.ts`, `src/main/printing.ts` | which message is printed with which head, and the hidden window for it |
 | `src/shared/messageStyle.ts` | what every message begins with, wherever it is laid out |
+| `src/renderer/darkColors.ts` | turns the colors of a message around for a dark window, only where it is read |
 
 New mail is found by `src/engine/sync/downloader.ts` and told by `src/engine/newMail.ts`. In `src/main/`, `newMailText.ts` says what a notification says, `newMailNotices.ts` shows it, and `unreadCount.ts` keeps the number in the Dock. The menu commands are listed in `src/shared/commands.ts`.
 
@@ -69,6 +70,7 @@ Lists, conversations and folders have these parts:
 | `src/engine/folders.ts`, `sync/folderWork.ts` | making, renaming and deleting folders: what has to be true first, and the steps on the server |
 | in `src/renderer/`: `listRows.ts` | which messages a row has, and which rows stay selected |
 | `reading.ts`, `Conversation.tsx` | what is open in the pane, and how a conversation looks there |
+| `MessageButtons.tsx` | the buttons between the head of a message and its text |
 | `folderActions.ts`, `FolderDialogs.tsx` | the questions about folders |
 | `ListEnds.tsx` | the filters above the list and the search on the server below it |
 

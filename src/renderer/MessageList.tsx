@@ -44,6 +44,7 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
   const folders = mail.use((state) => state.folders);
   const accounts = mail.use((state) => state.accounts);
   const pointed = mail.use((state) => state.pointed);
+  const isDragging = mail.use((state) => state.dragged !== undefined);
   const box = useRef<HTMLDivElement>(null);
   const dragImage = useRef<HTMLDivElement>(null);
   const hasPlace = saysPlace(view);
@@ -157,7 +158,7 @@ export function MessageList({ mail, list, now }: { mail: MailWindow; list: List;
       <div
         id={listId}
         ref={box}
-        className="list"
+        className={isDragging ? 'list is-dragging' : 'list'}
         role="listbox"
         aria-label="Messages"
         aria-multiselectable

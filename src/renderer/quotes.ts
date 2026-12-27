@@ -1,4 +1,6 @@
+import { withoutTags } from './cleanCss.ts';
 import type { TakenOut } from './cleanHtml.ts';
+import { colorOf, isColor } from './darkColors.ts';
 import { inertPage } from './inertPage.ts';
 import { quoted, textOf } from './writtenText.ts';
 
@@ -34,7 +36,7 @@ export class Quotes {
     const { body, head } = new DOMParser().parseFromString(cleaned, 'text/html');
     const quote = inertPage.createElement('blockquote');
     quote.append(...head.querySelectorAll('style'));
-    if (body.attributes.length > 0) quote.append(insideOf(body));
+    if (body.attributes.length > 0) quote.append(this.#insideOf(body));
     else quote.append(...body.childNodes);
     return this.#add(quote);
   }
@@ -44,6 +46,37 @@ export class Quotes {
     const copy = inertPage.createElement('blockquote');
     copy.append(...quote.childNodes);
     return this.#add(copy);
+  }
+
+  /**
+   * The look of a whole page is on its body, and a quote has none. A light text is made for its
+   * ground, and a picture behind it cannot always be taken along, so then the text has no color.
+   */
+  #insideOf(body: HTMLElement): HTMLElement {
+    const inside = inertPage.createElement('div');
+    const { bgcolor, text, background, ...others } = Object.fromEntries(
+      [...body.attributes].map(({ name, value }) => [name, value]),
+    );
+    for (const [name, value] of Object.entries(others)) {
+      if (!/^(?:link|vlink|alink)$/.test(name)) inside.setAttribute(name, value);
+    }
+    const { style } = inside;
+    const added: string[] = [];
+    const add = (name: string, value: string | undefined) => {
+      if (!value || style.getPropertyValue(name)) return;
+      style.setProperty(name, value);
+      added.push(`${name}: ${value};`);
+    };
+    const taken = this.takenOut.get(others['data-remote-picture'] ?? '');
+    if (!style.background) add('background-color', colorOf(bgcolor));
+    const isPictureLost = (background ?? taken?.background ?? taken?.style) !== undefined;
+    if (hasGround(style, isPictureLost)) add('color', colorOf(text));
+    else if (isPictureLost) style.color = '';
+    if (style.color === style.backgroundColor) style.color = '';
+    // What it had itself comes back when it is sent, and counts more.
+    if (taken?.style) taken.style = [...added, taken.style].join(' ');
+    inside.append(...body.childNodes);
+    return inside;
   }
 
   #add(quote: HTMLElement): HTMLElement {
@@ -100,25 +133,23 @@ export class Quotes {
 const element = (quote: Element) =>
   `<blockquote type="cite" style="${quoteStyle}">${quote.innerHTML}</blockquote>`;
 
-/** The look of a whole page is on its body, and a quote has none. */
-function insideOf(body: HTMLElement): HTMLElement {
-  const inside = inertPage.createElement('div');
-  const { bgcolor, text, ...others } = Object.fromEntries(
-    [...body.attributes].map(({ name, value }) => [name, value]),
-  );
-  for (const [name, value] of Object.entries(others)) {
-    if (!/^(?:link|vlink|alink|background)$/.test(name)) inside.setAttribute(name, value);
-  }
-  if (bgcolor && !inside.style.backgroundColor) inside.style.backgroundColor = bgcolor;
-  if (text && !inside.style.color) inside.style.color = text;
-  inside.append(...body.childNodes);
-  return inside;
+/**
+ * Whether something is behind the text that comes along with it. When a picture is lost, a gradient
+ * may only have been a shade over it. A variable counts when the element itself gives it a value.
+ */
+function hasGround(style: CSSStyleDeclaration, isPictureLost: boolean): boolean {
+  const { backgroundColor, backgroundImage, background } = style;
+  const ground = backgroundColor || background;
+  const names = [...ground.matchAll(/var\(\s*(--[\w-]+)/gi)].map(([, name = '']) => name);
+  if (names.length > 0) return names.every((name) => style.getPropertyValue(name) !== '');
+  const hasColor = isColor(backgroundColor) && !/^rgba\(.*, 0\)$|\/ 0\)$/.test(backgroundColor);
+  return hasColor || (!isPictureLost && backgroundImage.includes('('));
 }
 
-/** Read and written anew, so that no bracket in it can end the block early. */
+/** Read and written anew, so that nothing in it can end the block or the style sheet early. */
 function scoped(css: string, id: string): string {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(css);
   const rules = [...sheet.cssRules].map(({ cssText }) => cssText).join('\n');
-  return `@scope ([${mark}="${id}"]) {\n${rules}\n}`;
+  return `@scope ([${mark}="${id}"]) {\n${withoutTags(rules)}\n}`;
 }

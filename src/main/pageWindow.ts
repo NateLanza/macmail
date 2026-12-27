@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, type Size, screen } from 'electron';
+import { placeBeside, placeFree, placeOver } from './placement.ts';
 import { windowOrigin } from './security.ts';
 
 const built = join(import.meta.dirname, '..');
@@ -24,6 +25,38 @@ export function makeWindow(
   // It fails only when the window is closed before its page is there.
   window.loadURL(`${windowOrigin}/${page}`).catch(() => {});
   return window;
+}
+
+/** How far a new window stands from one of its kind. */
+const step = 24;
+
+/** Whether the user can see where it is. One that prints is never shown. */
+const isShown = (window: BrowserWindow) => window.isVisible() || window.isMinimized();
+
+interface Placing {
+  main: BrowserWindow | undefined;
+  /** The open windows of the same kind. A new one stands a step beside the one it is opened from. */
+  same?: readonly BrowserWindow[];
+}
+
+/**
+ * For the options of a new window: where it stands, and its size when the display is small. Without
+ * a place Electron takes the middle of the primary display, wherever the app is. The new one belongs
+ * to the window in front, or to the main window, or to any other that is there. When there is none,
+ * it opens where the mouse is.
+ */
+export function placeFor(size: Size, { main, same = [] }: Placing) {
+  const displays = screen.getAllDisplays();
+  const front = BrowserWindow.getFocusedWindow();
+  const near = front ?? main ?? BrowserWindow.getAllWindows().find(isShown);
+  const over =
+    near?.getBounds() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const place =
+    front && same.includes(front)
+      ? placeBeside(size, over, displays, step)
+      : placeOver(size, over, displays);
+  const taken = same.map((one) => one.getBounds());
+  return place ? placeFree(place, taken, displays, step) : size;
 }
 
 /** A page that has loaded listens already. */

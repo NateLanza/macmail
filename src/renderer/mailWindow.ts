@@ -123,6 +123,8 @@ interface Done {
 }
 
 export interface State extends ReadingSettings {
+  /** The system asks for dark windows. */
+  isDark: boolean;
   accounts: readonly Account[];
   /** False until the accounts have been read. */
   hasNoAccounts: boolean;
@@ -269,6 +271,10 @@ const isFilterCommand = (name: CommandName): name is keyof typeof filterCommands
 /** Archiving leaves these alone, or means nothing there. */
 const notArchived: readonly FolderRole[] = ['archive', 'drafts', 'sent', 'junk', 'trash'];
 
+/** Plain text has no colors of its own, and in a light window every message is on white. */
+const hasBothBackgrounds = ({ isDark }: State, open: OpenMessage | undefined) =>
+  isDark && typeof open?.body?.html === 'string';
+
 /** What can be done with these rows now, and which commands do the opposite. */
 export function menuState(state: State, ids: readonly number[]): MenuState {
   const { list, open, layout, accounts, isOutboxShown, canUndoSend } = state;
@@ -299,6 +305,8 @@ export function menuState(state: State, ids: readonly number[]): MenuState {
     enabled.push('headers', 'source');
     if (open.hasAllHeaders) other.push('headers');
     if (open.isSource) other.push('source');
+    if (hasBothBackgrounds(state, open)) enabled.push('light-background');
+    if (open.isOnLight) other.push('light-background');
   }
   if (list && ids.length > 0) {
     const role = folderOf(state)?.role ?? null;
@@ -338,6 +346,8 @@ export function paneMenuState(state: State, message: ConversationMessage): MenuS
   if (role === 'junk') other.push('junk');
   if (open?.hasAllHeaders) other.push('headers');
   if (open?.isSource) other.push('source');
+  if (hasBothBackgrounds(state, open)) enabled.push('light-background');
+  if (open?.isOnLight) other.push('light-background');
   return { enabled, other };
 }
 
@@ -347,6 +357,7 @@ export function paneMenuState(state: State, message: ConversationMessage): MenuS
  */
 export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getItem' | 'setItem'>) {
   const use = create<State>()(() => ({
+    isDark: false,
     accounts: [],
     hasNoAccounts: false,
     folders: {},
@@ -984,6 +995,8 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
         return get().isOutboxShown ? undefined : reading.toggleHeaders();
       case 'source':
         return get().isOutboxShown ? undefined : reading.toggleSource();
+      case 'light-background':
+        return get().isOutboxShown ? undefined : reading.toggleBackground();
       case 'check':
         void checkNow();
         return;
@@ -1100,6 +1113,7 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
       if (name === 'headers' || name === 'source') reading.unfold(id);
       if (name === 'headers') reading.toggleHeaders(id);
       if (name === 'source') await reading.toggleSource(id);
+      if (name === 'light-background') reading.toggleBackground(id);
       if (name === 'move') {
         set({ dialog: { kind: 'move', account: message.account, places: place } });
       }
@@ -1166,13 +1180,26 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     try {
       const { enabled, other } = menuState(get(), ids);
       // These are about an open message, which can be another one.
-      const ofRow = enabled.filter((name) => name !== 'headers' && name !== 'source');
+      const ofOpen: readonly CommandName[] = ['headers', 'source', 'light-background'];
+      const ofRow = enabled.filter((name) => !ofOpen.includes(name));
       const name = await macmail.openMessageMenu({ enabled: ofRow, other });
       if (name && get().list?.view === list?.view) void carryOut(name, ids);
     } catch (failure) {
       tell(failure as CallFailure);
     } finally {
       set({ pointed: undefined });
+    }
+  }
+
+  /** Opens the menu of the message that is alone in the pane. */
+  async function openAloneMenu(): Promise<void> {
+    const { open } = get();
+    if (!open) return;
+    try {
+      const name = await macmail.openMessageMenu(menuState(get(), [open.id]));
+      if (name && get().open?.id === open.id) await carryOut(name, [open.id]);
+    } catch (failure) {
+      tell(failure as CallFailure);
     }
   }
 
@@ -1398,12 +1425,14 @@ export function createMailWindow(macmail: Bridge, storage: Pick<Storage, 'getIte
     moveInto,
     dropInto,
     openMenu,
+    openAloneMenu,
     openPaneMenu,
     openFolderMenu,
     nameFolder: folderActions.giveName,
     startDragging,
     stopDragging: () => set({ dragged: undefined }),
     setLayout,
+    setDark: (isDark: boolean) => set({ isDark }),
     openSettings,
     editDraft: (id: number) => void macmail.editDraft(id).catch(tell),
     networkReturned: () => void macmail.networkReturned().catch(() => {}),

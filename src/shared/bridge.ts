@@ -135,8 +135,11 @@ export interface MailCalls {
   organize(isByConversation: boolean): Promise<void>;
 }
 
-/** `text` follows the light or dark setting of the system. `html` is always on white. */
-export type MessageKind = 'html' | 'text';
+/**
+ * `text` follows the light or dark setting of the system. `html` is on white, and `dark` is HTML
+ * whose colors were turned around for a dark window.
+ */
+export type MessageKind = 'html' | 'text' | 'dark';
 
 /** Each takes a function to call, and gives back one that stops it. */
 export interface MailEvents {

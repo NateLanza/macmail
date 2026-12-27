@@ -25,6 +25,7 @@ import {
   upToDate,
 } from './app.ts';
 import { reportEmptyRows, watchRows, writeBigInbox } from './bigInbox.ts';
+import { colorOf, contrast, difference, pixelsOf } from './pixels.ts';
 
 let userData: string;
 let app: ElectronApplication;
@@ -280,6 +281,90 @@ test('conversations can be turned off for all lists, also for the next start', a
   await expect(boats()).toHaveCount(3);
   await organize(app, true);
   await expect(boats()).toHaveCount(1);
+});
+
+/** The colors of the system that a Mac offers, and some that leave the least room for a text. */
+const accents = {
+  blue: '#007aff',
+  purple: '#a550a7',
+  pink: '#f74f9e',
+  red: '#ff5257',
+  orange: '#f7821b',
+  yellow: '#ffc600',
+  green: '#62ba46',
+  graphite: '#8c8c8c',
+  white: '#ffffff',
+  black: '#000000',
+  lime: '#00ff00',
+  cyan: '#00ffff',
+};
+
+test('the row under the mouse has a bar and a tint, on which its text can be read', async () => {
+  const line = row(window, 'Re: Poster proofs');
+  await rows(window).first().click();
+  const styleOf = (property: string) =>
+    line.evaluate((one, name) => one.computedStyleMap().get(name)?.toString() ?? '', property);
+  const setAccent = (color: string) =>
+    window.evaluate(`document.documentElement.style.setProperty('--system-accent', '${color}')`);
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await window.emulateMedia({ colorScheme });
+    await line.hover();
+    await expect.poll(() => styleOf('box-shadow')).toContain('inset');
+    const colors = await line.evaluate((one) => {
+      const color = (selector: string) => {
+        const found = one.querySelector(selector);
+        return found?.computedStyleMap().get('color')?.toString() ?? '';
+      };
+      return { soft: color('time'), flag: color('.icon-flagged') };
+    });
+    for (const [name, accent] of Object.entries(accents)) {
+      await setAccent(accent);
+      // While a picture of a part is taken, the mouse is nowhere.
+      const { width, pixels } = await pixelsOf(window, await window.screenshot());
+      const place = (await line.boundingBox()) ?? { x: 0, y: 0, width: 0 };
+      const at = (x: number) =>
+        pixels[(Math.round(place.y) + 2) * width + Math.round(place.x + x)] ?? [0, 0, 0];
+      const end = at(place.width - 2);
+      const startOf = async (selector: string) =>
+        ((await line.locator(selector).boundingBox())?.x ?? 0) - place.x;
+      const says = `${name}, ${colorScheme}`;
+      // The tint gets weaker to the right, so the beginning of each text has the least contrast.
+      const soft = contrast(colorOf(colors.soft), at(await startOf('.marks')));
+      expect(soft, says).toBeGreaterThanOrEqual(4.5);
+      const flag = contrast(colorOf(colors.flag), at(await startOf('.icon-flagged')));
+      expect(flag, says).toBeGreaterThanOrEqual(4.5);
+      const canvas = colorOf(colorScheme === 'light' ? '#ffffff' : '#1e1e20');
+      expect(contrast(at(1), canvas), says).toBeGreaterThan(3);
+      expect(difference(at(4), canvas), says).toBeGreaterThan(difference(end, canvas));
+      expect(difference(end, canvas), says).toBeGreaterThan(0);
+    }
+  }
+
+  // Not while the mouse is elsewhere, not on a selected row, and not while something is dragged.
+  expect(await styleOf('box-shadow')).toContain('inset');
+  await window.getByRole('searchbox').hover();
+  expect(await styleOf('box-shadow')).toBe('none');
+  await line.click();
+  expect(await styleOf('box-shadow')).toBe('none');
+  expect(await styleOf('background-image')).toBe('none');
+  await rows(window).first().click();
+  await line.hover();
+  await expect.poll(() => styleOf('box-shadow')).toContain('inset');
+  await window.mouse.down();
+  await folder(window, 'demo-zoho', 'Drafts').hover();
+  await folder(window, 'demo-zoho', 'Drafts').hover();
+  await expect(list(window)).toHaveClass(/is-dragging/);
+  await rows(window).nth(1).hover();
+  expect(
+    await list(window).evaluate(
+      (one) =>
+        [...one.querySelectorAll('.row')].filter(
+          (row) => row.computedStyleMap().get('box-shadow')?.toString() !== 'none',
+        ).length,
+    ),
+  ).toBe(0);
+  await window.keyboard.press('Escape');
+  await window.mouse.up();
 });
 
 test('a filtered list says so, keeps what was just read, and takes new mail in', async () => {
