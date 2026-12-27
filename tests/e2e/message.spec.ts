@@ -157,9 +157,9 @@ async function bringForward(): Promise<void> {
 }
 
 /**
- * For a click in a message that was just shown. On GitHub's computers nothing came of it once, for a
- * reason that is not known, and it never happened anywhere else. So when it fails, the log says what
- * was seen of it.
+ * For the mouse in a message that was just shown. On GitHub's computers nothing came of a click once,
+ * and of a move once, for a reason that is not known, and it never happened anywhere else. So when
+ * it fails, the log says what was seen of it.
  */
 async function withMouse(act: () => Promise<void>, hasWorked: () => Promise<boolean>) {
   const seen = await app.evaluateHandle(({ BrowserWindow }) => {
@@ -433,10 +433,13 @@ test('a link opens outside once for each real click, and its true address shows'
     <p><a id="far" target="_self" href="https://real.example/self">Self</a></p>
     <p><a id="section" href="#web">Part</a></p>`;
   const frame = await show('Links', mail('Links', html));
-  await frame.locator('#web').hover();
-  await expect(window.locator('.link')).toHaveText('https://real.example/path?a=1');
+  const link = window.locator('.link');
+  await withMouse(
+    () => frame.locator('#web').hover(),
+    async () => (await link.textContent()) === 'https://real.example/path?a=1',
+  );
   await searchField().hover();
-  await expect(window.locator('.link')).toHaveText('');
+  await expect(link).toHaveText('');
   expect((await noted()).opened).toEqual([]);
 
   await bringForward();
