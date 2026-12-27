@@ -27,8 +27,8 @@ export function placeOver(
 }
 
 /**
- * A step to the right of a window of the same kind and below it. Where that would leave the
- * display, the next one begins again at the upper left.
+ * A step to the right of a window of the same kind and below it. Where that would leave the display
+ * at one side, it begins again at the other. So on a small display there is still room for some.
  */
 export function placeBeside(
   size: Size,
@@ -42,12 +42,9 @@ export function placeBeside(
   const height = Math.min(size.height, area.height);
   const x = beside.x + step;
   const y = beside.y + step;
-  const fits =
-    x >= area.x &&
-    y >= area.y &&
-    x + width <= area.x + area.width &&
-    y + height <= area.y + area.height;
-  return { ...(fits ? { x, y } : { x: area.x, y: area.y }), width, height };
+  const fitsX = x >= area.x && x + width <= area.x + area.width;
+  const fitsY = y >= area.y && y + height <= area.y + area.height;
+  return { x: fitsX ? x : area.x, y: fitsY ? y : area.y, width, height };
 }
 
 /**

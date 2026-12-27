@@ -560,7 +560,7 @@ test('other windows open on the display where the main window is, over it', asyn
 
 test('no new message lies exactly over another', async () => {
   // Room for the steps.
-  await toCorner('upper left', 60);
+  const { display } = await toCorner('upper left', 60);
   await openedBy('/writing.html', () => chooseMenuItem(app, 'New Message'));
   const places = () =>
     app.evaluate(({ BrowserWindow }) =>
@@ -578,7 +578,9 @@ test('no new message lies exactly over another', async () => {
     const before = found[at] ?? one;
     // To a point or two, as the system rounds.
     expect(Math.abs(one.x - before.x - 24)).toBeLessThan(3);
-    expect(Math.abs(one.y - before.y - 24)).toBeLessThan(3);
+    // Below a display that is too low it begins again at the top.
+    const isRoom = before.y + 24 + one.height <= display.y + display.height;
+    expect(Math.abs(one.y - (isRoom ? before.y + 24 : display.y))).toBeLessThan(3);
   }
 });
 

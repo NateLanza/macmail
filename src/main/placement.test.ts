@@ -53,11 +53,13 @@ test('for a window that no display shows, the nearest one is taken', () => {
   expect(placeBeside(size, gone, [], 24)).toBeUndefined();
 });
 
-test('the next one is a step away, and begins again at the upper left at the edge', () => {
+test('the next one is a step away, and begins again at the other side at the edge', () => {
   const first = { x: 1_960, y: 40, ...size };
   expect(placeBeside(size, first, [primary, right], 24)).toEqual({ x: 1_984, y: 64, ...size });
   const last = { x: 2_570, y: 200, ...size };
-  expect(placeBeside(size, last, [primary, right], 24)).toEqual({ x: 1_440, y: -170, ...size });
+  expect(placeBeside(size, last, [primary, right], 24)).toEqual({ x: 1_440, y: 224, ...size });
+  const low = { x: 2_570, y: 230, ...size };
+  expect(placeBeside(size, low, [primary, right], 24)).toEqual({ x: 1_440, y: -170, ...size });
 });
 
 test('no place has a minus zero, which Electron does not take', () => {
@@ -74,6 +76,12 @@ test('it goes on while one of its kind stands there, and ends on a display witho
   expect(placeFree(place, [at(1), at(0)], [primary], 24)).toEqual(at(2));
   // Moved by the user, but by less than one can see.
   expect(placeFree(place, [{ ...at(0), x: 312 }], [primary], 24)).toEqual(at(1));
+  // Low, so the third begins again at the top, and not where the first is.
+  const low = display(0, 0, 1_024, 700);
+  const top = { x: 0, y: 30, ...size };
+  const second = { x: 24, y: 54, ...size };
+  expect(placeFree(top, [top], [low], 24)).toEqual(second);
+  expect(placeFree(top, [top, second], [low], 24)).toEqual({ ...top, x: 48 });
   const tiny = display(0, 0, 780, 670);
   const only = { x: 0, y: 30, ...size };
   expect(placeFree(only, [only, only], [tiny], 24)).toEqual(only);
